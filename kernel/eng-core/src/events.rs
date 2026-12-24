@@ -138,9 +138,9 @@ impl EventType {
     }
 }
 
-/// Events of one type sent during the previous tick, in the order they were sent.
-/// Every phase of a tick reads the same ones, and a draw system reads that same
-/// batch: the latest tick, however often the host draws. A tick nobody draws is
+/// Events of one type sent during the previous tick, in send order, followed by
+/// host input queued for this tick. Every phase and draw system reads the same
+/// batch, however often the host draws. A tick nobody draws is
 /// never seen in `draw`, and drawing twice in one tick shows the batch twice —
 /// a one-off effect such as a sound cannot key off `draw`.
 pub struct Reader<'a, T>(pub(crate) &'a [T]);

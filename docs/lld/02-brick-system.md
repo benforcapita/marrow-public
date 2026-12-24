@@ -180,7 +180,7 @@ phase = "react"
 | Selection | The game lists every brick. Nothing is added implicitly. A brick has no requirements, and a manifest that names another brick is rejected. An empty selection is allowed. |
 | Config | Every field has a type and a default. Launch values beat the game, which beats the default. Nothing is coerced. A `u64` is a quoted decimal string in TOML. |
 | Events | A brick declares every event it reads or sends, with typed fields. A brick exports these events and no other types. Fields can be `bool`, `i64`, `u64`, `f32`, `string` or `entity`. |
-| Systems | Each has a slot (`startup`, `prepare`, `simulate`, `react` or `draw`), the events it receives and sends, and `after` for systems of the same brick. Only a game orders bricks, with `after_bricks`. A game can change the tick phase and either list. `draw` cannot send. |
+| Systems | Each has a slot (`startup`, `prepare`, `simulate`, `react` or `draw`), the events it receives and sends, and `after` for systems of the same brick. Only a game orders bricks, with `after_bricks`. A game can change either order list or move a system between tick phases. Startup and draw systems keep their slots. `draw` cannot send. |
 | Swapping | Two bricks that provide the same capability export events and controls with the same names and fields. The game imports the chosen one under the capability's name (`use render_retro as renderer`), so a swap changes that line and `game.toml`. If the two disagree, the game does not start. |
 
 A `brick.toml` cannot mention an entity or its values: `components`, `reads` and
@@ -218,7 +218,6 @@ A Rust brick is a function that registers systems, the events it exports and its
 exist only once:
 
 ```rust
-pub struct Gust { pub strength: i64 }
 publish!(Gust { strength: i64 });
 
 pub fn brick() -> Result<NativeBrick, ManifestError> {
@@ -247,7 +246,7 @@ manifest. They must agree exactly ([D044](../wiki/decisions.md#d044)):
 
 | Compared | How |
 | --- | --- |
-| Events | The same names, field names and field types. `publish!` does not compile if it misses a field or gives it the wrong type. |
+| Events | The same names, field names and field types. `publish!` rejects unsupported Rust field types at compile time. `link` rejects any mismatch between the Rust events and the manifest. |
 | Systems | The same names, phase and `after`, and the same events received and sent. The kernel reports what a system really asks for, so a brick cannot understate it. |
 | Config | A setting the brick reads must be declared with that type. |
 | Controls | A read names a config field of the declared return type. A write binds the declared exported event through `NativeBrick::writes::<Event>(name)`, and its parameters must match that event's fields. |
@@ -295,7 +294,8 @@ Each has a stable code, a message, a hint and a file and line where known.
 | Two systems send one event without an order | `ecs.ambiguous_order` | Built in the kernel |
 | Rust brick and manifest disagree | `brick.contract_mismatch` | Built |
 | An entity uses a brick the game did not import | `entity.unknown_brick` | Built in the kernel |
-| An entity subscribes to an event of a brick the game left out | `entity.unknown_event` | Built in the kernel |
+| An entity subscribes to an event of a brick the game left out, or sends one during a tick | `entity.unknown_event` | Built in the kernel |
+| The host sends an event of a brick the game left out | `input.unknown_event` | Built in the kernel |
 | Two kinds of entity share a name or a type | `entity.duplicate_kind` | Built in the kernel |
 | An entity's reaction fails | `runtime.entity_failed` | Built in the kernel |
 | Unknown control or bad arguments | `control.unknown`, `control.invalid_params` | Built |

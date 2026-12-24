@@ -30,7 +30,7 @@
 | Remove `CONTROL_INPUT` and `&'static str` fields. Text in an event is a `String` | The code is gone and controls still pass |
 | Tests for the order of game input, controls and entity events, for a panic and for removed entities | Each fails when the behavior is broken by hand |
 | `checks/mutants.sh` breaks the changed lines of a PR and fails if no test notices | A new untested function fails it; with a test it passes |
-| CI runs once per PR, in two parallel jobs, with cached tools | Compare run times |
+| CI runs once per PR with cached tools. The plan called for two parallel jobs; PR A shipped one `verify` job to keep the CI and local entry point the same. | Compare run times |
 
 ## PR B: Events and bricks
 
@@ -38,7 +38,7 @@
 | --- | --- | --- |
 | An event holds only plain values | `eng_core::Value`, sealed: `bool`, `i64`, `u64`, `f32`, `String`, `Entity`. `event!(Hurt for enemy { enemy: Entity, left: i64 })` is the only way to define a game's own event; `publish!` does the same for a brick | Compile-fail examples: a lock in an event, a hand-written `impl Event` |
 | A brick never receives an event it sends | `RuntimeBuilder::initialize` returns `brick.sends_to_itself` | One brick that does both is rejected; two bricks pass |
-| Sending to a brick the game left out is an error | `entity.unknown_event` as the cause, with the file and line of the `send`. `input.unknown_event` for the host | An entity and the host each send one |
+| Sending to a brick the game left out is an error | `entity.unknown_event` for an entity send and `input.unknown_event` for a host send. The same code appears on the top-level error and its cause; the cause carries the file and line of the send. | An entity and the host each send one |
 | A brick cannot name another brick or move a startup system | Brick methods return `Recommended`, which has only `after`. `adjust` rejects a startup or draw system that changes phase with `schedule.fixed_phase` | Compile-fail example; a kernel test |
 
 ## PR C: Drawing shows the latest tick
@@ -51,4 +51,6 @@ Proof: two drawings of one tick match, a frame does not depend on earlier drawin
 
 Every test brick gets a `brick.toml` and `publish!`, and scenarios start from a `game.toml` through `link`. Lists of targets and shots become fixed tables in their brick, so settings need no list type. Remove what the kernel tests already cover.
 
-Proof: all seven scenarios pass, `same picture twice` is new, and the suite is smaller and no slower.
+As built, all six scenarios pass, including the new redraw comparison. The
+import-order scenario was removed because `link` normalizes brick order. The
+suite grew but did not run slower in the PR comparison ([D052](../wiki/decisions.md#d052)).

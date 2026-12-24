@@ -31,7 +31,7 @@ what an enemy is:
 builder.import("collision", |brick| {
     brick.simulate("compare", |bodies: Reader<Body>, mut out: Writer<Hit>| {
         // ...compares what entities reported about themselves...
-        out.send(Hit(entity));
+        out.send(Hit { enemy: entity });
         Ok(())
     });
 });
@@ -156,7 +156,7 @@ and [adapter.rs](../../kernel/eng-core/src/ecs/adapter.rs).
 builder.import("weather", |brick| {
     brick
         .simulate("gust", |tick: Tick, mut out: Writer<Gust>| {
-            out.send(Gust(tick.0 % 3));
+            out.send(Gust { strength: (tick.0 % 3) as i64 });
             Ok(())
         })
         .after("forecast");
@@ -170,13 +170,14 @@ builder.import("weather", |brick| {
 | Parameter | Gives the brick | When others notice |
 | --- | --- | --- |
 | `Writer<Hit>` | Send an event | Next tick |
-| `Reader<Hit>` | Every event sent last tick; `draw` reads that same latest-tick batch | |
+| `Reader<Hit>` | Events sent last tick and host input queued for this tick; `draw` reads that same latest-tick batch | |
 | `Tick` | The current tick number | |
 
 4. **Order it only where it matters.** If two systems in a phase send the same event, the game refuses to start until one says `after("system")`. The error names both systems and the event. All other systems run by brick name, then system name, so the order of your imports never matters ([D030](decisions.md#d030)).
 
-A brick's phase and order are recommendations. The game can change both
-without editing the brick ([D020](decisions.md#d020)):
+The game can change a system's order and move it between tick phases without
+editing the brick ([D020](decisions.md#d020)). Startup and draw systems keep
+their slots ([D050](decisions.md#d050)):
 
 ```rust
 builder.adjust("weather", "gust", |gust| {
@@ -184,8 +185,9 @@ builder.adjust("weather", "gust", |gust| {
 });
 ```
 
-Only the game names other bricks. Events wait for the next tick, so moving a
-brick to another phase does not change what entities experience.
+Only the game names other bricks. Moving a sender to another tick phase keeps
+next-tick delivery, but can change the order in which readers see events of the
+same type from multiple senders.
 
 ## One entity, tick by tick
 
@@ -282,7 +284,8 @@ cargo run -p testing-suite
 | `ecs.ambiguous_order` | Order the two named systems. |
 | `ecs.conflicting_access` | One system asks to send the same event twice. Ask once. |
 | `entity.unknown_brick` | Import the brick that the entity uses. |
-| `entity.unknown_event` | Select the brick whose event the entity waits for, or subscribe to the one you selected. |
+| `entity.unknown_event` | Select the brick whose event the entity subscribes to or sends, or use an event of a selected brick. |
+| `input.unknown_event` | Select the brick whose event the host sends, or send an event of a selected brick. |
 | `brick.contract_mismatch` | Make the Rust brick and its `brick.toml` say the same. The message shows both. |
 | `entity.duplicate_kind` | Give each kind of entity its own name and its own type. |
 | `runtime.entity_failed` | Read the kind of entity, tick and `cause`. Fix it and start a new game. |

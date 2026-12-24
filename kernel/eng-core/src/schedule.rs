@@ -28,8 +28,8 @@ impl Placement {
     }
 }
 
-/// A registered system. A brick sets the phase and order it recommends; the
-/// game can change both with `RuntimeBuilder::adjust`.
+/// A registered system. With `RuntimeBuilder::adjust`, the game can change its
+/// order or move it between tick phases. Startup and draw systems keep their slots.
 pub struct Registration {
     pub(crate) placement: Placement,
     install: Install,

@@ -9,9 +9,11 @@ Run `bash checks/bootstrap.sh` once per checkout or worktree and `bash checks/ve
 current gates. These cover workspace formatting, Clippy, resolved host
 dependencies, lint inheritance, Dylint fixtures and Rust tests. The first
 custom rule, `marrow_simulation_wall_clock`, covers direct `Instant` and
-`SystemTime` reads in `eng_core` and the testing suite, including aliases. It cannot inspect
-third-party internals. Add brick scopes as those crates land. Runtime,
-sample and export checks below are requirements for their respective steps.
+`SystemTime` reads, including aliases. The clock and hidden-memory rules cover
+workspace crates by default except the host crates `eng` and `eng_platform`.
+New workspace bricks need no scope entry. These rules cannot inspect third-party
+internals. Runtime, sample and export checks are requirements for their
+respective steps.
 
 `marrow_hidden_memory` rejects statics that can hold state in the same crates:
 atomics, locks, lazy values, `static mut` and `thread_local!`. Together with the

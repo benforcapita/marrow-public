@@ -74,15 +74,16 @@ The builder starts empty and `initialize` consumes it.
 
 ```text
 RuntimeBuilder::import(name, register)
-Brick::startup(name, system) -> &mut Registration
-Brick::prepare | simulate | react(name, system) -> &mut Registration
-Brick::draw(name, reading_system) -> &mut Registration
+Brick::startup(name, system) -> Recommended<'_>
+Brick::prepare | simulate | react(name, system) -> Recommended<'_>
+Brick::draw(name, reading_system) -> Recommended<'_>
+Recommended::after(system)
 RuntimeBuilder::entity(name, define)
 Kind::uses(brick), at_start(values), create_on(event), on(event)
 Me::id(), tick(), send(event), leave()
 RuntimeBuilder::adjust(brick, system, change)
-RuntimeBuilder::initialize(self) -> Result<Runtime, RuntimeError>
 Registration::phase(phase), after(system), after_brick(brick), unordered()
+RuntimeBuilder::initialize(self) -> Result<Runtime, RuntimeError>
 Runtime::step() and Runtime::run(FrameCount) -> Result<RunReport, RuntimeError>
 Runtime::draw() -> Result<(), RuntimeError>
 ```
@@ -130,9 +131,8 @@ and is gone before the next tick ([D027](../wiki/decisions.md#d027)).
 
 Deliver startup events on tick 1. An event sent in any phase reaches every
 phase of the next tick, in the order sent ([D028](../wiki/decisions.md#d028)). All readers see
-the same batch. A draw system reads that same batch: the events of the latest
-tick, however often the host draws. External input will be staged before
-its designated tick, not delayed by another tick.
+the same batch, which also includes host input queued for that tick. A draw
+system reads the latest tick's batch, however often the host draws.
 
 Each event type has a list of sent and a list of arrived events. At tick start,
 move sent to arrived and drop the batch before it. Nothing is kept for drawing,

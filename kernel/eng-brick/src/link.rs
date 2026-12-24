@@ -50,8 +50,8 @@ pub trait Published: Event + Sized {
     fn from_control(args: &ControlArgs) -> Option<Self>;
 }
 
-/// Exports an event under its Rust name. The macro defines the struct, so the
-/// fields in the manifest can never drift from the Rust type. Every field must be
+/// Exports an event under its Rust name and defines its struct. [`link`] checks
+/// the Rust fields against the manifest. Every field must be
 /// a plain value (`bool`, `i64`, `u64`, `f32`, `String` or `Entity`): nothing two
 /// holders can change may ride in an event. With `for`, only the entity in that
 /// field gets the event. Otherwise every subscriber does.

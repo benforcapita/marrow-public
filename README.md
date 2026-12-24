@@ -18,7 +18,7 @@ Sister project: narrow-lang, the guardrail language for writing Marrow systems.
 
 ```rust
 // The brick says what happened.
-brick.simulate("compare", |mut out: Writer<Hit>| { out.send(Hit(enemy)); Ok(()) });
+brick.simulate("compare", |mut out: Writer<Hit>| { out.send(Hit { enemy }); Ok(()) });
 
 // The entity decides what that means for itself.
 game.entity("enemy", |kind| {

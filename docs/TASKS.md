@@ -17,8 +17,8 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#13-day
 | Kernel (step 01) | Built: runtime, scheduler, ECS, events and errors. Bricks cannot reach entities or remember anything ([D041](wiki/decisions.md#d041), [D042](wiki/decisions.md#d042)) |
 | Brick system (step 02) | Built: manifests and resolution ([D038](wiki/decisions.md#d038)), native linking ([D044](wiki/decisions.md#d044)), and typed controls ([D045](wiki/decisions.md#d045)) |
 | Production bricks | None. Individual bricks are outside step 02 ([D033](wiki/decisions.md#d033)) |
-| [Testing suite](wiki/kernel.md#the-testing-suite) | Six test bricks, three kinds of entity and seven scenarios, all passing. Run `cargo run -p testing-suite` |
-| Steps 03 to 15 | Not started. There is no window, drawing, input or sound |
+| [Testing suite](wiki/kernel.md#the-testing-suite) | Six test bricks, three kinds of entity and six scenarios, all passing. Run `cargo run -p testing-suite` |
+| Steps 03 to 15 | Not started. The kernel supports draw systems and host input for a tick, but there is no window, production renderer, device input or sound. |
 
 **Pick up here:**
 
