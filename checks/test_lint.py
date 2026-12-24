@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -21,7 +22,16 @@ class ProjectLints(unittest.TestCase):
             "--all", "--fail-on-no-libraries", "--", "--locked",
         ]
         subprocess.run(command, check=True)
-        for feature, source in (("invalid", "simulation.rs"), ("invalid-brick", "brick.rs")):
+        for feature, source in (
+            ("invalid", "simulation.rs"),
+            ("invalid-brick", "brick.rs"),
+            ("invalid-host", "platform.rs"),
+            ("invalid-alias", "alias.rs"),
+            ("invalid-nostd", "nostd.rs"),
+            ("invalid-external", "external.rs"),
+            ("invalid-override", "override.rs"),
+            ("invalid-external-override", "silenced.rs"),
+        ):
             with self.subTest(feature=feature):
                 self.check_rejections(command, feature, fixture / source)
 
@@ -30,7 +40,16 @@ class ProjectLints(unittest.TestCase):
         command = ["cargo", "clippy", "--manifest-path", str(fixture / "Cargo.toml"), "--locked"]
         env = {**os.environ, "CLIPPY_CONF_DIR": str(Path.cwd()), "RUSTFLAGS": "-D warnings"}
         subprocess.run(command, check=True, env=env)
-        self.check_rejections(command, "invalid-order", fixture / "order.rs", env)
+        for feature, source in (("invalid-order", "order.rs"), ("invalid-order-override", "levels.rs")):
+            with self.subTest(feature=feature):
+                self.check_rejections(command, feature, fixture / source, env)
+
+    def test_fixtures_forbid_what_the_workspace_forbids(self):
+        fixture = tomllib.loads(Path("checks/fixtures/Cargo.toml").read_text())["lints"]
+        workspace = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["lints"]
+        for tool, lint in (("rust", "unsafe_code"), ("clippy", "disallowed_types")):
+            self.assertEqual(fixture[tool][lint], "forbid")
+            self.assertEqual(workspace[tool].get(lint), "forbid", lint)
 
     def check_rejections(self, command, feature, path, env=None):
         source = path.name
@@ -52,8 +71,12 @@ class ProjectLints(unittest.TestCase):
                 continue
             for span in message["spans"]:
                 if span["is_primary"]:
+                    # Report a macro from another crate where the fixture calls it.
+                    while Path(span["file_name"]).name != source and span["expansion"]:
+                        span = span["expansion"]["span"]
                     self.assertEqual(Path(span["file_name"]).name, source, message["message"])
                     code = (message.get("code") or {}).get("code")
                     self.assertIsNotNone(code, message["message"])
                     rejected.append((span["line_start"], code))
-        self.assertEqual(sorted(rejected), expected, result.stderr + result.stdout)
+        # A std macro such as thread_local! expands to several items on one line.
+        self.assertEqual(sorted(set(rejected)), expected, result.stderr + result.stdout)

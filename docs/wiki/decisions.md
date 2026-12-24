@@ -13,7 +13,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 | ECS | [Backend](#d005), [Option B](#d006), [System parameters](#d019) |
 | Bricks | [Independent systems](#d036), [Entity creation](#d037), [Entities change themselves](#d039), [One step per tick](#d040), [Built into the API](#d041), [No memory in bricks](#d042), [LLD 02 approved](#d043), [Linking](#d044), [Host controls](#d045), [Resolver](#d038), [Same-phase order](#d030), [Manifest and resolution](#d031), [Typed control bus](#d032), [Shared infrastructure only](#d033), [Manifest parsing](#d034), [No self-send](#d049), [Known targets, no brick names](#d050) |
 | Runtime | [Time](#d007), [Randomness](#d018) (replaces [D008](#d008)), [Phases](#d021), [Separate ticks](#d027) (replaces [D022](#d022), [D023](#d023), [D025](#d025)), [Events](#d009), [Event timing](#d028) (replaces [D026](#d026)), [Scheduling](#d010), [Failures](#d011), [CLI](#d012), [Plain-value events](#d048), [Latest-tick drawing](#d051) |
-| Development | [Testing suite](#d029), [Guardrails](#d013), [Toolchains](#d014), [Dependency checks](#d015), [Wiki](#d016), [Conversation record](#d035), [Build workflow](#d046), [Tight gates](#d047), [Real test bricks](#d052) |
+| Development | [Testing suite](#d029), [Guardrails](#d013), [Toolchains](#d014), [Dependency checks](#d015), [Wiki](#d016), [Conversation record](#d035), [Build workflow](#d046), [Tight gates](#d047), [Real test bricks](#d052), [Lint overrides and aliases](#d053) |
 
 ## D001
 
@@ -534,3 +534,13 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Why:** The docs call the suite the example to copy, but its bricks skipped the manifest and linking, so copying it taught the wrong pattern.
 - **Impact:** Built in PR D of [plan 02](../plans/02-close-the-gaps.md). The plan's proof overclaimed: the suite did not shrink — linking ceremony and the manifests cost more than removing the kernel-covered scenarios saved (Rust 999 to 1093 lines, plus 252 lines of `brick.toml`). It is no slower: scenarios run in 0.53s against 0.60s. Interrogation found `import order` vacuous — `link` normalizes brick order, so nothing can observe it — and it was removed with the kernel-error scenarios.
 
+
+## D053
+
+- **Title:** No spelling, macro or attribute gets past the project lints
+- **Recorded:** 2026-12-24
+- **Status:** Accepted
+- **Source:** Ben's request to fix the lint-bypass cluster found by the guardrail bypass audit of the kernel hardening ([trace](traceability.md#13-day-four-how-agents-build)); [lints](../../lints/src/lib.rs).
+- **Decision:** The project lints identify kernel and `std` items by defining crate and definition path, report inside macros from other crates, and are `forbid`. `unsafe_code` and `clippy::disallowed_types` are `forbid` in the workspace. The handwritten-event lint also covers the host crates; memory and wall-clock lints still exempt them ([D047](#d047)).
+- **Why:** Workspace code could pass every gate by renaming a crate with `extern crate ... as`, expanding a macro from another crate, naming a crate or target `eng` or `eng_platform`, or adding `#![allow]`. Printed paths follow the alias, so they cannot identify an item. A source scan for `allow` was rejected: `forbid` is enforced by the compiler, including inside macros.
+- **Impact:** No source attribute can lower these lints; an exception needs a change to the lint or the workspace manifest. Moving a sealed trait or a sanctioned macro to another module requires updating its path in the lint; the positive fixtures fail until then. Verify with `checks/test_lint.py` through `bash checks/verify.sh`. Not covered: dependencies outside the workspace ([D048](#d048)), host crate names for memory and clock reads, a crate that takes a kernel crate's name, per-crate `clippy.toml` files and code behind features or targets that are not linted.

@@ -9,6 +9,7 @@ extern crate rustc_session;
 extern crate rustc_span;
 
 use dylint_linting::{declare_lint, declare_lint_pass};
+use rustc_hir::def_id::{DefId, LOCAL_CRATE};
 use rustc_hir::{Expr, ExprKind, Item, ItemKind, Mutability};
 use rustc_lint::{LateContext, LateLintPass, LintContext, LintStore};
 use rustc_macros::Diagnostic;
@@ -51,20 +52,23 @@ struct HandwrittenEvent;
 
 declare_lint! {
     pub MARROW_SIMULATION_WALL_CLOCK,
-    Deny,
-    "simulation code must use ticks instead of a host clock"
+    Forbid,
+    "simulation code must use ticks instead of a host clock",
+    report_in_external_macro
 }
 
 declare_lint! {
     pub MARROW_HIDDEN_MEMORY,
-    Deny,
-    "simulation code must keep state in entities, not in statics"
+    Forbid,
+    "simulation code must keep state in entities, not in statics",
+    report_in_external_macro
 }
 
 declare_lint! {
     pub MARROW_HANDWRITTEN_EVENT,
-    Deny,
-    "events and their fields are defined only through the event! and publish! macros"
+    Forbid,
+    "events and their fields are defined only through the event! and publish! macros",
+    report_in_external_macro
 }
 
 declare_lint_pass!(Marrow => [MARROW_SIMULATION_WALL_CLOCK, MARROW_HIDDEN_MEMORY, MARROW_HANDWRITTEN_EVENT]);
@@ -73,14 +77,15 @@ declare_lint_pass!(Marrow => [MARROW_SIMULATION_WALL_CLOCK, MARROW_HIDDEN_MEMORY
 /// brick is covered without anyone listing it.
 const HOST: &[&str] = &["eng", "eng_platform"];
 
-/// The traits that define events and their fields. Matched by full path, so an
-/// unrelated trait that happens to share the name is nobody's business.
+/// The traits that define events and their fields. Matched by the defining crate
+/// and path, so an unrelated trait that happens to share the name is nobody's
+/// business.
 const SEALED_TRAITS: &[&str] = &[
-    "eng_core::Event",
-    "eng_core::Sealed",
-    "eng_core::Value",
-    "eng_brick::Field",
-    "eng_brick::Published",
+    "eng_core::events::Event",
+    "eng_core::events::Sealed",
+    "eng_core::events::Value",
+    "eng_brick::link::Field",
+    "eng_brick::link::Published",
 ];
 
 /// The macros allowed to impl those traits when they expand. A crate's own
@@ -88,11 +93,21 @@ const SEALED_TRAITS: &[&str] = &[
 /// Nothing is exempt by crate name: the kernel's own impls expand from these
 /// macros too.
 const EVENT_MACROS: &[&str] = &[
-    "eng_core::event",
+    "eng_core::events::event",
     "eng_core::events::plain_values",
-    "eng_brick::publish",
+    "eng_brick::link::publish",
     "eng_brick::link::fields",
 ];
+
+/// The crate and path where an item is defined. `def_path_str` prints the path
+/// visible from the linted crate, which `extern crate ... as` can change.
+fn canonical_path(cx: &LateContext<'_>, id: DefId) -> String {
+    format!(
+        "{}{}",
+        cx.tcx.crate_name(id.krate),
+        cx.tcx.def_path(id).to_string_no_crate_verbose()
+    )
+}
 
 /// Whether the item was written by one of the two sanctioned macros, following
 /// the expansion chain inward. A brick's own macro that writes the impls by
@@ -102,7 +117,7 @@ fn from_event_macro(span: rustc_span::Span, cx: &LateContext<'_>) -> bool {
     while span.from_expansion() {
         let data = span.ctxt().outer_expn_data();
         if let Some(macro_def) = data.macro_def_id
-            && EVENT_MACROS.contains(&cx.tcx.def_path_str(macro_def).as_str())
+            && EVENT_MACROS.contains(&canonical_path(cx, macro_def).as_str())
         {
             return true;
         }
@@ -111,21 +126,12 @@ fn from_event_macro(span: rustc_span::Span, cx: &LateContext<'_>) -> bool {
     false
 }
 
-fn crate_name(cx: &LateContext<'_>) -> String {
-    cx.tcx
-        .crate_name(rustc_hir::def_id::LOCAL_CRATE)
-        .to_string()
-}
-
 fn is_simulation(cx: &LateContext<'_>) -> bool {
-    !HOST.contains(&crate_name(cx).as_str())
+    !HOST.contains(&cx.tcx.crate_name(LOCAL_CRATE).as_str())
 }
 
 impl<'tcx> LateLintPass<'tcx> for Marrow {
     fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {
-        if !is_simulation(cx) {
-            return;
-        }
         // Macros expand downstream, so the seal on Event is technically public.
         // This lint is the hard door: an impl of a sealed trait is rejected
         // unless it comes from one of the sanctioned macro expansions.
@@ -133,10 +139,13 @@ impl<'tcx> LateLintPass<'tcx> for Marrow {
             let sealed_trait = imp
                 .of_trait
                 .and_then(|of_trait| of_trait.trait_ref.path.res.opt_def_id())
-                .is_some_and(|id| SEALED_TRAITS.contains(&cx.tcx.def_path_str(id).as_str()));
+                .is_some_and(|id| SEALED_TRAITS.contains(&canonical_path(cx, id).as_str()));
             if sealed_trait && !from_event_macro(item.span, cx) {
                 cx.emit_span_lint(MARROW_HANDWRITTEN_EVENT, item.span, HandwrittenEvent);
             }
+            return;
+        }
+        if !is_simulation(cx) {
             return;
         }
         let ty = || {
@@ -149,7 +158,7 @@ impl<'tcx> LateLintPass<'tcx> for Marrow {
             ItemKind::Static(_, name, ..) => (name, !ty().is_freeze(cx.tcx, cx.typing_env())),
             ItemKind::Const(name, ..) => {
                 let key = matches!(ty().kind(), ty::Adt(adt, _)
-                    if cx.tcx.def_path_str(adt.did()) == "std::thread::LocalKey");
+                    if canonical_path(cx, adt.did()) == "std::thread::local::LocalKey");
                 (name, key)
             }
             _ => return,
@@ -192,7 +201,7 @@ impl<'tcx> LateLintPass<'tcx> for Marrow {
             return;
         };
         if matches!(
-            cx.tcx.def_path_str(adt.did()).as_str(),
+            canonical_path(cx, adt.did()).as_str(),
             "std::time::Instant" | "std::time::SystemTime"
         ) {
             cx.emit_span_lint(MARROW_SIMULATION_WALL_CLOCK, expr.span, WallClock);

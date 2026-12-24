@@ -21,7 +21,7 @@ publish = false
 overflow-checks = true
 
 [workspace.lints.rust]
-unsafe_code = "deny"
+unsafe_code = "forbid"
 unused_must_use = "deny"
 unfulfilled_lint_expectations = "deny"
 
@@ -29,6 +29,7 @@ unfulfilled_lint_expectations = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+disallowed_types = "forbid"
 
 [workspace.metadata.dylint]
 libraries = [{ path = "lints" }]

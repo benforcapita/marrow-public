@@ -13,10 +13,18 @@ publish = false
 invalid = []
 invalid-brick = []
 invalid-order = []
+invalid-host = []
+invalid-alias = []
+invalid-nostd = []
+invalid-external = ["dep:fixture-foreign"]
+invalid-override = []
+invalid-external-override = ["dep:fixture-foreign"]
+invalid-order-override = []
 
 [dependencies]
 eng-core = { path = "../../kernel/eng-core" }
 eng-brick = { path = "../../kernel/eng-brick" }
+fixture-foreign = { path = "foreign", optional = true }
 
 [lib]
 path = "simulation.rs"
@@ -32,3 +40,34 @@ path = "brick.rs"
 [[bin]]
 name = "order"
 path = "order.rs"
+
+[[bin]]
+name = "alias"
+path = "alias.rs"
+
+[[bin]]
+name = "nostd"
+path = "nostd.rs"
+
+[[bin]]
+name = "external"
+path = "external.rs"
+
+[[bin]]
+name = "override"
+path = "override.rs"
+
+[[bin]]
+name = "levels"
+path = "levels.rs"
+
+[[bin]]
+name = "silenced"
+path = "silenced.rs"
+
+# The same levels as the root workspace; test_lint.py holds them equal.
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+disallowed_types = "forbid"

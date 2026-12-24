@@ -19,7 +19,7 @@ pub mod invalid {
     pub static TARGETS: Mutex<Vec<u64>> = Mutex::new(Vec::new()); // reject marrow_hidden_memory
     pub static LATER: LazyLock<u64> = LazyLock::new(|| 1); // reject marrow_hidden_memory
     pub static mut TICKS: u64 = 0; // reject marrow_hidden_memory
-    thread_local! {
+    thread_local! { // reject marrow_hidden_memory
         pub static COUNT: Cell<u64> = const { Cell::new(0) }; // reject marrow_hidden_memory
     }
     pub fn inside() -> &'static AtomicU64 {

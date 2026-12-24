@@ -449,4 +449,7 @@ thread. Five of 17 deliberate breaks passed the tests: control and game-input or
 entity event order, undespawned entities and two error paths. Each survivor of the
 mutation run gained a test in PR A of [plan 02](../plans/02-close-the-gaps.md).
 
+**Lint bypasses:** a later audit got sealed impls, statics and clock reads past the
+project lints. Ben asked for one focused fix, recorded in [D053](decisions.md#d053).
+
 **Next:** [where we left off](../TASKS.md#where-we-left-off).

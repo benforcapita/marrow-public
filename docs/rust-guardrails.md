@@ -19,6 +19,11 @@ atomics, locks, lazy values, `static mut` and `thread_local!`. Together with the
 ([D042](wiki/decisions.md#d042)). It cannot see state that code deliberately leaks and
 passes in by reference, as the test log does.
 
+`marrow_handwritten_event` rejects impls of the sealed event traits outside the
+kernel's macros, in host crates too. The project lints, `unsafe_code` and
+`clippy::disallowed_types` are `forbid`, so source cannot allow them, and the
+project lints also report inside macros from other crates ([D053](wiki/decisions.md#d053)).
+
 The architecture check restricts direct `bevy_ecs` edges to `eng-core`.
 The pinned lint toolchain runs Cargo's `-Zpublic-dependency` check with
 `exported_private_dependencies` denied in `eng-core`. If a Bevy type leaks,
