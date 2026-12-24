@@ -1,6 +1,7 @@
 """Check resolved normal dependencies, including imports renamed in Cargo.toml."""
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -62,11 +63,102 @@ def adapter_leaks(source):
             yield f"{path}: use bevy_ecs only in src/ecs/adapter; wrap what you need there"
 
 
-def release_wraps(workspace):
+def release_wraps(workspace, cargo_configs=()):
     """A wrapped number would give a release different frames from development."""
     release = workspace.get("profile", {}).get("release", {})
     if release.get("overflow-checks") is not True:
         yield "set overflow-checks = true under [profile.release] in Cargo.toml"
+
+    sources = (("Cargo.toml", workspace), *cargo_configs)
+    parents = [(name, profile.get("inherits")) for _, data in sources
+               for name, profile in data.get("profile", {}).items()]
+    release_profiles = {"release", "bench"}
+    while inheriting := {name for name, parent in parents
+                         if parent in release_profiles and name not in release_profiles}:
+        release_profiles.update(inheriting)
+
+    for source, data in sources:
+        for name, profile in data.get("profile", {}).items():
+            if name not in release_profiles:
+                continue
+            section = f"profile.{name}"
+            overrides = [
+                (section, profile),
+                (f"{section}.build-override", profile.get("build-override", {})),
+                *((f"{section}.package.{package}", config)
+                  for package, config in profile.get("package", {}).items()),
+            ]
+            for key, config in overrides:
+                if config.get("overflow-checks") is False and (source, key) != ("Cargo.toml", "profile.release"):
+                    yield f"{source}: [{key}] must not disable release overflow checks"
+                if disables_overflow(config.get("rustflags", "")):
+                    yield f"{source}: {key}.rustflags must not disable release overflow checks"
+
+        if source != "Cargo.toml":
+            flags = [("build.rustflags", data.get("build", {}).get("rustflags", ""))]
+            flags.extend((f"target.{target}.rustflags", config.get("rustflags", ""))
+                         for target, config in data.get("target", {}).items())
+            for key, value in flags:
+                if disables_overflow(value):
+                    yield f"{source}: {key} must not disable release overflow checks"
+
+
+def disables_overflow(flags):
+    if isinstance(flags, list):
+        flags = " ".join(flags)
+    return re.search(
+        r"(?<!\S)(?:-C\s*|--codegen(?:=|\s+))?overflow[-_]checks=(?:no|off|false|0|n)(?!\S)", flags,
+    ) is not None
+
+
+def cargo_configs(paths, errors):
+    def load(path, ancestors, optional=False):
+        try:
+            resolved = path.resolve()
+            if resolved in ancestors:
+                errors.append(f"{path}: Cargo config include cycle")
+                return
+            with path.open("rb") as stream:
+                data = tomllib.load(stream)
+        except FileNotFoundError:
+            if not optional:
+                errors.append(f"{path}: included Cargo config not found")
+            return
+        except (OSError, RuntimeError, ValueError) as error:
+            errors.append(f"{path}: cannot read Cargo config: {error}")
+            return
+
+        yield path.as_posix(), data
+        includes = data.get("include", [])
+        if isinstance(includes, str):
+            includes = [includes]
+        if not isinstance(includes, list):
+            errors.append(f"{path}: expected Cargo config include paths")
+            return
+        for entry in includes:
+            if isinstance(entry, str):
+                include, optional = entry, False
+            elif isinstance(entry, dict):
+                include, optional = entry.get("path"), entry.get("optional", False)
+            else:
+                include, optional = None, False
+            if not isinstance(include, str) or not include or not isinstance(optional, bool):
+                errors.append(f"{path}: invalid Cargo config include entry: {entry!r}")
+                continue
+            yield from load(path.parent / include, ancestors | {resolved}, optional)
+
+    for path in paths:
+        yield from load(path, set(), optional=True)
+
+
+def nested_clippy_configs(root):
+    """Keep Clippy's disallowed types workspace-wide."""
+    for directory, subdirectories, files in os.walk(root):
+        subdirectories[:] = sorted(set(subdirectories) - {".git", "target"})
+        if (path := Path(directory)) == root:
+            continue
+        for name in sorted({".clippy.toml", "clippy.toml"}.intersection(files)):
+            yield f"{(path / name).as_posix()}: use the workspace root clippy.toml; do not override it"
 
 
 def main():
@@ -78,7 +170,9 @@ def main():
     errors = list(violations(graph))
     errors += adapter_leaks(Path("kernel/eng-core/src"))
     root = tomllib.loads(Path("Cargo.toml").read_text())
-    errors += release_wraps(root)
+    configs = list(cargo_configs((Path(".cargo/config"), Path(".cargo/config.toml")), errors))
+    errors += release_wraps(root, configs)
+    errors += nested_clippy_configs(Path("."))
     ecs = root["workspace"]["dependencies"]["bevy_ecs"]
     if not re.fullmatch(r"=\d+\.\d+\.\d+", ecs["version"]) or ecs.get("default-features") is not False:
         errors.append("pin workspace bevy_ecs to =X.Y.Z with default features off (LLD 01a)")

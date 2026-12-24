@@ -1,8 +1,14 @@
+import io
+import json
+import subprocess
+import sys
 import tempfile
 import unittest
+from contextlib import chdir, redirect_stderr
 from pathlib import Path
+from unittest.mock import patch
 
-from architecture import adapter_leaks, release_wraps, violations
+from architecture import adapter_leaks, main, release_wraps, violations
 
 
 def graph(*edges, members=("eng-cli", "eng-core")):
@@ -23,15 +29,116 @@ def graph(*edges, members=("eng-cli", "eng-core")):
 
 
 class Wiring(unittest.TestCase):
-    def test_main_runs_every_checker_on_the_real_tree(self):
-        import subprocess
-        import sys
-
+    def test_main_accepts_the_real_tree(self):
         root = Path(__file__).resolve().parent.parent
         result = subprocess.run(
             [sys.executable, "checks/architecture.py"], cwd=root, capture_output=True, text=True
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.write("Cargo.toml", """
+[workspace.dependencies]
+bevy_ecs = { version = "=0.20.1", default-features = false }
+[profile.release]
+overflow-checks = true
+""")
+
+    def write(self, name, content):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        return path
+
+    def run_main(self, metadata=None):
+        if metadata is None:
+            metadata = graph(members=())
+        stderr = io.StringIO()
+        with (chdir(self.root), redirect_stderr(stderr), patch.object(sys, "argv", ["architecture.py"]),
+              patch("architecture.subprocess.check_output", side_effect=["host: fixture\n", json.dumps(metadata)])):
+            status = main()
+        return status, stderr.getvalue()
+
+    def test_main_reports_each_checker_violation(self):
+        manifest = self.write("cli/Cargo.toml", "[lints]\nworkspace = true\n")
+        metadata = graph(("eng-cli", "packer", None), members=("eng-cli",))
+        metadata["packages"][1]["manifest_path"] = str(manifest)
+        self.write("kernel/eng-core/src/events.rs", "use bevy_ecs::prelude::World;")
+        self.write(".cargo/config.toml", "[profile.release]\noverflow-checks = false\n")
+        self.write("cli/clippy.toml", "disallowed-types = []\n")
+
+        status, diagnostic = self.run_main(metadata)
+        self.assertEqual(status, 1)
+        for expected in ("eng-cli -> packer", "kernel/eng-core/src/events.rs",
+                         ".cargo/config.toml", "cli/clippy.toml"):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, diagnostic)
+
+    def test_cargo_config_cannot_disable_release_overflow_checks(self):
+        cases = (
+            ("config.toml", "[profile.release]\noverflow-checks = false\n", "profile.release"),
+            ("config", "[profile.release.package.eng-core]\noverflow-checks = false\n",
+             "profile.release.package.eng-core"),
+            ("config.toml", '[build]\nrustflags = "-C overflow-checks=no"\n', "build.rustflags"),
+            ("config.toml", '[target.fixture]\nrustflags = ["-Coverflow-checks=off"]\n',
+             "target.fixture.rustflags"),
+            ("config.toml", '[build]\nrustflags = ["-C", "overflow-checks=false"]\n', "build.rustflags"),
+            ("config.toml", '[build]\nrustflags = "--codegen=overflow-checks=no"\n', "build.rustflags"),
+            ("config.toml", '[build]\nrustflags = ["--codegen", "overflow-checks=no"]\n', "build.rustflags"),
+            ("config.toml", '[build]\nrustflags = "-C overflow_checks=no"\n', "build.rustflags"),
+            ("config.toml", '[build]\nrustflags = ["--codegen=overflow_checks=no"]\n', "build.rustflags"),
+            ("config.toml", '[build]\nrustflags = ["-C", "overflow_checks=false"]\n', "build.rustflags"),
+            ("config.toml", '[build]\nrustflags = ["-Coverflow_checks=off"]\n', "build.rustflags"),
+        )
+        for filename, content, key in cases:
+            with self.subTest(content=content):
+                path = self.write(f".cargo/{filename}", content)
+                status, diagnostic = self.run_main()
+                path.unlink()
+                self.assertEqual(status, 1, diagnostic)
+                self.assertIn(f".cargo/{filename}", diagnostic)
+                self.assertIn(key, diagnostic)
+
+    def test_cargo_config_checks_transitive_includes(self):
+        self.write(".cargo/config", 'include = "profiles/base.toml"\n')
+        self.write(".cargo/profiles/base.toml", '''
+include = [{ path = "optional.toml", optional = true }, { path = "release.toml" }]
+[build]
+rustflags = ["--codegen", "overflow_checks=yes"]
+''')
+        path = ".cargo/profiles/release.toml"
+        self.write(path, "[profile.release.build-override]\noverflow-checks = true\n")
+        self.assertEqual(self.run_main(), (0, ""))
+        self.write(path, "[profile.release.build-override]\noverflow-checks = false\n")
+        status, diagnostic = self.run_main()
+        self.assertEqual(status, 1, diagnostic)
+        self.assertIn(f"{path}: [profile.release.build-override]", diagnostic)
+
+    def test_cargo_config_rejects_unresolvable_includes(self):
+        self.write(".cargo/config.toml", 'include = ["other.toml"]\n')
+        status, diagnostic = self.run_main()
+        self.assertEqual(status, 1, diagnostic)
+        self.assertIn(".cargo/other.toml", diagnostic)
+
+    def test_cargo_config_rejects_include_cycles(self):
+        self.write(".cargo/config.toml", 'include = ["other.toml"]\n')
+        self.write(".cargo/other.toml", 'include = ["./config.toml"]\n')
+        status, diagnostic = self.run_main()
+        self.assertEqual(status, 1, diagnostic)
+        self.assertIn("include cycle", diagnostic)
+
+    def test_clippy_config_must_be_at_the_root(self):
+        for path in ("clippy.toml", "target/cache/.clippy.toml", ".git/fixtures/clippy.toml"):
+            self.write(path, "disallowed-types = []\n")
+        self.assertEqual(self.run_main(), (0, ""))
+        for path in ("lints/clippy.toml", "kernel/eng-core/.clippy.toml"):
+            with self.subTest(path=path):
+                nested = self.write(path, "disallowed-types = []\n")
+                status, diagnostic = self.run_main()
+                nested.unlink()
+                self.assertEqual(status, 1, diagnostic)
+                self.assertIn(path, diagnostic)
 
 
 class Boundaries(unittest.TestCase):
@@ -83,3 +190,32 @@ class Boundaries(unittest.TestCase):
         for workspace in ({}, {"profile": {"release": {"overflow-checks": False}}}):
             with self.subTest(workspace=workspace):
                 self.assertEqual(len(list(release_wraps(workspace))), 1)
+
+    def test_release_overrides_cannot_turn_off_overflow_checks(self):
+        profile = {
+            "release": {
+                "overflow-checks": True,
+                "package": {"eng-core": {"overflow-checks": False}, "eng-cli": {"overflow-checks": True}},
+                "build-override": {"overflow-checks": False},
+            },
+            "ship": {"inherits": "release"},
+            "ship-fast": {"inherits": "ship", "overflow-checks": False},
+            "dev": {"overflow-checks": False},
+        }
+        diagnostics = "\n".join(release_wraps({"profile": profile}))
+        for section in ("profile.release.package.eng-core", "profile.release.build-override",
+                        "profile.ship-fast"):
+            with self.subTest(section=section):
+                self.assertIn(section, diagnostics)
+        self.assertNotIn("profile.release.package.eng-cli", diagnostics)
+        self.assertNotIn("profile.dev", diagnostics)
+
+    def test_bench_and_its_descendants_cannot_disable_release_overflow_checks(self):
+        workspace = {"profile": {"release": {"overflow-checks": True}}}
+        config = {"profile": {
+            "bench": {"overflow-checks": False},
+            "measure": {"inherits": "bench", "package": {"eng-core": {"overflow-checks": False}}},
+        }}
+        diagnostics = "\n".join(release_wraps(workspace, [(".cargo/config.toml", config)]))
+        self.assertIn("[profile.bench]", diagnostics)
+        self.assertIn("[profile.measure.package.eng-core]", diagnostics)
