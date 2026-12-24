@@ -140,7 +140,6 @@ checks pass locally and in CI:
 - First sample game: 2.5D side-scroller is the leaning choice.
 - Collision: our own light AABB and capsule, Rapier later.
 - Brick library location: a git repo is the leaning choice.
-- License.
 
 ## Glossary
 

@@ -9,7 +9,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 
 | Area | Decisions |
 | --- | --- |
-| Product | [Kernel and bricks](#d001), [Five-part kernel](#d017), [Default bricks and order](#d020), [Responsiveness first](#d024), [Agent interface](#d002), [Narrow](#d003), [Renderer](#d004) |
+| Product | [Kernel and bricks](#d001), [Five-part kernel](#d017), [Default bricks and order](#d020), [Responsiveness first](#d024), [Agent interface](#d002), [Narrow](#d003), [Renderer](#d004), [MIT license](#d054) |
 | ECS | [Backend](#d005), [Option B](#d006), [System parameters](#d019) |
 | Bricks | [Independent systems](#d036), [Entity creation](#d037), [Entities change themselves](#d039), [One step per tick](#d040), [Built into the API](#d041), [No memory in bricks](#d042), [LLD 02 approved](#d043), [Linking](#d044), [Host controls](#d045), [Resolver](#d038), [Same-phase order](#d030), [Manifest and resolution](#d031), [Typed control bus](#d032), [Shared infrastructure only](#d033), [Manifest parsing](#d034), [No self-send](#d049), [Known targets, no brick names](#d050) |
 | Runtime | [Time](#d007), [Randomness](#d018) (replaces [D008](#d008)), [Phases](#d021), [Separate ticks](#d027) (replaces [D022](#d022), [D023](#d023), [D025](#d025)), [Events](#d009), [Event timing](#d028) (replaces [D026](#d026)), [Scheduling](#d010), [Failures](#d011), [CLI](#d012), [Plain-value events](#d048), [Latest-tick drawing](#d051) |
@@ -544,3 +544,13 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Decision:** The project lints identify kernel and `std` items by defining crate and definition path, report inside macros from other crates, and are `forbid`. `unsafe_code` and `clippy::disallowed_types` are `forbid` in the workspace. The handwritten-event lint also covers the host crates; memory and wall-clock lints still exempt them ([D047](#d047)).
 - **Why:** Workspace code could pass every gate by renaming a crate with `extern crate ... as`, expanding a macro from another crate, naming a crate or target `eng` or `eng_platform`, or adding `#![allow]`. Printed paths follow the alias, so they cannot identify an item. A source scan for `allow` was rejected: `forbid` is enforced by the compiler, including inside macros.
 - **Impact:** No source attribute can lower these lints; an exception needs a change to the lint or the workspace manifest. Moving a sealed trait or a sanctioned macro to another module requires updating its path in the lint; the positive fixtures fail until then. Verify with `checks/test_lint.py` through `bash checks/verify.sh`. Not covered: dependencies outside the workspace ([D048](#d048)), host crate names for memory and clock reads, a crate that takes a kernel crate's name, per-crate `clippy.toml` files and code behind features or targets that are not linted.
+
+## D054
+
+- **Title:** Marrow is released under the MIT license
+- **Recorded:** 2026-12-24
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-24, settling the license question in the [open decisions](../README.md#decisions-for-ben).
+- **Decision:** The repository carries the MIT license in [LICENSE](../../LICENSE), with Ben Blum as the copyright holder.
+- **Why:** The code now has a public mirror, `marrow-public`. Without a license, people can read it but have no clear right to use it.
+- **Impact:** Anyone may use, change and redistribute the code if they keep the copyright and license notice. The crates stay `publish = false`; publishing them still needs Ben's approval.

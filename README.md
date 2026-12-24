@@ -58,3 +58,7 @@ bash checks/verify.sh     # run the same checks as CI
 The first run builds the lint driver. The stable workspace contains only
 runtime code; `lints/` uses a separate nightly toolchain. See the
 [Rust guardrails](docs/rust-guardrails.md) for the failure workflow.
+
+## License
+
+[MIT](LICENSE)

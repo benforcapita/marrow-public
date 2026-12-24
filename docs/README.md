@@ -66,4 +66,3 @@ For timing questions, prefer responsiveness over throughput when they conflict (
 | 05 | First sample | 2.5D side-scroller to exercise the camera, sprites and meshes together; alternatives are 2D or low-poly 3D. |
 | 11 | Collision implementation | Lightweight AABB and capsule tests first; defer Rapier. |
 | 14 | Shared brick library | Git repository rather than a local folder or registry. |
-| Before distribution | License | No selection yet. |
