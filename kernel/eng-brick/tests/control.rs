@@ -1,9 +1,8 @@
-use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use eng_brick::{
-    Config, ConfigValue, ControlArgs, ControlValue, GameManifest, LinkedRuntime, ManifestError,
-    NativeBrick, link, publish,
+    ControlArgs, ControlValue, GameManifest, LinkedRuntime, ManifestError, NativeBrick, link,
+    publish,
 };
 use eng_core::{Entity, FrameCount, SystemError, Tick};
 
@@ -16,11 +15,7 @@ provides = ['counter']
 
 [capabilities.counter]
 events = ['Change']
-controls = ['change', 'initial']
-
-[config.initial]
-type = 'i64'
-default = 10
+controls = ['change']
 
 [events.Change.fields]
 amount = 'i64'
@@ -35,11 +30,6 @@ params = { amount = 'i64' }
 [controls.reset]
 effect = 'write'
 event = 'Reset'
-
-[controls.initial]
-effect = 'read'
-config = 'initial'
-returns = 'i64'
 ";
 
 macro_rules! provider {
@@ -52,7 +42,7 @@ macro_rules! provider {
 
             pub fn brick() -> Result<NativeBrick, ManifestError> {
                 let source = format!("name = '{}'\n{BRICK}", stringify!($name));
-                Ok(NativeBrick::new("brick.toml", &source, |_, _| Ok(()))?
+                Ok(NativeBrick::new("brick.toml", &source, |_| Ok(()))?
                     .exports::<Change>()
                     .exports::<Reset>()
                     .writes::<Change>("change")
@@ -88,7 +78,6 @@ macro_rules! game {
         let mut game = link(
             &selection(stringify!($provider), "")?,
             &[first::brick()?, second::brick()?],
-            &BTreeMap::new(),
         )?;
         let trace: Trace = $trace;
         game.entity("counter", |kind| {
@@ -124,11 +113,7 @@ fn play(runtime: &mut LinkedRuntime) -> Test {
 
 #[test]
 fn failed_tick_rejects_future_write_controls() -> Test {
-    let mut game = link(
-        &selection("first", "")?,
-        &[first::brick()?],
-        &BTreeMap::new(),
-    )?;
+    let mut game = link(&selection("first", "")?, &[first::brick()?])?;
     game.entity("counter", |kind| {
         kind.at_start(0_i64);
         kind.on(|_: &mut i64, _: &first::Change, _| {
@@ -177,30 +162,6 @@ fn controls_follow_game_event_delivery_and_capability_calls_survive_a_provider_s
 }
 
 #[test]
-fn reads_merged_config_by_concrete_or_capability_name() -> Test {
-    let no_launch = BTreeMap::new();
-    let launch = BTreeMap::from([(
-        "first".into(),
-        Config::from([("initial".into(), ConfigValue::I64(30))]),
-    )]);
-    for (overrides, launch, expected) in [
-        ("", &no_launch, 10),
-        ("config = { initial = 20 }", &no_launch, 20),
-        ("config = { initial = 20 }", &launch, 30),
-    ] {
-        let running =
-            link(&selection("first", overrides)?, &[first::brick()?], launch)?.initialize()?;
-        for address in ["first/initial", "cap:counter/initial"] {
-            assert_eq!(
-                running.controls().read(address, &ControlArgs::new())?,
-                ControlValue::I64(expected)
-            );
-        }
-    }
-    Ok(())
-}
-
-#[test]
 fn rejected_calls_do_not_enqueue_or_change_state() -> Test {
     let trace = new_trace();
     let mut runtime = game!(first, trace);
@@ -234,29 +195,6 @@ fn rejected_calls_do_not_enqueue_or_change_state() -> Test {
             .ok_or("accepted bad arguments")?;
         assert_eq!(error.code, "control.invalid_params");
     }
-    assert_eq!(
-        runtime
-            .controls()
-            .read("first/initial", &amount(1))
-            .err()
-            .map(|error| error.code),
-        Some("control.invalid_params")
-    );
-    assert_eq!(
-        runtime
-            .controls()
-            .read("first/change", &no_args)
-            .err()
-            .map(|error| error.code),
-        Some("control.invalid_params")
-    );
-    assert_eq!(
-        runtime
-            .enqueue("first/initial", Tick(1), &no_args)
-            .err()
-            .map(|error| error.code),
-        Some("control.invalid_params")
-    );
     runtime.step()?;
     assert!(entries(trace).is_empty());
     assert_eq!(
@@ -285,7 +223,7 @@ fn link_rejects_missing_extra_duplicate_or_wrong_native_write_bindings() -> Test
         (2, "twice"),
         (3, "declares event Change"),
     ] {
-        let brick = NativeBrick::new("brick.toml", &source, |_, _| Ok(()))?
+        let brick = NativeBrick::new("brick.toml", &source, |_| Ok(()))?
             .exports::<first::Change>()
             .exports::<first::Reset>()
             .writes::<first::Reset>("reset");
@@ -297,7 +235,7 @@ fn link_rejects_missing_extra_duplicate_or_wrong_native_write_bindings() -> Test
                 .writes::<first::Change>("change"),
             _ => brick.writes::<first::Reset>("change"),
         };
-        let error = link(&game, &[brick], &BTreeMap::new())
+        let error = link(&game, &[brick])
             .err()
             .ok_or("linked a bad write binding")?;
         assert_eq!(error.code, "brick.contract_mismatch");
@@ -327,10 +265,10 @@ fn write_preserves_typed_fields_and_targeting() -> Test {
         event = 'Set'
         params = { target = 'entity', flag = 'bool', speed = 'f32', amount = 'u64', type = 'string' }
     ";
-    let brick = NativeBrick::new("brick.toml", manifest, |_, _| Ok(()))?
+    let brick = NativeBrick::new("brick.toml", manifest, |_| Ok(()))?
         .exports::<Set>()
         .writes::<Set>("set");
-    let mut game = link(&selection("typed", "")?, &[brick], &BTreeMap::new())?;
+    let mut game = link(&selection("typed", "")?, &[brick])?;
     game.entity("target", |kind| {
         kind.at_start(true).at_start(false);
         kind.on(move |wanted: &mut bool, _: &Identify, me| {
@@ -418,7 +356,6 @@ fn an_entity_sending_an_event_of_a_brick_the_game_left_out_is_loud() -> Test {
     let mut builder = link(
         &selection("first", "")?,
         &[first::brick()?, second::brick()?],
-        &BTreeMap::new(),
     )?;
     builder.entity("counter", |kind| {
         kind.at_start(0_i64);
@@ -453,7 +390,7 @@ fn an_entity_sending_an_event_of_a_brick_the_game_left_out_is_loud() -> Test {
 fn draw_reaches_the_registered_draw_systems() -> Test {
     let drawn = new_trace();
     let source = format!("name = 'first'\n{BRICK}[systems.show]\nphase = 'draw'\n");
-    let brick = NativeBrick::new("brick.toml", &source, move |brick, _| {
+    let brick = NativeBrick::new("brick.toml", &source, move |brick| {
         brick.draw("show", move || {
             if let Ok(mut entries) = drawn.lock() {
                 entries.push((Tick(0), 1));
@@ -466,7 +403,7 @@ fn draw_reaches_the_registered_draw_systems() -> Test {
     .exports::<first::Reset>()
     .writes::<first::Change>("change")
     .writes::<first::Reset>("reset");
-    let mut runtime = link(&selection("first", "")?, &[brick], &BTreeMap::new())?.initialize()?;
+    let mut runtime = link(&selection("first", "")?, &[brick])?.initialize()?;
     runtime.step()?;
     runtime.draw()?;
     assert_eq!(entries(drawn), [(Tick(0), 1)]);

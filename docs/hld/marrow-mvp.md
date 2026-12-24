@@ -86,7 +86,7 @@ An agent can’t look at an editor, so everything an editor shows a human must b
 | Hot reload | Assets, scenes and scripts reload without a restart; Rust code reloads in dev only | [Subsecond hot patching for Bevy](https://docs.rs/crate/bevy_simple_subsecond_system/0.1.9) |
 | Structured output | Logs, errors and test results as JSON lines with stable codes |  |
 | Tests | Scripted assertions on world state plus golden-image checks on captured frames |  |
-| Self-description | One command dumps every brick, control, component and config schema, so an agent can plan without reading source | `rpc.discover` |
+| Self-description | One command dumps every brick, control and component schema, so an agent can plan without reading source | `rpc.discover` |
 
 Two things matter more than any single feature. First, the CLI and the live server must share one command set, so whatever an agent learns works in both. Second, every error must say what to change, because the agent’s next move depends on it.
 
@@ -245,20 +245,10 @@ A brick comes in one of two kinds. A **native brick** is a Rust crate, for anyth
 name = "physics2d"
 version = "0.1.0"
 provides = ["physics2d"]          # capability; two bricks providing the same one conflict
-requires = ["core >= 0.1"]
-after = ["input"]                  # system ordering against other bricks
-
-[config]                           # typed, defaulted, set per game in game.toml
-gravity = { type = "vec2", default = [0, -400] }
 
 [controls.apply_impulse]           # callable from CLI, RPC and scripts
 params = { entity = "entity", impulse = "vec2" }
 effect = "write"
-
-[controls.raycast]
-params = { from = "vec2", to = "vec2" }
-returns = "hit?"
-effect = "read"
 ```
 
 ```rust
@@ -273,8 +263,8 @@ Rules that make bricks snap together:
 
 - **Components and resources** are reflected types with generated JSON schemas, so the inspector, scenes and scripts all see them by name.
 - **Systems** go into named schedule slots with ordering by brick name, never by internal labels.
-- **Controls** are the only way to command a brick. Each has a name, typed params, a return type and an effect class (read or write). The CLI, the RPC server and scripts all call the same handler.
-- **Config** is typed with defaults; a game overrides it under `[bricks.<name>]` in `game.toml`.
+- **Controls** are the only way to command a brick. Each has a name and typed params, and sends one of the brick's declared events. The CLI, the RPC server and scripts all call the same handler.
+- **Settings** live in entities, never in the brick. A brick that needs a value asks with an event, and the entity answers with one.
 - **Capabilities** (`provides`) let two bricks offer the same thing, such as a voxel renderer and a 2D renderer, and let the resolver refuse a game that picks both for one slot.
 
 ### Reusable bricks and the brick library
@@ -283,8 +273,8 @@ The goal is that each game leaves behind bricks the next game can use, so later 
 
 - **Build in place.** A game keeps its own systems in `mygame/bricks/<name>/`, each with a manifest, its code or scripts, default assets, a sample scene and tests.
 - **Export.** `eng brick export <name>` checks that the brick has no references into the game outside its manifest, runs its tests against its own sample scene, stamps a version, and copies it into a brick library (a folder or a git repo).
-- **Reuse by name.** `eng brick add platformer-controller@1.2` in another game pulls it from the library; its config goes under `[bricks.platformer-controller]` in `game.toml`.
-- **Discover.** `eng brick search` and `eng schema` show each brick’s controls, components, config and sample scene, so an agent can pick bricks without reading their source.
+- **Reuse by name.** `eng brick add platformer-controller@1.2` in another game pulls it from the library, and the game names it under `[bricks.platformer-controller]` in `game.toml`.
+- **Discover.** `eng brick search` and `eng schema` show each brick’s controls, components and sample scene, so an agent can pick bricks without reading their source.
 - **Versioning.** Changing a control’s params or a component’s fields is a breaking change and needs a new major version; the resolver refuses games that mix incompatible versions.
 
 ### System graph view
@@ -300,7 +290,7 @@ There is no editor, but there is a picture of what is inside a game. `eng graph`
 
 ```text
 mygame/
-  game.toml          # name, bricks and their config, window and virtual resolution, start scene
+  game.toml          # name and bricks, window and virtual resolution, start scene
   bricks/            # this game's own bricks, ready to export
   scenes/*.scene.json
   prefabs/*.prefab.json
@@ -318,7 +308,7 @@ Every command prints JSON when given `--json`, and every command also exists as 
 | --- | --- |
 | `eng new <name>` | Create a project from a template |
 | `eng brick add / list / new` | Add a brick to `game.toml`, list available bricks, scaffold a new brick crate |
-| `eng schema` | Dump every brick, control, component and config schema; regenerate `types/` |
+| `eng schema` | Dump every brick, control and component schema; regenerate `types/` |
 | `eng check` | Validate manifests, scenes and scripts (brick-language type check) without running |
 | `eng run [--headless] [--frames N] [--seed S]` | Run windowed or headless at a fixed timestep |
 | `eng capture --frames 1,60,120 --out shots/` | Headless run that writes PNGs of the virtual-resolution frame |
@@ -391,7 +381,7 @@ Fifteen LLDs cover the MVP; the first four are the spine, and nothing visual can
 | # | LLD | Covers | Depends on | Milestone it unlocks |
 | --- | --- | --- | --- | --- |
 | 1 | Kernel runtime | App loop, schedules, fixed timestep, time, seeded RNG, events, error model, JSON-lines output | None | `eng run --headless --frames N` on an empty world |
-| 2 | Brick system | `Brick` contract for native and brick-language bricks, `brick.toml`, registry, dependency and capability resolution, config, control bus | 1 | A hello-world brick with a control |
+| 2 | Brick system | `Brick` contract for native and brick-language bricks, `brick.toml`, registry, dependency and capability resolution, control bus | 1 | A hello-world brick with a control |
 | 3 | Control API and CLI | Command set, `eng` CLI, JSON-RPC `eng serve`, MCP adapter, `schema`, `inspect`, `ctl` | 1, 2 | An agent can list, query and call controls |
 | 4 | System graph view | `graph.json` from manifests and status, HTML and Mermaid output, planned bricks | 2, 3 | The whole planned engine visible before most of it exists |
 | 5 | Scenes, prefabs and reflection | Text formats, JSON schemas from reflected types, load and save, validation in `eng check` | 1, 2 | Worlds defined in files |

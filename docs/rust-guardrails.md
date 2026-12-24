@@ -79,11 +79,13 @@ Remaining gap, if any:
 | A system reads wall time | Expose simulation ticks. Reject calls to resolved wall-clock APIs in simulation code, not host pacing | Aliased calls fail; simulation clock and platform pacing pass. |
 | Correctly typed code delivers an event twice | Two-reader, two-tick regression test | Both readers see the batch once; the next batch is empty. |
 | A brick reaches into an entity | Bricks get a `Brick` with no way to an entity; systems accept only `Tick`, `Reader` and `Writer` | Asking for an entity's values or defining one from a brick fails to compile; sending an event passes. |
-| A brick remembers something between ticks | Systems and reactions must be `Copy`, and a lint rejects statics that hold state | A captured counter fails to compile and a static one fails the lint; `Copy` settings and fixed tables pass. |
+| A brick remembers something between ticks | Systems and reactions must be `Copy`, and a lint rejects statics that hold state | A captured counter fails to compile and a static one fails the lint; fixed `Copy` constants pass. |
 | A brick imports another brick's internals | Remove that edge; check resolved Cargo package identities and declared interfaces | Renaming the forbidden dependency still fails; a shared contract passes. |
 | Release includes the interpreter | Inspect target normal dependencies and packaged artifacts | Development may include it; a release fixture must not. |
 | Code works locally but not on a supported target | Add the failing target/feature combination to the relevant CI job | Reproduce with the same lockfile, toolchain and flags. |
 | A missing tool, stale fixture or flaky test blocks the loop | Check prerequisites, isolate inputs and record seed/order; fix the cause | Clean setup works; deliberately missing prerequisites produce a specific remedy. Never retry to green. |
+| A waiting branch silently duplicates a decision number or log entry when main appends its own | Merge main into the branch and rerun `checks/verify.sh` before merging the PR; renumber any decision main took first | `test_wiki.py` rejects duplicate decision IDs on the merged tree. |
+| A PR merges while its checks are still running | Watch `gh pr checks` until every check passes before merging | The merge state is clean, not unstable, at merge time. |
 
 ## Rust rules and enforcement
 

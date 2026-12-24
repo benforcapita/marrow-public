@@ -1,6 +1,4 @@
-use eng_brick::{
-    BrickManifest, Config, ConfigValue, ContractRef, Control, FieldType, GameManifest,
-};
+use eng_brick::{BrickManifest, ContractRef, FieldType, GameManifest};
 use eng_core::{Phase, Slot};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -14,30 +12,12 @@ fn parses_full_brick_contract_and_game_overrides() -> Test {
     assert_eq!(brick.name(), "test-switch");
     assert_eq!(brick.version().to_string(), "1.2.3");
     assert_eq!(brick.provides(), ["switch"]);
-    assert_eq!(
-        brick.capabilities()["switch"].controls,
-        ["enabled", "set-enabled"]
-    );
+    assert_eq!(brick.capabilities()["switch"].controls, ["set-enabled"]);
     assert_eq!(brick.events()["Changed"].fields.len(), 2);
     assert_eq!(brick.events()["Changed"].fields["enabled"], FieldType::Bool);
-    assert!(matches!(&brick.controls()["enabled"],
-        Control::Read { config, returns: FieldType::Bool } if config == "enabled"
-    ));
-    assert!(matches!(&brick.controls()["set-enabled"],
-        Control::Write { event, params } if event == "Changed" && params["enabled"] == FieldType::Bool
-    ));
-    assert_eq!(
-        brick.config().len(),
-        4,
-        "every declared config field is kept"
-    );
-    assert_eq!(brick.config()["enabled"].default, ConfigValue::Bool(false));
-    assert_eq!(brick.config()["limit"].default, ConfigValue::U64(u64::MAX));
-    assert_eq!(brick.config()["offset"].default, ConfigValue::I64(i64::MIN));
-    assert_eq!(
-        brick.config()["label"].default,
-        ConfigValue::String("initial".into())
-    );
+    let control = &brick.controls()["set-enabled"];
+    assert_eq!(control.event, "Changed");
+    assert_eq!(control.params["enabled"], FieldType::Bool);
     assert_eq!(brick.systems()["initialize"].phase, Slot::Startup);
     assert_eq!(brick.systems()["collect"].phase, Slot::Prepare);
     assert_eq!(brick.systems()["observe"].phase, Slot::React);
@@ -68,11 +48,9 @@ fn parses_full_brick_contract_and_game_overrides() -> Test {
 fn accepts_minimal_brick_and_empty_selection() -> Test {
     let brick = BrickManifest::parse("brick.toml", MINIMAL)?;
     assert!(brick.systems().is_empty());
-    assert!(brick.config().is_empty());
     for source in ["", "[bricks]", "bricks = {}"] {
         let game = GameManifest::parse("game.toml", source)?;
         assert!(game.bricks().is_empty());
-        assert!(brick.merge_config(&game, &Config::new())?.is_empty());
     }
     Ok(())
 }
@@ -90,7 +68,6 @@ fn rejects_unknown_keys_and_duplicates_with_source_locations() -> Test {
     for addition in [
         "name = 'test-other'",
         "[requires]\nother = []",
-        "[config.enabled]\ntype = 'bool'\ndefault = false\nother = true",
         "[events.Changed]\nother = true",
         "[systems.update]\nphase = 'prepare'\nother = true",
         "[controls.enabled]\neffect = 'read'\nreturns = 'bool'\nother = true",
@@ -159,7 +136,11 @@ fn validates_names_references_exports_and_read_only_declarations() -> Test {
             "provides",
         ),
         ("[systems.update]", "[systems.up--date]", "systems"),
-        ("[controls.enabled]", "[controls.Enabled]", "controls"),
+        (
+            "[controls.set-enabled]",
+            "[controls.Set-enabled]",
+            "controls",
+        ),
         ("[events.Changed.fields]", "[events.\"\".fields]", "events"),
         (
             "Enabled = \"bool\"",
@@ -177,7 +158,7 @@ fn validates_names_references_exports_and_read_only_declarations() -> Test {
             "capabilities.switch.events",
         ),
         (
-            "controls = [\"enabled\", \"set-enabled\"]",
+            "controls = [\"set-enabled\"]",
             "controls = ['missing']",
             "capabilities.switch.controls",
         ),
@@ -268,7 +249,7 @@ fn a_brick_names_only_its_own_declared_entries() -> Test {
 }
 
 #[test]
-fn controls_must_match_local_events_or_config_and_cannot_be_called_by_bricks() -> Test {
+fn controls_must_match_local_events_and_cannot_be_called_by_bricks() -> Test {
     for (source, key) in [
         (
             BRICK.replace("event = \"Changed\"", "event = 'test-other/Changed'"),
@@ -293,14 +274,6 @@ fn controls_must_match_local_events_or_config_and_cannot_be_called_by_bricks() -
             "controls.set-enabled",
         ),
         (
-            BRICK.replace("config = \"enabled\"", "config = 'missing'"),
-            "controls.enabled",
-        ),
-        (
-            BRICK.replace("returns = \"bool\"", "returns = 'i64'"),
-            "controls.enabled",
-        ),
-        (
             BRICK.replace(
                 "phase = \"simulate\"",
                 "phase = 'simulate'\ncalls = ['test-switch/enabled']",
@@ -317,6 +290,63 @@ fn controls_must_match_local_events_or_config_and_cannot_be_called_by_bricks() -
             .ok_or("accepted an invalid control contract")?;
         assert_eq!(error.code, "brick.invalid_manifest");
         assert!(error.message.contains(key), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_brick_cannot_declare_settings() -> Test {
+    for source in [
+        "[config.enabled]\ntype = 'bool'\ndefault = false",
+        "[config]",
+        "config = {}",
+    ] {
+        let error = BrickManifest::parse("brick.toml", &format!("{MINIMAL}{source}"))
+            .err()
+            .ok_or_else(|| format!("accepted brick settings: {source}"))?;
+        assert_eq!(error.code, "brick.invalid_manifest");
+        assert!(error.message.contains("config"), "{error}");
+        assert!(
+            error.hint.contains("Put the setting in an entity"),
+            "hint teaches the rule: {error}"
+        );
+    }
+    for source in [
+        "[bricks.test-switch]\nversion = '1.2.3'\n[bricks.test-switch.config]\nenabled = true",
+        "[bricks.test-switch]\nversion = '1.2.3'\n[bricks.test-switch.config]",
+        "[bricks.test-switch]\nversion = '1.2.3'\nconfig = { enabled = true }",
+        "[bricks.test-switch]\nversion = '1.2.3'\nconfig = {}",
+    ] {
+        let error = GameManifest::parse("game.toml", source)
+            .err()
+            .ok_or_else(|| format!("accepted game settings: {source}"))?;
+        assert_eq!(error.code, "brick.invalid_manifest");
+        assert!(error.message.contains("config"), "{error}");
+        assert!(
+            error.hint.contains("Put the setting in an entity"),
+            "hint teaches the rule: {error}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_read_control_is_rejected() -> Test {
+    for control in [
+        "effect = 'read'\nconfig = 'enabled'\nreturns = 'bool'",
+        "effect = 'read'\nconfig = 'enabled'",
+        "effect = 'read'",
+    ] {
+        let source = format!("{MINIMAL}[controls.enabled]\n{control}");
+        let error = BrickManifest::parse("brick.toml", &source)
+            .err()
+            .ok_or_else(|| format!("accepted a read control: {control}"))?;
+        assert_eq!(error.code, "brick.invalid_manifest");
+        assert!(error.message.contains("controls.enabled"), "{error}");
+        assert!(
+            error.hint.contains("nothing to read"),
+            "hint teaches the rule: {error}"
+        );
     }
     Ok(())
 }
@@ -380,8 +410,8 @@ fn rejects_duplicate_brick_declaration_list_entries() -> Test {
             "capabilities.switch.events",
         ),
         (
-            "controls = [\"enabled\", \"set-enabled\"]",
-            "enabled",
+            "controls = [\"set-enabled\"]",
+            "set-enabled",
             "capabilities.switch.controls",
         ),
         ("after = [\"collect\"]", "collect", "systems.update.after"),
@@ -404,95 +434,6 @@ fn rejects_duplicate_brick_declaration_list_entries() -> Test {
         assert_eq!(error.code, "brick.invalid_manifest");
         assert!(error.message.contains(path), "{error}");
         assert!(error.message.contains("duplicate entry"), "{error}");
-    }
-    Ok(())
-}
-
-#[test]
-fn merges_defaults_game_and_launch_per_field() -> Test {
-    let brick = BrickManifest::parse("brick.toml", BRICK)?;
-    let empty = GameManifest::parse("game.toml", "")?;
-    let defaults = brick.merge_config(&empty, &Config::new())?;
-    assert_eq!(defaults["enabled"], ConfigValue::Bool(false));
-    assert_eq!(defaults["limit"], ConfigValue::U64(u64::MAX));
-    assert_eq!(defaults["offset"], ConfigValue::I64(i64::MIN));
-    let game = GameManifest::parse("game.toml", GAME)?;
-    let game_values = brick.merge_config(&game, &Config::new())?;
-    assert_eq!(game_values["enabled"], ConfigValue::Bool(true));
-    assert_eq!(game_values["limit"], ConfigValue::U64(0));
-    let launch = Config::from([
-        ("enabled".into(), ConfigValue::Bool(false)),
-        ("limit".into(), ConfigValue::U64(u64::MAX)),
-    ]);
-    let merged = brick.merge_config(&game, &launch)?;
-    assert_eq!(merged["enabled"], ConfigValue::Bool(false));
-    assert_eq!(merged["limit"], ConfigValue::U64(u64::MAX));
-    assert_eq!(merged["label"], ConfigValue::String("initial".into()));
-    Ok(())
-}
-
-#[test]
-fn rejects_bad_config_defaults_and_overrides_without_coercion() -> Test {
-    let brick = BrickManifest::parse("brick.toml", BRICK)?;
-    let launch = Config::from([("limit".into(), ConfigValue::U64(0))]);
-    for invalid in [
-        "'18446744073709551616'",
-        "'-1'",
-        "'+1'",
-        "' 1'",
-        "''",
-        "1",
-        "1.0",
-    ] {
-        let source = BRICK.replace("\"18446744073709551615\"", invalid);
-        let error = BrickManifest::parse("fixtures/brick.toml", &source)
-            .err()
-            .ok_or("accepted an invalid default")?;
-        assert_eq!(error.code, "brick.invalid_config");
-        assert_eq!(error.file.as_deref(), Some("fixtures/brick.toml"));
-        assert!(error.message.contains("config.limit.default"));
-
-        let source = GAME.replace("\"0\"", invalid);
-        let game = GameManifest::parse("fixtures/game.toml", &source)?;
-        let error = brick
-            .merge_config(&game, &launch)
-            .err()
-            .ok_or("accepted an invalid game override")?;
-        assert_eq!(error.code, "brick.invalid_config");
-        assert_eq!(error.file.as_deref(), Some("fixtures/game.toml"));
-        assert!(error.message.contains("bricks.test-switch.config.limit"));
-    }
-    for overrides in [
-        "extra = true",
-        "enabled = 'true'",
-        "label = 1",
-        "offset = 1.5",
-        "offset = '1'",
-    ] {
-        let game = GameManifest::parse(
-            "game.toml",
-            &format!(
-                "[bricks.test-switch]\nversion = '1.2.3'\n[bricks.test-switch.config]\n{overrides}"
-            ),
-        )?;
-        let error = brick
-            .merge_config(&game, &Config::new())
-            .err()
-            .ok_or("accepted bad game config")?;
-        assert_eq!(error.code, "brick.invalid_config");
-    }
-    let game = GameManifest::parse("game.toml", GAME)?;
-    for (key, value) in [
-        ("extra", ConfigValue::Bool(true)),
-        ("limit", ConfigValue::I64(0)),
-        ("limit", ConfigValue::String("0".into())),
-    ] {
-        let error = brick
-            .merge_config(&game, &Config::from([(key.into(), value)]))
-            .err()
-            .ok_or("accepted bad launch config")?;
-        assert_eq!(error.code, "brick.invalid_config");
-        assert!(error.message.contains(&format!("launch config.{key}")));
     }
     Ok(())
 }

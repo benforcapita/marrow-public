@@ -1,19 +1,20 @@
 name = "checker"
 version = "1.0.0"
 
-[config.at_start]
-type = "u64"
-default = "1"
-
 [events.Roll]
 
 [events.Here.fields]
 entity = "entity"
 
+[events.Census]
+
+[events.Counted.fields]
+souls = "u64"
+
 [systems.roll]
 phase = "prepare"
-sends = ["checker/Roll"]
+sends = ["checker/Roll", "checker/Census"]
 
 [systems.count]
 phase = "react"
-receives = ["checker/Here"]
+receives = ["checker/Here", "checker/Counted"]

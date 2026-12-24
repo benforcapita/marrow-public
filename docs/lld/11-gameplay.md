@@ -16,4 +16,4 @@ anything between ticks.
 
 ## Integration proof
 
-For each brick, document `brick.toml`, config defaults, control effects, events and ordering. Run its own fixture before composing the approved sample. Use only public contracts. Replay one interaction with audio and overlays enabled and disabled; compare simulation state, not intentionally different output pixels.
+For each brick, document `brick.toml`, control effects, events and ordering. Run its own fixture before composing the approved sample. Use only public contracts. Replay one interaction with audio and overlays enabled and disabled; compare simulation state, not intentionally different output pixels.

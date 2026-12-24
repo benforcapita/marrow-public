@@ -53,7 +53,7 @@ struct Notes {
     pictures: Vec<Picture>,
 }
 
-/// Leaked and shared by reference, because a brick can hold only `Copy` settings.
+/// Leaked and shared by reference, because a brick can hold only fixed `Copy` constants.
 #[derive(Clone, Copy)]
 pub struct Environment(&'static Mutex<Notes>);
 

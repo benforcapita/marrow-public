@@ -4,8 +4,6 @@
 
 mod entities;
 
-use std::collections::BTreeMap;
-
 use eng_brick::{GameManifest, LinkedGame, LinkedRuntime, NativeBrick, link};
 use eng_core::{Event, FrameCount, Phase, Slot};
 use testing_checker::{self as checker, Totals};
@@ -77,9 +75,6 @@ version = "1.0.0"
 
 [bricks.checker]
 version = "1.0.0"
-
-[bricks.checker.config]
-at_start = "1"
 "#;
 
 /// Adds the faulty brick to the game.
@@ -117,7 +112,7 @@ fn link_game(
     let environment = Environment::default();
     let bricks = change(standard_bricks(&environment)?)?;
     let manifest = GameManifest::parse("game.toml", toml).map_err(text)?;
-    let mut linked = link(&manifest, &bricks, &BTreeMap::new()).map_err(text)?;
+    let mut linked = link(&manifest, &bricks).map_err(text)?;
     entities::define(&mut linked, &environment);
     Ok((linked, environment))
 }
@@ -228,8 +223,12 @@ fn any_phase() -> Verdict {
             for collision_phase in phases {
                 let mut toml = GAME.to_string();
                 for (brick, systems, phase) in [
-                    ("spawner", ["call"].as_slice(), spawner_phase),
-                    ("weapon", ["fly", "fire", "burst"].as_slice(), weapon_phase),
+                    ("spawner", ["call", "raise"].as_slice(), spawner_phase),
+                    (
+                        "weapon",
+                        ["fly", "fire", "burst", "aim"].as_slice(),
+                        weapon_phase,
+                    ),
                     ("collision", ["ask", "compare"].as_slice(), collision_phase),
                 ] {
                     for system in systems {
@@ -284,7 +283,7 @@ struct Mine;
 
 fn failing_entity() -> Verdict {
     fn explode<E: Event>(_: &mut Mine, _: &E, me: &mut eng_core::Me) -> faulty::Outcome {
-        faulty::fail(me.tick(), 3)
+        faulty::fail(me.tick(), 5)
     }
     let (mut linked, _) = link_game(GAME, Ok)?;
     linked.entity("mine", |kind| {
@@ -293,7 +292,7 @@ fn failing_entity() -> Verdict {
     let mut runtime = linked.initialize().map_err(text)?;
     let result = runtime.run(FrameCount(TICKS));
     let names = ["mine", faulty::CODE, "lib.rs"];
-    checker::stopped(result, "runtime.entity_failed", Some((None, 3)), &names)?;
+    checker::stopped(result, "runtime.entity_failed", Some((None, 5)), &names)?;
     checker::stopped(runtime.step(), "runtime.failed", None, &[])
 }
 

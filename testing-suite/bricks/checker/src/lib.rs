@@ -22,6 +22,16 @@ publish!(
     Here { entity: Entity }
 );
 
+publish!(
+    /// Asks the game's director how many entities the game started with.
+    Census {}
+);
+
+publish!(
+    /// The director's answer to `Census`.
+    Counted { souls: u64 }
+);
+
 /// What a scenario should add up to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Totals {
@@ -44,46 +54,64 @@ fn same<T: PartialEq + std::fmt::Debug>(what: &str, got: T, want: T) -> Result<(
     Err(wrong(format!("{what}: got {got:?}, expected {want:?}.")))
 }
 
-/// The brick with its own `brick.toml`, as a real brick ships. `at_start` is the
-/// number of entities the game starts with, read from the brick's config.
+/// The brick with its own `brick.toml`, as a real brick ships. The number of
+/// entities the game started with is a setting: the brick asks `Census` every
+/// tick and the game's director answers `Counted`.
 pub fn brick(environment: &Environment) -> Result<NativeBrick, ManifestError> {
     let log = *environment;
-    let make = move |brick: &mut eng_core::Brick, settings: &eng_brick::Settings| {
-        let at_start = settings.u64("at_start")? as usize;
-        brick.prepare("roll", |mut out: Writer<Roll>| {
-            out.send(Roll {});
-            Ok(())
-        });
-        brick.react("count", move |Tick(tick): Tick, here: Reader<Here>| {
-            log.note(Tick(tick), NAME, What::Checked, None);
-            let records = log.records();
-            // An answer read now was given a tick ago, to a roll sent two ticks ago.
-            // Whoever gave it was created before that, so ordered three ticks ago.
-            let expected = if tick < 3 {
-                0
-            } else {
-                let ordered = records.iter().filter(|record| {
-                    record.what == What::Sent(Label::Order) && record.tick + 3 <= tick
-                });
-                let left = records
-                    .iter()
-                    .filter(|record| record.what == What::Left && record.tick + 2 <= tick);
-                at_start + ordered.count() - left.count()
-            };
-            same(
-                &format!("Entities in tick {tick}"),
-                here.read().len(),
-                expected,
-            )?;
-            let answers: BTreeSet<_> = here.read().iter().map(|here| here.entity).collect();
-            same("Entities that answered once", answers.len(), expected)
-        });
+    let make = move |brick: &mut eng_core::Brick| {
+        brick.prepare(
+            "roll",
+            |mut out: Writer<Roll>, mut census: Writer<Census>| {
+                out.send(Roll {});
+                census.send(Census {});
+                Ok(())
+            },
+        );
+        brick.react(
+            "count",
+            move |Tick(tick): Tick, here: Reader<Here>, counted: Reader<Counted>| {
+                log.note(Tick(tick), NAME, What::Checked, None);
+                let records = log.records();
+                // An answer read now was given a tick ago, to a roll sent two ticks ago.
+                // Whoever gave it was created before that, so ordered three ticks ago.
+                let expected = if tick < 3 {
+                    0
+                } else {
+                    let souls = match counted.read() {
+                        [answer] => answer.souls as usize,
+                        answers => {
+                            return Err(wrong(format!(
+                                "Counted answers in tick {tick}: got {}, expected exactly one.",
+                                answers.len()
+                            )));
+                        }
+                    };
+                    let ordered = records.iter().filter(|record| {
+                        record.what == What::Sent(Label::Order) && record.tick + 3 <= tick
+                    });
+                    let left = records
+                        .iter()
+                        .filter(|record| record.what == What::Left && record.tick + 2 <= tick);
+                    souls + ordered.count() - left.count()
+                };
+                same(
+                    &format!("Entities in tick {tick}"),
+                    here.read().len(),
+                    expected,
+                )?;
+                let answers: BTreeSet<_> = here.read().iter().map(|here| here.entity).collect();
+                same("Entities that answered once", answers.len(), expected)
+            },
+        );
         Ok(())
     };
     Ok(
         NativeBrick::new("checker/brick.toml", include_str!("../brick.toml"), make)?
             .exports::<Roll>()
-            .exports::<Here>(),
+            .exports::<Here>()
+            .exports::<Census>()
+            .exports::<Counted>(),
     )
 }
 

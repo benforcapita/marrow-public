@@ -1,10 +1,21 @@
 name = "spawner"
 version = "1.0.0"
 
+[events.Cast]
+
+[events.Casted.fields]
+place = "u64"
+health = "i64"
+
 [events.Due.fields]
 place = "u64"
 health = "i64"
 
 [systems.call]
 phase = "prepare"
+sends = ["spawner/Cast"]
+
+[systems.raise]
+phase = "simulate"
+receives = ["spawner/Casted"]
 sends = ["spawner/Due"]

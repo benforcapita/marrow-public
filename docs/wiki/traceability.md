@@ -452,4 +452,40 @@ mutation run gained a test in PR A of [plan 02](../plans/02-close-the-gaps.md).
 **Lint bypasses:** a later audit got sealed impls, statics and clock reads past the
 project lints. Ben asked for one focused fix, recorded in [D053](decisions.md#d053).
 
+**Next:** [settings are entities](#14-settings-are-entities).
+
+---
+
+## 14 Settings are entities
+
+**24 December 2026 | branch `brick/no-settings` | main at 7cef5e0**
+
+**Question:** bricks could still hold settings — the last state outside entities. How does the rule "all state lives in entities" close over them before step 03 builds the control API?
+
+| Ben asked or directed | Outcome |
+| --- | --- |
+| "Bricks have no settings. A brick can't hold a value, and it can't even recommend a default. Settings are an entity like any other." Fix the code, tests and docs before step 03 | [D055](decisions.md#d055) and the second revision of [LLD 02](../lld/02-brick-system.md). |
+| Answer first: where does a settings entity get its first values, and how does whoever launches the game change them? | First values come from the game's code; launch-time changes go through write controls, queued for the first tick, so launch and in-game changes take one path and replay the same way. |
+| Answer second: can systems hold fixed `Copy` values, like the tables of targets and shots in the test bricks? | Fixed constants a brick's logic is made of stay. The tables are content a game would tune, so they moved into a settings entity. |
+| "yes" to the revised LLD 02, then "yes" to the plan | [Plan 02-settings-are-entities](../plans/02-settings-are-entities.md) executed in three commits: read controls removed, settings removed atomically with the suite migration, D055 recorded and every document corrected. |
+
+**What changed:** `[config]` in `brick.toml`, `[bricks.<name>.config]` in
+`game.toml` and launch values are rejected with `brick.invalid_manifest`. Native
+bricks register without `Settings`, so capturing a value between ticks no longer
+compiles. Read controls are gone; write controls are unchanged. The testing
+suite's new `director` entity starts with the targets and shots tables in the
+game's code, consumes them as events arrive, and answers the spawner, weapon and
+checker when they ask. Ask and answer costs two ticks, so the fight shifts two
+ticks later uniformly; the totals are unchanged (24 hits, 3 late, 3 deaths,
+score 3) and `fight.txt` regenerated.
+
+**Rulings recorded in the session ledger:** the director needs no logging, and
+the mine scenario explodes at tick 5 — the plan's estimate of 6 counted one hop
+too many in the ask-and-answer chain, which the plan itself anticipated. While
+the branch waited, main numbered two other decisions first, so the settings
+decision is D055, not the D053 the plan reserved.
+
+**Evidence:** `bash checks/verify.sh` passed before each commit; the golden-frame
+diff is a pure two-tick shift with identical composition.
+
 **Next:** [where we left off](../TASKS.md#where-we-left-off).

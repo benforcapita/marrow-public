@@ -6,7 +6,7 @@ the CLI and live command adapters. It coordinates compilers, not simulation.
 ## Build plan
 
 1. Read the target and project. Use the LLD 02 resolver once to pin the
-   selected providers, versions, registration order and effective config.
+   selected providers, versions and registration order.
    Reject unsupported targets and conflicting providers before code generation.
 2. Derive schemas from that selection. Validate scenes and check Narrow
    modules against those schemas. Skip Narrow entirely for native-only games.

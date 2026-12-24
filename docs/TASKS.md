@@ -53,7 +53,7 @@ Needs: none.
 Needs: 01.
 
 - [x] Give systems typed events as declared access. Test real order conflicts and read-only drawing ([D019](wiki/decisions.md#d019), [D041](wiki/decisions.md#d041)).
-- [x] Parse and validate `brick.toml` and `game.toml`, including typed config, schemas and access declarations ([D034](wiki/decisions.md#d034)).
+- [x] Parse and validate `brick.toml` and `game.toml`, including schemas and access declarations ([D034](wiki/decisions.md#d034)). Typed config was removed again by [D055](wiki/decisions.md#d055).
 - [x] Define linked `Brick` registrations and validate their bindings against the manifest ([D044](wiki/decisions.md#d044)).
 - [x] Run `prepare`, `simulate` and `react` in every tick, with a separate read-only `draw` ([D021](wiki/decisions.md#d021)).
 - [x] Keep creation, interaction and removal on separate ticks ([D027](wiki/decisions.md#d027)). Only the runtime creates entities ([D037](wiki/decisions.md#d037)).
@@ -67,7 +67,7 @@ Needs: 01.
 - [x] Get the rest of LLD 02 approved ([D043](wiki/decisions.md#d043)).
 - [x] Let entities subscribe to events and change only themselves ([D039](wiki/decisions.md#d039)), one step per tick ([D040](wiki/decisions.md#d040)).
 - [x] Take components out of `brick.toml`, and every way to reach an entity out of the brick API. Prove it with compile-fail tests ([D041](wiki/decisions.md#d041)).
-- [x] Keep all state in entities: systems and reactions capture only `Copy` settings, and a lint rejects statics that hold state ([D042](wiki/decisions.md#d042)).
+- [x] Keep all state in entities: systems and reactions capture only fixed `Copy` constants, and a lint rejects statics that hold state ([D042](wiki/decisions.md#d042)). Settings were the exception until [D055](wiki/decisions.md#d055) removed them.
 - [x] Move the [testing suite](wiki/kernel.md#the-testing-suite) to events. Health and score are now entities, not bricks.
 - [x] Reject unknown field types in event and control declarations.
 - [x] Load a native test brick from a `game.toml`. Swap providers without changing the entity.

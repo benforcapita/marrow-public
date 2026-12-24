@@ -72,14 +72,15 @@ An event can name one entity with `Event::target`, and then only that entity get
 it. Otherwise every subscriber does. The ID says who an event is for. It opens
 nothing: there is no way to look an entity up.
 
-**A brick has no memory** ([D042](decisions.md#d042)). It knows only the settings it was
-given and the events that arrived this tick. If something must be remembered, an
-entity remembers it: the score is a value of the `board` entity, not of a score
-brick. If a brick needs positions, it asks each tick and entities answer.
+**A brick has no memory** ([D042](decisions.md#d042)). It knows only the events
+that arrived this tick. If something must be remembered, an entity remembers it:
+the score is a value of the `board` entity, not of a score brick. Settings are
+entities too ([D055](decisions.md#d055)): if a brick needs a value, it asks each
+tick and the entity answers with an event, the way it asks for positions.
 
 **The compiler enforces this.** A system that asks for an entity's values, a brick
 that defines an entity, a reaction that edits an event and a system or reaction
-that captures anything but `Copy` settings all fail to compile. The lint
+that captures anything but fixed `Copy` constants all fail to compile. The lint
 `marrow_hidden_memory` rejects statics that could hold state.
 The examples in [runtime.rs](../../kernel/eng-core/src/runtime.rs) and
 [entity.rs](../../kernel/eng-core/src/ecs/adapter/entity.rs) are tested for it.
@@ -87,20 +88,18 @@ The examples in [runtime.rs](../../kernel/eng-core/src/runtime.rs) and
 ## Brick and game manifests
 
 `eng-brick` parses `brick.toml` contracts and explicit `game.toml` selections
-without starting a runtime. It validates local declarations and decodes
-typed config in precedence order: brick defaults, game overrides, launch
-overrides. `resolve` then checks the selection and returns a plan: versions,
-config, one provider per capability and every system in order
-([D038](decisions.md#d038)). `link` turns that into a game that is ready to start: it checks
-each Rust brick against its own `brick.toml` and applies the game's config, phases
-and order ([D044](decisions.md#d044)). See [LLD 02](../lld/02-brick-system.md)
+without starting a runtime. It validates local declarations. `resolve` then
+checks the selection and returns a plan: versions, one provider per capability
+and every system in order ([D038](decisions.md#d038)). `link` turns that into a
+game that is ready to start: it checks each Rust brick against its own
+`brick.toml` and applies the game's phases and order ([D044](decisions.md#d044)). See [LLD 02](../lld/02-brick-system.md)
 and the [linking tests](../../kernel/eng-brick/tests/link.rs), which swap one provider for another.
 
 The linked game's [control bus](../lld/02-brick-system.md#control-bus) is host-only
-([D045](decisions.md#d045)). A read answers from merged config; a write queues the
-brick's typed event for the opening of a future tick. It is delivered through the
-same channel as a game event. Neither control can access an entity, and bricks
-send events rather than invoking controls.
+([D045](decisions.md#d045)). A write queues the brick's typed event for the
+opening of a future tick. It is delivered through the same channel as a game
+event. There are no reads: a brick holds nothing to read. Neither control can
+access an entity, and bricks send events rather than invoking controls.
 
 ## The graph
 

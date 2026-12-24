@@ -206,8 +206,8 @@ fn check(
 /// });
 /// ```
 ///
-/// Nor does a system that keeps something for later. Only `Copy` settings may go
-/// in, such as the `3` above. State belongs in an entity's values:
+/// Nor does a system that keeps something for later. Only fixed `Copy` constants
+/// may go in, such as the `3` above. State belongs in an entity's values:
 ///
 /// ```compile_fail,E0277
 /// use eng_core::RuntimeBuilder;

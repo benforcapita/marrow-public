@@ -1,9 +1,18 @@
 name = "weapon"
 version = "1.0.0"
 
+[events.Aim]
+
+[events.Aimed.fields]
+bullets = "u64"
+
 [events.Fired]
 
 [events.Fly]
+
+[systems.aim]
+phase = "prepare"
+sends = ["weapon/Aim"]
 
 [systems.fly]
 phase = "simulate"
@@ -11,9 +20,11 @@ sends = ["weapon/Fly"]
 
 [systems.fire]
 phase = "simulate"
+receives = ["weapon/Aimed"]
 sends = ["weapon/Fired"]
 
 [systems.burst]
 phase = "simulate"
+receives = ["weapon/Aimed"]
 sends = ["weapon/Fired"]
 after = ["fire"]

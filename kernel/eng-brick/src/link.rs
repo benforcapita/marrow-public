@@ -5,8 +5,8 @@ use eng_core::{Brick, Entity, Event, EventType, Phase, Registration, RuntimeBuil
 
 use crate::control::{BoundControl, MakeEvent, PendingEvent};
 use crate::{
-    BrickManifest, Config, ConfigValue, Control, ControlArgs, ControlBus, ControlValue, FieldType,
-    GameManifest, LinkedGame, ManifestError, resolve,
+    BrickManifest, ControlArgs, ControlBus, ControlValue, FieldType, GameManifest, LinkedGame,
+    ManifestError, resolve,
 };
 
 /// A Rust type that a `brick.toml` field type can describe.
@@ -110,60 +110,7 @@ macro_rules! publish {
     };
 }
 
-/// The config of one brick, merged from its defaults, the game and the launch.
-pub struct Settings<'a> {
-    file: &'a str,
-    config: &'a Config,
-}
-
-impl Settings<'_> {
-    fn get<T>(
-        &self,
-        name: &str,
-        wanted: &str,
-        read: impl Fn(&ConfigValue) -> Option<T>,
-    ) -> Result<T, ManifestError> {
-        self.config.get(name).and_then(read).ok_or_else(|| {
-            ManifestError::contract(
-                self.file,
-                format!("the Rust brick reads config.{name} as {wanted}, which is not declared"),
-                "Declare the field with that type, or read what is declared.",
-            )
-        })
-    }
-
-    pub fn bool(&self, name: &str) -> Result<bool, ManifestError> {
-        self.get(name, "bool", |value| match value {
-            ConfigValue::Bool(value) => Some(*value),
-            _ => None,
-        })
-    }
-
-    pub fn i64(&self, name: &str) -> Result<i64, ManifestError> {
-        self.get(name, "i64", |value| match value {
-            ConfigValue::I64(value) => Some(*value),
-            _ => None,
-        })
-    }
-
-    pub fn u64(&self, name: &str) -> Result<u64, ManifestError> {
-        self.get(name, "u64", |value| match value {
-            ConfigValue::U64(value) => Some(*value),
-            _ => None,
-        })
-    }
-
-    /// Text for as long as the program runs, because a system can hold only `Copy`
-    /// settings. Each call keeps one copy, so read it once while registering.
-    pub fn text(&self, name: &str) -> Result<&'static str, ManifestError> {
-        self.get(name, "string", |value| match value {
-            ConfigValue::String(value) => Some(&*value.clone().leak()),
-            _ => None,
-        })
-    }
-}
-
-type Register = dyn Fn(&mut Brick, &Settings) -> Result<(), ManifestError>;
+type Register = dyn Fn(&mut Brick) -> Result<(), ManifestError>;
 
 /// A brick written in Rust, together with its own `brick.toml`.
 pub struct NativeBrick {
@@ -201,7 +148,7 @@ impl NativeBrick {
     pub fn new(
         file: &str,
         manifest: &str,
-        register: impl Fn(&mut Brick, &Settings) -> Result<(), ManifestError> + 'static,
+        register: impl Fn(&mut Brick) -> Result<(), ManifestError> + 'static,
     ) -> Result<Self, ManifestError> {
         Ok(Self {
             manifest: BrickManifest::parse(file, manifest)?,
@@ -237,11 +184,11 @@ impl NativeBrick {
         ManifestError::contract(self.manifest.file(), message, hint)
     }
 
-    fn bind_controls(&self, config: &Config, bus: &mut ControlBus) -> Result<(), ManifestError> {
+    fn bind_controls(&self, bus: &mut ControlBus) -> Result<(), ManifestError> {
         let manifest = &self.manifest;
         let mut writes = BTreeMap::new();
         for (name, binding) in &self.writes {
-            let Some(Control::Write { event, .. }) = manifest.controls().get(*name) else {
+            let Some(control) = manifest.controls().get(*name) else {
                 return Err(self.wrong(
                     format!("Rust binds write control {name}, which is not declared as a write"),
                     "Bind only the write controls declared in the manifest.",
@@ -250,12 +197,13 @@ impl NativeBrick {
             if !self
                 .events
                 .iter()
-                .any(|exported| exported.name == event && exported.event == binding.event)
+                .any(|exported| exported.name == control.event && exported.event == binding.event)
             {
                 return Err(self.wrong(
                     format!(
-                        "write control {name} binds {}, but declares event {event}",
-                        binding.event.name()
+                        "write control {name} binds {}, but declares event {}",
+                        binding.event.name(),
+                        control.event
                     ),
                     "Bind the declared, exported Rust event with writes().",
                 ));
@@ -268,25 +216,14 @@ impl NativeBrick {
             }
         }
         for (name, control) in manifest.controls() {
-            let bound = match control {
-                Control::Read { config: key, .. } => config
-                    .get(key)
-                    .map(|value| BoundControl::Read(value.into()))
-                    .ok_or_else(|| {
-                        self.wrong(
-                            format!("read control {name} has no config value for {key}"),
-                            "Set the read control to a declared config field.",
-                        )
-                    })?,
-                Control::Write { params, .. } => BoundControl::Write {
-                    params: params.clone(),
-                    make: *writes.get(name.as_str()).ok_or_else(|| {
-                        self.wrong(
-                            format!("write control {name} has no Rust event binding"),
-                            "Bind the declared event with writes().",
-                        )
-                    })?,
-                },
+            let bound = BoundControl {
+                params: control.params.clone(),
+                make: *writes.get(name.as_str()).ok_or_else(|| {
+                    self.wrong(
+                        format!("write control {name} has no Rust event binding"),
+                        "Bind the declared event with writes().",
+                    )
+                })?,
             };
             bus.add(manifest.name(), name, bound);
         }
@@ -426,45 +363,62 @@ impl NativeBrick {
 }
 
 /// Makes a game ready to start from its `game.toml`: selects its bricks, checks each
-/// against its own manifest, and applies the game's config, phases and order. Nothing
+/// against its own manifest, and applies the game's phases and order. Nothing
 /// has run yet. Define the entities, then call `initialize`.
 ///
 /// ```
-/// use std::collections::BTreeMap;
 /// use eng_brick::{GameManifest, NativeBrick, link, publish};
-/// use eng_core::{FrameCount, Writer};
+/// use eng_core::{FrameCount, Reader, Writer};
 ///
+/// publish!(HowHard {});
+/// publish!(Blows { strength: i64 });
 /// publish!(Gust { strength: i64 });
 ///
 /// // In a real brick this is include_str!("../brick.toml").
 /// let wind = NativeBrick::new("wind/brick.toml", r#"
 ///     name = "wind"
 ///     version = "1.0.0"
-///     [config.strength]
-///     type = "i64"
-///     default = 1
+///     [events.HowHard]
+///     [events.Blows.fields]
+///     strength = "i64"
 ///     [events.Gust.fields]
 ///     strength = "i64"
+///     [systems.ask]
+///     phase = "simulate"
+///     sends = ["wind/HowHard"]
 ///     [systems.blow]
 ///     phase = "simulate"
+///     receives = ["wind/Blows"]
 ///     sends = ["wind/Gust"]
-/// "#, |brick, settings| {
-///     let strength = settings.i64("strength")?;
-///     brick.simulate("blow", move |mut out: Writer<Gust>| {
-///         out.send(Gust { strength });
+/// "#, |brick| {
+///     brick.simulate("ask", |mut out: Writer<HowHard>| {
+///         out.send(HowHard {});
+///         Ok(())
+///     });
+///     brick.simulate("blow", |answers: Reader<Blows>, mut out: Writer<Gust>| {
+///         for answer in answers.read() {
+///             out.send(Gust { strength: answer.strength });
+///         }
 ///         Ok(())
 ///     });
 ///     Ok(())
-/// })?.exports::<Gust>();
+/// })?.exports::<HowHard>().exports::<Blows>().exports::<Gust>();
 ///
 /// let game = GameManifest::parse("game.toml", r#"
 ///     [bricks.wind]
 ///     version = "1.0.0"
-///     config = { strength = 5 }
 /// "#)?;
 ///
+/// struct Tuning { strength: i64 }
 /// struct Kite { height: i64 }
-/// let mut builder = link(&game, &[wind], &BTreeMap::new())?;
+/// let mut builder = link(&game, &[wind])?;
+/// builder.entity("tuning", |tuning| {
+///     tuning.uses("wind").at_start(Tuning { strength: 1 });
+///     tuning.on(|tuning: &mut Tuning, _: &HowHard, me| {
+///         me.send(Blows { strength: tuning.strength });
+///         Ok(())
+///     });
+/// });
 /// builder.entity("kite", |kite| {
 ///     kite.uses("wind").at_start(Kite { height: 0 });
 ///     kite.on(|kite: &mut Kite, gust: &Gust, _| {
@@ -475,23 +429,19 @@ impl NativeBrick {
 /// builder.initialize()?.run(FrameCount(3))?;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn link(
-    game: &GameManifest,
-    bricks: &[NativeBrick],
-    launch: &BTreeMap<String, Config>,
-) -> Result<LinkedGame, ManifestError> {
-    let plan = resolve(game, bricks, launch)?;
+pub fn link(game: &GameManifest, bricks: &[NativeBrick]) -> Result<LinkedGame, ManifestError> {
+    let plan = resolve(game, bricks)?;
     let mut builder = RuntimeBuilder::new();
     let mut controls = ControlBus::default();
     let mut owners = BTreeMap::new();
-    for (name, planned) in plan.bricks() {
+    for (name, version) in plan.bricks() {
         // Resolving made sure there is exactly one.
-        let chosen = bricks.iter().filter(|brick| {
-            brick.manifest.name() == name && brick.manifest.version() == planned.version
-        });
+        let chosen = bricks
+            .iter()
+            .filter(|brick| brick.manifest.name() == name && brick.manifest.version() == *version);
         for brick in chosen {
             brick.check_events()?;
-            brick.bind_controls(&planned.config, &mut controls)?;
+            brick.bind_controls(&mut controls)?;
             for event in &brick.events {
                 if let Some(other) = owners.insert(event.event, name) {
                     return Err(brick.wrong(
@@ -503,12 +453,8 @@ pub fn link(
                     ));
                 }
             }
-            let settings = Settings {
-                file: brick.manifest.file(),
-                config: &planned.config,
-            };
             let mut registered = Ok(());
-            builder.import(name, |to| registered = (brick.register)(to, &settings));
+            builder.import(name, |to| registered = (brick.register)(to));
             registered?;
             let systems = builder.systems().iter();
             let own: Vec<_> = systems

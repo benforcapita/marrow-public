@@ -1,7 +1,6 @@
-use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use eng_brick::{BrickManifest, Config, ConfigValue, GameManifest, ManifestError, Plan, resolve};
+use eng_brick::{BrickManifest, GameManifest, ManifestError, Plan, resolve};
 use eng_core::{RuntimeBuilder, Slot};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -27,7 +26,7 @@ fn select(names: &[&str], rest: &str) -> Result<GameManifest, ManifestError> {
 }
 
 fn plan(game: &GameManifest, bricks: &[BrickManifest]) -> Result<Plan, ManifestError> {
-    resolve(game, bricks, &BTreeMap::new())
+    resolve(game, bricks)
 }
 
 fn names(plan: &Plan) -> Vec<String> {
@@ -87,7 +86,7 @@ fn a_selection_needs_exactly_one_matching_brick() -> Test {
         "",
     )?;
     let resolved = plan(&game, &[newer()?, mover("mover")?])?;
-    assert_eq!(resolved.bricks()["mover"].version.to_string(), "1.0.0");
+    assert_eq!(resolved.bricks()["mover"].to_string(), "1.0.0");
     Ok(())
 }
 
@@ -108,33 +107,6 @@ fn a_capability_has_one_provider_and_either_can_fill_it() -> Test {
         &["day", "night", "light"],
         "",
     )
-}
-
-#[test]
-fn launch_config_beats_the_game_which_beats_the_default() -> Test {
-    let field =
-        |name: &str, value: i64| format!("[config.{name}]\ntype = 'i64'\ndefault = {value}\n");
-    let bricks = [brick(
-        "lamp",
-        &[field("a", 1), field("b", 1), field("c", 1)].concat(),
-    )?];
-    let game = select(&["lamp"], "[bricks.lamp.config]\nb = 2\nc = 2")?;
-    let launch = |brick: &str, field: &str, value| {
-        BTreeMap::from([(brick.to_owned(), Config::from([(field.to_owned(), value)]))])
-    };
-    let three = ConfigValue::I64(3);
-    let resolved = resolve(&game, &bricks, &launch("lamp", "c", three.clone()))?;
-    let expected = [("a", 1), ("b", 2), ("c", 3)].map(|(k, v)| (k.to_owned(), ConfigValue::I64(v)));
-    assert_eq!(resolved.bricks()["lamp"].config, Config::from(expected));
-    let code = "brick.invalid_config";
-    let unselected = resolve(&game, &bricks, &launch("lmap", "c", three));
-    rejected(unselected, code, None, &["lmap"], "")?;
-    let wrong = resolve(
-        &game,
-        &bricks,
-        &launch("lamp", "c", ConfigValue::Bool(true)),
-    );
-    rejected(wrong, code, None, &["launch config.c"], "")
 }
 
 #[test]
@@ -255,7 +227,7 @@ fn impossible_orders_are_rejected_where_they_can_be_fixed() -> Test {
         ),
         (
             "[bricks.lamp.systems.show]\nphase = 'react'",
-            "brick.invalid_config",
+            "brick.invalid_manifest",
             ["lamp/show", "Draw"],
             "",
         ),

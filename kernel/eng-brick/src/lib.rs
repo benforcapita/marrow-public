@@ -1,7 +1,6 @@
 //! Validated brick contracts, explicit game selections, the plan they make and the
 //! link from that plan to native bricks.
 
-mod config;
 mod control;
 mod link;
 mod manifest;
@@ -13,14 +12,13 @@ use std::fmt;
 pub use eng_core::Sealed;
 pub use eng_core::{Entity, Event, Value};
 
-pub use config::{Config, ConfigField, ConfigType, ConfigValue};
 pub use control::{ControlArgs, ControlBus, ControlError, ControlValue, LinkedGame, LinkedRuntime};
-pub use link::{Field, NativeBrick, Published, Settings, link};
+pub use link::{Field, NativeBrick, Published, link};
 pub use manifest::{
     BrickManifest, Capability, ContractRef, Control, FieldType, GameBrick, GameManifest, Schema,
     System, SystemOverride, Version,
 };
-pub use resolve::{Plan, PlannedBrick, PlannedSystem, resolve};
+pub use resolve::{Plan, PlannedSystem, resolve};
 
 /// A manifest diagnostic with a source location when available.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -49,16 +47,6 @@ impl ManifestError {
         Self {
             code: "brick.contract_mismatch",
             ..Self::manifest(file, message, hint)
-        }
-    }
-
-    fn config(file: Option<&str>, message: String, hint: &'static str) -> Self {
-        Self {
-            code: "brick.invalid_config",
-            message,
-            hint,
-            file: file.map(str::to_owned),
-            line: None,
         }
     }
 }

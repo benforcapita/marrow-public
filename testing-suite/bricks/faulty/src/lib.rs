@@ -22,7 +22,7 @@ pub fn fail(now: Tick, at: u64) -> Outcome {
 
 /// The brick with its manifest; `draw` picks whether "fail" sits in the draw slot.
 fn brick_in(file: &str, source: &str, draw: bool) -> Result<NativeBrick, ManifestError> {
-    let make = move |brick: &mut eng_core::Brick, _: &eng_brick::Settings| {
+    let make = move |brick: &mut eng_core::Brick| {
         if draw {
             brick.draw("fail", move |now: Tick| fail(now, TICK));
         } else {

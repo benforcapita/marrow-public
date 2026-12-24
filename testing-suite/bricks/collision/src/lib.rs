@@ -25,7 +25,7 @@ publish!(
 /// The brick with its own `brick.toml`, as a real brick ships.
 pub fn brick(environment: &Environment) -> Result<NativeBrick, ManifestError> {
     let log = *environment;
-    let make = move |brick: &mut eng_core::Brick, _: &eng_brick::Settings| {
+    let make = move |brick: &mut eng_core::Brick| {
         brick.prepare("ask", |mut out: Writer<Locate>| {
             out.send(Locate {});
             Ok(())

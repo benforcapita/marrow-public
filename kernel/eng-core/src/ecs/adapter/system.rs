@@ -250,7 +250,7 @@ pub(crate) trait SystemBackend<Marker>: Send + Sync + 'static {
 
 /// A function or closure whose parameters state everything it touches.
 #[diagnostic::on_unimplemented(
-    message = "a brick's system can only ask for `Tick`, `Reader` and `Writer`, and can hold only `Copy` settings",
+    message = "a brick's system can only ask for `Tick`, `Reader` and `Writer`, and can hold only fixed `Copy` constants",
     note = "a brick never touches an entity: send an event, and let the entity subscribe with `Kind::on`",
     note = "a brick has no memory: keep counters, lists and other state in an entity's own values"
 )]

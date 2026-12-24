@@ -5,7 +5,7 @@ use eng_core::{
     Entity, FrameCount, Kind, RunReport, Runtime, RuntimeBuilder, RuntimeError, Tick, TickInput,
 };
 
-use crate::{ConfigValue, FieldType};
+use crate::FieldType;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ControlValue {
@@ -26,17 +26,6 @@ impl ControlValue {
             Self::F32(_) => FieldType::F32,
             Self::String(_) => FieldType::String,
             Self::Entity(_) => FieldType::Entity,
-        }
-    }
-}
-
-impl From<&ConfigValue> for ControlValue {
-    fn from(value: &ConfigValue) -> Self {
-        match value {
-            ConfigValue::Bool(value) => Self::Bool(*value),
-            ConfigValue::I64(value) => Self::I64(*value),
-            ConfigValue::U64(value) => Self::U64(*value),
-            ConfigValue::String(value) => Self::String(value.clone()),
         }
     }
 }
@@ -71,12 +60,9 @@ impl std::error::Error for ControlError {}
 pub(crate) type PendingEvent = Box<dyn FnOnce(&mut TickInput<'_>) + Send>;
 pub(crate) type MakeEvent = fn(&ControlArgs) -> Option<PendingEvent>;
 
-pub(crate) enum BoundControl {
-    Read(ControlValue),
-    Write {
-        params: BTreeMap<String, FieldType>,
-        make: MakeEvent,
-    },
+pub(crate) struct BoundControl {
+    pub(crate) params: BTreeMap<String, FieldType>,
+    pub(crate) make: MakeEvent,
 }
 
 /// The host's controls for one linked game. Systems receive no access to it.
@@ -121,21 +107,6 @@ impl ControlBus {
             })
     }
 
-    /// Answers from the linked brick's merged config. A read takes no arguments.
-    pub fn read(&self, address: &str, args: &ControlArgs) -> Result<ControlValue, ControlError> {
-        match self.lookup(address)? {
-            BoundControl::Read(value) if args.is_empty() => Ok(value.clone()),
-            BoundControl::Read(_) => Err(ControlError::invalid(
-                format!("{address} takes no parameters"),
-                "Remove the arguments to this read control.",
-            )),
-            BoundControl::Write { .. } => Err(ControlError::invalid(
-                format!("{address} is a write control"),
-                "Enqueue this control with a tick instead.",
-            )),
-        }
-    }
-
     /// Validates a write now and queues its event for a future tick. Calls
     /// assigned to the same tick are sent in the order the host queues them.
     fn enqueue(
@@ -144,12 +115,7 @@ impl ControlBus {
         tick: Tick,
         args: &ControlArgs,
     ) -> Result<(), ControlError> {
-        let BoundControl::Write { params, make } = self.lookup(address)? else {
-            return Err(ControlError::invalid(
-                format!("{address} is a read control"),
-                "Call this read control without a tick.",
-            ));
-        };
+        let control = self.lookup(address)?;
         if tick.0 <= self.opened {
             return Err(ControlError::invalid(
                 format!(
@@ -159,7 +125,7 @@ impl ControlBus {
                 "Assign the control to a future tick.",
             ));
         }
-        for (name, kind) in params {
+        for (name, kind) in &control.params {
             if args.get(name).is_none_or(|arg| arg.kind() != *kind) {
                 return Err(ControlError::invalid(
                     format!("{address} requires parameter {name:?} of type {kind:?}"),
@@ -167,13 +133,13 @@ impl ControlBus {
                 ));
             }
         }
-        if let Some(name) = args.keys().find(|name| !params.contains_key(*name)) {
+        if let Some(name) = args.keys().find(|name| !control.params.contains_key(*name)) {
             return Err(ControlError::invalid(
                 format!("{address} has no parameter {name:?}"),
                 "Remove the extra parameter.",
             ));
         }
-        let event = make(args).ok_or_else(|| {
+        let event = (control.make)(args).ok_or_else(|| {
             ControlError::invalid(
                 format!("{address} could not construct its event"),
                 "Check that the native event constructor matches the declared parameters.",

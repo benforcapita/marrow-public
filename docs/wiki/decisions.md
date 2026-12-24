@@ -11,7 +11,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 | --- | --- |
 | Product | [Kernel and bricks](#d001), [Five-part kernel](#d017), [Default bricks and order](#d020), [Responsiveness first](#d024), [Agent interface](#d002), [Narrow](#d003), [Renderer](#d004), [MIT license](#d054) |
 | ECS | [Backend](#d005), [Option B](#d006), [System parameters](#d019) |
-| Bricks | [Independent systems](#d036), [Entity creation](#d037), [Entities change themselves](#d039), [One step per tick](#d040), [Built into the API](#d041), [No memory in bricks](#d042), [LLD 02 approved](#d043), [Linking](#d044), [Host controls](#d045), [Resolver](#d038), [Same-phase order](#d030), [Manifest and resolution](#d031), [Typed control bus](#d032), [Shared infrastructure only](#d033), [Manifest parsing](#d034), [No self-send](#d049), [Known targets, no brick names](#d050) |
+| Bricks | [Independent systems](#d036), [Entity creation](#d037), [Entities change themselves](#d039), [One step per tick](#d040), [Built into the API](#d041), [No memory in bricks](#d042), [LLD 02 approved](#d043), [Linking](#d044), [Host controls](#d045), [Resolver](#d038), [Same-phase order](#d030), [Manifest and resolution](#d031), [Typed control bus](#d032), [Shared infrastructure only](#d033), [Manifest parsing](#d034), [No self-send](#d049), [Known targets, no brick names](#d050), [Settings are entities](#d055) |
 | Runtime | [Time](#d007), [Randomness](#d018) (replaces [D008](#d008)), [Phases](#d021), [Separate ticks](#d027) (replaces [D022](#d022), [D023](#d023), [D025](#d025)), [Events](#d009), [Event timing](#d028) (replaces [D026](#d026)), [Scheduling](#d010), [Failures](#d011), [CLI](#d012), [Plain-value events](#d048), [Latest-tick drawing](#d051) |
 | Development | [Testing suite](#d029), [Guardrails](#d013), [Toolchains](#d014), [Dependency checks](#d015), [Wiki](#d016), [Conversation record](#d035), [Build workflow](#d046), [Tight gates](#d047), [Real test bricks](#d052), [Lint overrides and aliases](#d053) |
 
@@ -203,7 +203,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Source:** Ben asked on 2026-12-22 to bring the kernel up to its five parts; [how it works](kernel.md) and [kernel tests](../../kernel/eng-core/tests/kernel.rs).
 - **Decision:** A system asks for `Query`, `Entities`, `Reader`, `Writer` and `Tick` as parameters, and that is its declared access. `import` adds a brick under a name. Systems that share data need an explicit order, or the game does not start. Every kernel failure is one `RuntimeError` with a code, message and hint.
 - **Why:** The first kernel passed every system one shared context, so it had no entities, could never detect a missing order and named systems only by number. Declaring access separately from use would let the two drift.
-- **Impact:** Refines [D006](#d006) and replaces registration-order scheduling in [D010](#d010). [D027](#d027) sets when entities appear and disappear, and adds `View` for looking. Systems may capture settings such as a seed. The exact names are open to change in step 02. On 2026-12-23 [D036](#d036) and [D037](#d037) ruled out bricks that handle components or create entities. [D041](#d041) removed `Query`, `View` and `Entities`; the rest of this record holds.
+- **Impact:** Refines [D006](#d006) and replaces registration-order scheduling in [D010](#d010). [D027](#d027) sets when entities appear and disappear, and adds `View` for looking. Systems may capture settings such as a seed. The exact names are open to change in step 02. On 2026-12-23 [D036](#d036) and [D037](#d037) ruled out bricks that handle components or create entities. [D041](#d041) removed `Query`, `View` and `Entities`; the rest of this record holds. On 2026-12-24 [D055](#d055) removed settings: systems may capture only fixed constants.
 
 ## D020
 
@@ -323,7 +323,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Source:** Ben merged [PR 6](https://github.com/benforcapita/marrow-engine/pull/6) and confirmed approval of the [LLD 02 manifest and registration contract](../lld/02-brick-system.md#manifests-and-registration) in chat.
 - **Decision:** Use `brick.toml` for contracts and defaults and `game.toml` for exact versions, selection and overrides. Resolve requirements against selected linked bricks and reject conflicts or cycles before startup. Bind declared config, schemas and access to native types.
 - **Why:** Explicit selections make runs easy to reproduce without a package solver or dynamic loader. Dependency edges describe interfaces, not the schedule.
-- **Impact:** Provides typed per-run config for any selected brick and leaves package compatibility and distribution to step 14. Exercise version, provider, config and access failures in native fixtures. On 2026-12-23 [D036](#d036) removed requirements between bricks and [D038](#d038) removed them from the manifest. [D041](#d041) removed component schemas.
+- **Impact:** Provides typed per-run config for any selected brick and leaves package compatibility and distribution to step 14. Exercise version, provider, config and access failures in native fixtures. On 2026-12-23 [D036](#d036) removed requirements between bricks and [D038](#d038) removed them from the manifest. [D041](#d041) removed component schemas. On 2026-12-24 [D055](#d055) removed config from the contract: no defaults, overrides or typed config remain.
 
 ## D032
 
@@ -353,7 +353,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Source:** [LLD 02 manifest contract](../lld/02-brick-system.md#manifests-and-registration) and the [manifest crate](../../kernel/eng-brick/Cargo.toml).
 - **Decision:** Decode TOML with `serde` and the parsing features of `toml`. Validate local declarations and defaults while parsing; validate game and launch override values against the brick schema before returning typed config.
 - **Why:** A maintained TOML parser handles syntax, duplicates and source locations; typed decoding rejects unknown manifest keys without adding parser dependencies to `eng-core`.
-- **Impact:** Run `cargo test --locked -p eng-brick` to check the contract with generic fixtures. Linked bindings, dependency and capability resolution, scheduling and the control bus are separate work.
+- **Impact:** Run `cargo test --locked -p eng-brick` to check the contract with generic fixtures. Linked bindings, dependency and capability resolution, scheduling and the control bus are separate work. On 2026-12-24 [D055](#d055) removed config: a manifest that declares settings is rejected, and no typed config is returned.
 
 ## D035
 
@@ -393,7 +393,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Source:** Ben asked for the resolver on 2026-12-23; [resolver](../../kernel/eng-brick/src/resolve.rs), following [D036](#d036).
 - **Decision:** `resolve` turns `game.toml` and the available manifests into a `Plan`: versions, merged config, one provider per capability and every system in order. A `brick.toml` that names another brick or a requirement is rejected. Only the game orders bricks against each other. The kernel exports its order check as `order`, and both use it.
 - **Why:** LLD 02 had planned named requirements and a dependency-cycle check. Independent bricks need neither. A second copy of the order rules in `eng-brick` could drift from the kernel's.
-- **Impact:** Removes `requires`, `after_bricks` and `cap:` references from `brick.toml`. The plan keeps the declared order apart from the [D030](#d030) tie-break, so a tie-break never hides a conflict. [D044](#d044) starts a game from a plan. The kernel runs systems in the order it shows. Run `cargo test --locked -p eng-brick --test resolve`.
+- **Impact:** Removes `requires`, `after_bricks` and `cap:` references from `brick.toml`. The plan keeps the declared order apart from the [D030](#d030) tie-break, so a tie-break never hides a conflict. [D044](#d044) starts a game from a plan. The kernel runs systems in the order it shows. Run `cargo test --locked -p eng-brick --test resolve`. On 2026-12-24 [D055](#d055) removed merged config from the plan.
 
 ## D039
 
@@ -433,7 +433,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Source:** Ben in chat on 2026-12-23, asked whether a brick may remember what entities told it: "No. Bricks don't have any kind of memory. Every memory and all state management is inside the entities." Then: "Yes, enforce it in the code. Entities are the only things that manage their own state." Built in [system.rs](../../kernel/eng-core/src/ecs/adapter/system.rs) and the [lint](../../lints/src/lib.rs).
 - **Decision:** A brick keeps nothing between ticks but its settings. Systems and reactions must be `Copy`, so a captured counter, list or lock does not compile. The lint `marrow_hidden_memory` rejects statics that can hold state. A brick that needs values asks each tick, and entities answer with events.
 - **Why:** State in one place can be saved, replayed and inspected, and a brick can be swapped or reloaded without losing anything. The alternative, a copy inside the brick, sends fewer events but can go out of date.
-- **Impact:** Built. Extends [D018](#d018)'s stateless seed to every brick and rules out the state management brick [D017](#d017) allowed. Text settings must be `&'static str`. Entities report every tick; [D041](#d041) has the cost. Limits: state that code deliberately leaks and passes in by reference is not caught. Since [D047](#d047) the lints cover every crate except the named host crates, so new brick crates need no listing. GPU and audio objects belong to the platform layer, to be designed in steps 06 and 07.
+- **Impact:** Built. Extends [D018](#d018)'s stateless seed to every brick and rules out the state management brick [D017](#d017) allowed. Text settings must be `&'static str`. Entities report every tick; [D041](#d041) has the cost. Limits: state that code deliberately leaks and passes in by reference is not caught. Since [D047](#d047) the lints cover every crate except the named host crates, so new brick crates need no listing. GPU and audio objects belong to the platform layer, to be designed in steps 06 and 07. On 2026-12-24 [D055](#d055) removed the settings exception: a brick keeps nothing between ticks, and there are no `&'static str` text settings.
 
 ## D043
 
@@ -443,7 +443,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Source:** Ben in chat on 2026-12-23, asked to approve the rest of [LLD 02](../lld/02-brick-system.md): "Yes, I approve the rest of the design."
 - **Decision:** Build linking and the control bus as LLD 02 describes: start a game from its brick list after checking each Rust brick against its manifest, and let a control send one of its brick's events or answer from the brick's config.
 - **Why:** It replaces the parts of the first version that let bricks touch components and each other. A command and a game event then follow one path and replay the same way.
-- **Impact:** Replaces the control and binding parts of [D031](#d031) and [D032](#d032). Built: linking in [D044](#d044) and the control bus in [D045](#d045), one PR each.
+- **Impact:** Replaces the control and binding parts of [D031](#d031) and [D032](#d032). Built: linking in [D044](#d044) and the control bus in [D045](#d045), one PR each. On 2026-12-24 [D055](#d055) removed the config half: a control only sends an event.
 
 ## D044
 
@@ -453,7 +453,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Source:** The linking step Ben approved in [D043](#d043); [link.rs](../../kernel/eng-brick/src/link.rs).
 - **Decision:** A native brick carries its own `brick.toml`, so its name and version exist once. `link` compares events, fields, systems, phases, order and settings, and rejects any difference in either direction. The kernel reports which events each system asks for. `publish!` exports an event and is checked by the compiler. An entity that waits for a brick the game left out stops the start.
 - **Why:** The manifest is what people, agents and the system graph read, so it must be true. A looser rule, where the manifest quietly wins, would let the two drift. A plain macro needs no extra crate, unlike a derive.
-- **Impact:** A phase or order is written twice, in Rust and in `brick.toml`, and must match; the game can still change both. A brick may not name another brick or share its event types, which completes [D036](#d036). The [tests](../../kernel/eng-brick/tests/link.rs) caught each deliberate break of the checks. Review of [PR 12](https://github.com/benforcapita/marrow-engine/pull/12) found four gaps, now fixed and tested: an entity could wait for a brick missing from the program, a boxed field passed as its content, a system could be registered twice, and fields named after a Rust keyword never matched. Controls are not linked until the control bus. Text settings are kept for the life of the program, because systems hold only `Copy` settings ([D042](#d042)).
+- **Impact:** A phase or order is written twice, in Rust and in `brick.toml`, and must match; the game can still change both. A brick may not name another brick or share its event types, which completes [D036](#d036). The [tests](../../kernel/eng-brick/tests/link.rs) caught each deliberate break of the checks. Review of [PR 12](https://github.com/benforcapita/marrow-engine/pull/12) found four gaps, now fixed and tested: an entity could wait for a brick missing from the program, a boxed field passed as its content, a system could be registered twice, and fields named after a Rust keyword never matched. Controls are not linked until the control bus. Text settings are kept for the life of the program, because systems hold only `Copy` settings ([D042](#d042)). On 2026-12-24 [D055](#d055) removed the settings comparison: there is no config to compare, and no text settings to keep.
 
 ## D045
 
@@ -463,7 +463,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Source:** [D043](#d043) and the approved [control bus design](../lld/02-brick-system.md#control-bus).
 - **Decision:** Link read controls to merged config and write controls to published native events. Validate the exact arguments before enqueueing, and deliver the event at the opening of its assigned tick in host order. Bricks cannot call controls.
 - **Why:** A command and the equivalent game event must take the same path. Directly calling brick systems or changing entity values would bypass that path and the brick boundaries.
-- **Impact:** Completes step 02. `eng-core` exposes only a tick-boundary input for events; lookup, admission, and control binding live in `eng-brick`. Run the [control tests](../../kernel/eng-brick/tests/control.rs) for delivery, provider swaps and rejected calls. Transports and entity inspection remain step 03 work.
+- **Impact:** Completes step 02. `eng-core` exposes only a tick-boundary input for events; lookup, admission, and control binding live in `eng-brick`. Run the [control tests](../../kernel/eng-brick/tests/control.rs) for delivery, provider swaps and rejected calls. Transports and entity inspection remain step 03 work. On 2026-12-24 [D055](#d055) removed read controls: the bus carries writes only, and looking at an entity's values is step 03 work.
 
 ## D046
 
@@ -532,8 +532,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Source:** Ben in chat on 2026-12-24 ([trace](traceability.md#13-day-four-how-agents-build)): "the testing suit should use real bricks but a lean testing breaks so we could test it fast".
 - **Decision:** Every test brick gets a `brick.toml` and `publish!`, and scenarios start from a `game.toml` through `link`. Lists of targets and shots become fixed tables in their brick, so settings need no list type. What the kernel tests already cover is removed.
 - **Why:** The docs call the suite the example to copy, but its bricks skipped the manifest and linking, so copying it taught the wrong pattern.
-- **Impact:** Built in PR D of [plan 02](../plans/02-close-the-gaps.md). The plan's proof overclaimed: the suite did not shrink — linking ceremony and the manifests cost more than removing the kernel-covered scenarios saved (Rust 999 to 1093 lines, plus 252 lines of `brick.toml`). It is no slower: scenarios run in 0.53s against 0.60s. Interrogation found `import order` vacuous — `link` normalizes brick order, so nothing can observe it — and it was removed with the kernel-error scenarios.
-
+- **Impact:** Built in PR D of [plan 02](../plans/02-close-the-gaps.md). The plan's proof overclaimed: the suite did not shrink — linking ceremony and the manifests cost more than removing the kernel-covered scenarios saved (Rust 999 to 1093 lines, plus 252 lines of `brick.toml`). It is no slower: scenarios run in 0.53s against 0.60s. Interrogation found `import order` vacuous — `link` normalizes brick order, so nothing can observe it — and it was removed with the kernel-error scenarios. On 2026-12-24 [D055](#d055) ruled the fixed tables content: they moved out of the bricks into the director entity, and the bricks ask each tick.
 
 ## D053
 
@@ -554,3 +553,13 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Decision:** The repository carries the MIT license in [LICENSE](../../LICENSE), with Ben Blum as the copyright holder.
 - **Why:** The code now has a public mirror, `marrow-public`. Without a license, people can read it but have no clear right to use it.
 - **Impact:** Anyone may use, change and redistribute the code if they keep the copyright and license notice. The crates stay `publish = false`; publishing them still needs Ben's approval.
+
+## D055
+
+- **Title:** Bricks have no settings; settings are entities
+- **Recorded:** 2026-12-24
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-24 ([trace](traceability.md#14-settings-are-entities)): "Bricks have no settings. A brick can't hold a value, and it can't even recommend a default. Settings are an entity like any other. It holds its own values and changes them itself when an event tells it to. If a brick needs a value, it asks with an event and the entity answers with one, the way collision already asks where things are." First values come from the game's code, and whoever launches the game changes them through write controls. Fixed constants a brick's logic is made of stay in its systems; tables of content move into entities.
+- **Decision:** Remove `[config]` from `brick.toml`, `[bricks.<name>.config]` from `game.toml` and the launch values. A manifest that declares settings is rejected with `brick.invalid_manifest` and a hint that values belong in entities. Native bricks no longer receive `Settings`; the register closure takes only `&mut Brick`. Read controls are removed; write controls are unchanged and are how a launcher changes a setting.
+- **Why:** Settings were the last state outside entities, which broke the rule that all state lives in entities and would have needed saving for replay. A default inside a brick is content a game cannot tune without rebuilding the brick.
+- **Impact:** Corrects [D031](#d031), [D034](#d034) and [D038](#d038) (no config to declare, validate or merge), [D042](#d042) (a brick keeps nothing between ticks; no `&'static str` text settings), the settings comparison of [D044](#d044), the read half of [D045](#d045), the approval of both in [D043](#d043), the note in [D019](#d019) that systems may capture settings (fixed constants only), and the fixed tables of [D052](#d052), which move into entities. The `brick.invalid_config` code is retired. The testing suite's director entity shows the pattern.

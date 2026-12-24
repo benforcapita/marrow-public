@@ -48,7 +48,7 @@ Never add an API, an example or a document that lets a brick reach an entity or 
 - **Outside the kernel:** `eng-scene` (text scenes and prefabs, JSON schemas), `eng-assets` (loading, watching, hot reload, packing), `eng-script` (Narrow host, later), `eng-control` (command set, JSON-RPC, MCP), `eng-platform` (`winit`, `wgpu`, input, audio device). `eng-cli` is the shell (`eng`).
 - **ECS:** use standalone `bevy_ecs` in `eng-core`. Do not depend on full Bevy.
 - **ECS adapter layer (Option B):** Bevy stores entities and runs schedules behind Marrow-owned types. Never expose Bevy types, queries or the world. A system can ask only for `Tick`, `Reader` and `Writer`. Only `eng-core::ecs::adapter` imports `bevy_ecs`. Pin it exactly and isolate upgrades to the pin, adapter and its tests. See [LLD 01a](docs/lld/01a-ecs-adapter.md).
-- **Brick contract:** each brick has a `brick.toml` declaring name, version, `provides` (capabilities), its systems and their order, typed config with defaults, events, and controls. It never names another brick; only the game orders bricks against each other. A host read control returns merged config. A host write control validates typed parameters and queues the brick's declared event for its assigned tick. Bricks cannot call controls ([D043](docs/wiki/decisions.md#d043)).
+- **Brick contract:** each brick has a `brick.toml` declaring name, version, `provides` (capabilities), its systems and their order, events, and controls. It never names another brick; only the game orders bricks against each other. A host write control validates typed parameters and queues the brick's declared event for its assigned tick. Bricks cannot call controls ([D043](docs/wiki/decisions.md#d043)).
 - **Rendering:** the first renderer brick, `render-retro`, draws low-resolution 2D sprites and tilemaps and low-poly PS1/PS2-style 3D in one pipeline, into a small offscreen target (for example 320x180 or 320x240) upscaled by a whole number with nearest-neighbour sampling. It covers 2D games, 2.5D side-scrollers and simple 3D platformers. It is swappable: a higher-end renderer can later provide the same `renderer` capability. Entities say what to draw by sending the renderer's events; nothing outside a renderer brick may call `wgpu`.
 - **System graph:** `eng graph` writes `graph.json`, a read-only HTML page and Mermaid text showing the kernel, the bricks a game uses, how they connect and each brick's status (planned, LLD written, in progress, implemented, tests passing or failing). Planned bricks get manifests with status `planned`, so the graph is also the development tracker.
 - **Export:** `eng build --target windows|macos|linux|web` generates a runner that links exactly the bricks a game lists, packs assets, and builds per platform on native CI runners.
@@ -58,7 +58,7 @@ Never add an API, an example or a document that lets a brick reach an entity or 
 - Work only through the brick's own systems and events. Never call a control or name or depend on another brick ([D036](docs/wiki/decisions.md#d036), [D043](docs/wiki/decisions.md#d043)).
 - Never handle an entity or its values. Announce what happened and let the entity react. An entity's ID may appear in an event only to say who it is for.
 - Events are immutable. An entity subscribes to events and changes only its own values, one step per tick ([D039](docs/wiki/decisions.md#d039), [D040](docs/wiki/decisions.md#d040)).
-- A brick has no memory: no counters, lists, caches or statics. What must be remembered goes in an entity's values. A system may hold only `Copy` settings.
+- A brick has no memory: no counters, lists, caches or statics. What must be remembered goes in an entity's values. A system may hold only fixed `Copy` constants.
 - No global mutable state, no wall-clock time, no unseeded randomness.
 - One brick, one crate (native) or one folder (Narrow, later). No imports from another brick's internals.
 
@@ -148,7 +148,7 @@ checks pass locally and in CI:
 - **Entity:** something in the game that holds its own values, subscribes to events and changes only itself. A game defines the kinds; the runtime creates them.
 - **Event:** a fact that a brick or an entity announces. It never changes and arrives on the next tick.
 - **Capability:** a named slot a brick provides (`renderer`, `physics`); one provider per game.
-- **Control:** a named, typed command the host can call to read a brick's config or send its event.
+- **Control:** a named, typed command the host can call to send a brick's event.
 - **Narrow:** the guardrail language from `narrow-lang`.
 - **Graph:** the read-only system graph from `eng graph`.
 

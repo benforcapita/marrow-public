@@ -4,8 +4,7 @@ use std::fmt;
 use eng_core::{Phase, Slot};
 use serde::{Deserialize, Deserializer, de};
 
-use crate::config::{self, GameConfig, RawConfigField};
-use crate::{Config, ConfigField, ConfigType, ManifestError, parse, unsigned_decimal};
+use crate::{ManifestError, parse, unsigned_decimal};
 
 /// An exact brick contract version, independent of its Cargo package version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -91,17 +90,6 @@ pub enum FieldType {
     Entity,
 }
 
-impl From<ConfigType> for FieldType {
-    fn from(kind: ConfigType) -> Self {
-        match kind {
-            ConfigType::Bool => Self::Bool,
-            ConfigType::String => Self::String,
-            ConfigType::I64 => Self::I64,
-            ConfigType::U64 => Self::U64,
-        }
-    }
-}
-
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Schema {
@@ -131,12 +119,26 @@ pub struct System {
     pub after: Vec<String>,
 }
 
+/// A host write control: it validates typed parameters and queues the brick's
+/// declared event for its assigned tick. A brick holds nothing to read, so
+/// there are no read controls.
+#[derive(Debug)]
+pub struct Control {
+    pub event: String,
+    pub params: BTreeMap<String, FieldType>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "effect", rename_all = "lowercase", deny_unknown_fields)]
-pub enum Control {
+enum ControlData {
+    /// Kept only so validation can reject it: a brick holds nothing to read.
     Read {
-        config: String,
-        returns: FieldType,
+        #[serde(default)]
+        #[expect(dead_code, reason = "The field exists so the rejection is tailored.")]
+        config: Option<String>,
+        #[serde(default)]
+        #[expect(dead_code, reason = "The field exists so the rejection is tailored.")]
+        returns: Option<FieldType>,
     },
     Write {
         event: String,
@@ -154,14 +156,15 @@ struct BrickData {
     provides: Vec<String>,
     #[serde(default)]
     capabilities: BTreeMap<String, Capability>,
+    /// Kept only so validation can reject it: a brick holds no values.
     #[serde(default)]
-    config: BTreeMap<String, RawConfigField>,
+    config: Option<toml::Table>,
     #[serde(default)]
     events: BTreeMap<String, Schema>,
     #[serde(default)]
     systems: BTreeMap<String, System>,
     #[serde(default)]
-    controls: BTreeMap<String, Control>,
+    controls: BTreeMap<String, ControlData>,
 }
 
 /// A parsed brick contract. It names nothing outside the brick: no other brick,
@@ -173,7 +176,6 @@ pub struct BrickManifest {
     version: Version,
     provides: Vec<String>,
     capabilities: BTreeMap<String, Capability>,
-    config: BTreeMap<String, ConfigField>,
     events: BTreeMap<String, Schema>,
     systems: BTreeMap<String, System>,
     controls: BTreeMap<String, Control>,
@@ -184,43 +186,32 @@ impl BrickManifest {
     pub fn parse(file: &str, source: &str) -> Result<Self, ManifestError> {
         let data: BrickData = parse(file, source)?;
         data.validate(file)?;
-        let config: BTreeMap<String, ConfigField> = data
-            .config
-            .into_iter()
-            .map(|(name, field)| {
-                let field = field.validate(file, &name)?;
-                Ok((name, field))
-            })
-            .collect::<Result<_, _>>()?;
-        for (name, control) in &data.controls {
-            let valid = match control {
-                Control::Read {
-                    config: key,
-                    returns,
-                } => config
-                    .get(key)
-                    .is_some_and(|field| FieldType::from(field.kind) == *returns),
-                Control::Write { event, params } => data
-                    .events
-                    .get(event)
-                    .is_some_and(|schema| &schema.fields == params),
-            };
-            if !valid {
-                let (message, hint) = match control {
-                    Control::Read { config, returns } => (
-                        format!(
-                            "controls.{name} must name a declared config field {config:?} of type {returns:?}"
-                        ),
-                        "Set config and returns to match a field declared in [config].",
-                    ),
-                    Control::Write { event, .. } => (
-                        format!(
-                            "controls.{name} must name a declared event {event:?} with exactly the same fields as params"
-                        ),
-                        "Set event and params to match an event declared in [events].",
-                    ),
-                };
-                return Err(ManifestError::manifest(file, message, hint));
+        let mut controls = BTreeMap::new();
+        for (name, control) in data.controls {
+            match control {
+                ControlData::Read { .. } => {
+                    return Err(ManifestError::manifest(
+                        file,
+                        format!("controls.{name} declares effect 'read'"),
+                        "A brick holds nothing to read. Remove the control, or declare a write that sends an event.",
+                    ));
+                }
+                ControlData::Write { event, params } => {
+                    if !data
+                        .events
+                        .get(&event)
+                        .is_some_and(|schema| schema.fields == params)
+                    {
+                        return Err(ManifestError::manifest(
+                            file,
+                            format!(
+                                "controls.{name} must name a declared event {event:?} with exactly the same fields as params"
+                            ),
+                            "Set event and params to match an event declared in [events].",
+                        ));
+                    }
+                    controls.insert(name, Control { event, params });
+                }
             }
         }
         Ok(Self {
@@ -229,10 +220,9 @@ impl BrickManifest {
             version: data.version,
             provides: data.provides,
             capabilities: data.capabilities,
-            config,
             events: data.events,
             systems: data.systems,
-            controls: data.controls,
+            controls,
         })
     }
 
@@ -256,10 +246,6 @@ impl BrickManifest {
         &self.capabilities
     }
 
-    pub fn config(&self) -> &BTreeMap<String, ConfigField> {
-        &self.config
-    }
-
     pub fn events(&self) -> &BTreeMap<String, Schema> {
         &self.events
     }
@@ -271,21 +257,6 @@ impl BrickManifest {
     pub fn controls(&self) -> &BTreeMap<String, Control> {
         &self.controls
     }
-
-    /// Validates and merges defaults, overrides for this brick in the game,
-    /// and native launch values, in that order.
-    pub fn merge_config(
-        &self,
-        game: &GameManifest,
-        launch: &Config,
-    ) -> Result<Config, ManifestError> {
-        let game_config = game.bricks.get(&self.name).map(|brick| GameConfig {
-            file: &game.file,
-            brick: &self.name,
-            overrides: &brick.config,
-        });
-        config::merge(&self.config, game_config, launch)
-    }
 }
 
 impl BrickData {
@@ -293,8 +264,16 @@ impl BrickData {
         let names = Names(file);
         names.kebab("name", &self.name)?;
         names.kebab_list("provides", &self.provides)?;
-        for key in self.config.keys() {
-            names.nonempty("config", key)?;
+        if let Some(config) = &self.config {
+            let what = match config.keys().next() {
+                Some(key) => format!("config.{key} declares a setting"),
+                None => "config declares settings".into(),
+            };
+            return Err(ManifestError::manifest(
+                file,
+                what,
+                "A brick holds no values. Put the setting in an entity of the game; the brick asks for it with an event.",
+            ));
         }
         for (name, schema) in &self.events {
             names.nonempty("events", name)?;
@@ -302,7 +281,7 @@ impl BrickData {
         }
         for (name, control) in &self.controls {
             names.kebab("controls", name)?;
-            if let Control::Write { params, .. } = control {
+            if let ControlData::Write { params, .. } = control {
                 names.fields(&format!("controls.{name}.params"), params)?;
             }
         }
@@ -415,8 +394,9 @@ pub struct SystemOverride {
 #[serde(deny_unknown_fields)]
 pub struct GameBrick {
     pub version: Version,
+    /// Kept only so validation can reject it: a brick holds no values.
     #[serde(default)]
-    config: BTreeMap<String, toml::Value>,
+    config: Option<toml::Table>,
     #[serde(default)]
     pub systems: BTreeMap<String, SystemOverride>,
 }
@@ -435,13 +415,19 @@ pub struct GameManifest {
 }
 
 impl GameManifest {
-    /// Parses an explicit game selection. Check override types against each
-    /// selected brick with [`BrickManifest::merge_config`].
+    /// Parses an explicit game selection.
     pub fn parse(file: &str, source: &str) -> Result<Self, ManifestError> {
         let game: GameData = parse(file, source)?;
         let names = Names(file);
         for (name, brick) in &game.bricks {
             names.kebab("bricks", name)?;
+            if brick.config.is_some() {
+                return Err(ManifestError::manifest(
+                    file,
+                    format!("bricks.{name}.config declares settings"),
+                    "A brick holds no values. Put the setting in an entity of the game; the brick asks for it with an event.",
+                ));
+            }
             for (system, overrides) in &brick.systems {
                 names.kebab(&format!("bricks.{name}.systems"), system)?;
                 let path = format!("bricks.{name}.systems.{system}");

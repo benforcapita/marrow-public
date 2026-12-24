@@ -104,7 +104,7 @@ type Maker<V> = dyn Fn(&mut World) -> Vec<V> + Send + Sync;
 ///
 /// Only a game defines kinds, and only the runtime creates entities from them.
 /// An entity changes nothing but its own values, and those values are the only
-/// memory in a game. A reaction can hold nothing but `Copy` settings.
+/// memory in a game. A reaction can hold nothing but fixed `Copy` constants.
 ///
 /// ```
 /// use eng_core::{Entity, FrameCount, RuntimeBuilder, Tick, Writer, event};

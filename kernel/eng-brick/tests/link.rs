@@ -1,18 +1,14 @@
 //! Starts games from a `game.toml` and native bricks, and rejects every way a Rust
 //! brick can disagree with its own `brick.toml`.
-use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use eng_brick::{
-    Config, ConfigValue, GameManifest, LinkedGame, ManifestError, NativeBrick, Settings, link,
-    publish,
-};
+use eng_brick::{GameManifest, LinkedGame, ManifestError, NativeBrick, link, publish};
 use eng_core::{Brick, Entity, FrameCount, Reader, Tick, Writer};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 type Linked = Result<LinkedGame, ManifestError>;
 
-/// What a test saw. Leaked, because a brick can hold only `Copy` settings.
+/// What a test saw. Leaked, because a brick can hold only fixed `Copy` constants.
 type Log = &'static Mutex<Vec<String>>;
 
 fn log(log: Log, entry: impl Into<String>) {
@@ -54,7 +50,6 @@ macro_rules! light {
                     $name,
                     "'\nversion = '1.0.0'\nprovides = ['light']\n",
                     "[capabilities.light]\nevents = ['Ask', 'Shine']\n",
-                    "[config.boost]\ntype = 'i64'\ndefault = 0\n",
                     "[events.Ask.fields]\nlamp = 'entity'\n",
                     "[events.Shine.fields]\nlamp = 'entity'\nbrightness = 'i64'\n",
                     "[systems.answer]\nphase = 'simulate'\n",
@@ -64,15 +59,14 @@ macro_rules! light {
                     $name,
                     "/Shine']\n",
                 );
-                let register = |brick: &mut Brick, settings: &Settings| {
-                    let boost = settings.i64("boost")?;
+                let register = |brick: &mut Brick| {
                     brick.simulate(
                         "answer",
                         move |asks: Reader<Ask>, mut out: Writer<Shine>| {
                             for ask in asks {
                                 out.send(Shine {
                                     lamp: ask.lamp,
-                                    brightness: $brightness + boost,
+                                    brightness: $brightness,
                                 });
                             }
                             Ok(())
@@ -97,7 +91,7 @@ publish!(
 fn clock() -> Result<NativeBrick, ManifestError> {
     let manifest = "name = 'clock'\nversion = '1.0.0'\n[events.Second]\n\
         [systems.tick]\nphase = 'prepare'\nsends = ['clock/Second']";
-    let clock = NativeBrick::new("clock/brick.toml", manifest, |brick, _| {
+    let clock = NativeBrick::new("clock/brick.toml", manifest, |brick| {
         brick.prepare("tick", |mut out: Writer<Second>| {
             out.send(Second {});
             Ok(())
@@ -109,11 +103,11 @@ fn clock() -> Result<NativeBrick, ManifestError> {
 
 /// Plays the same lamp with one provider. Only the `use` line names the brick.
 macro_rules! play_lamp {
-    ($provider:ident, $game:expr, $launch:expr) => {{
+    ($provider:ident, $game:expr) => {{
         use $provider as light;
         let seen = new_log();
         let bricks = [day::brick()?, clock()?, night::brick()?];
-        let mut builder = link(&game($game)?, &bricks, $launch)?;
+        let mut builder = link(&game($game)?, &bricks)?;
         builder.entity("lamp", |lamp| {
             lamp.uses("clock").at_start(0_i64);
             lamp.on(|_: &mut i64, _: &Second, me| {
@@ -136,10 +130,9 @@ const OFFERED: &str = "[bricks.clock]\nversion = '1.0.0'\n[bricks.day]\nversion 
 
 #[test]
 fn a_game_starts_from_its_file_and_swaps_a_provider_without_touching_the_entity() -> Test {
-    let none = BTreeMap::new();
-    assert_eq!(play_lamp!(day, OFFERED, &none), ["4 100", "5 100"]);
+    assert_eq!(play_lamp!(day, OFFERED), ["4 100", "5 100"]);
     let swapped = OFFERED.replace("day", "night");
-    assert_eq!(play_lamp!(night, &swapped, &none), ["4 5", "5 5"]);
+    assert_eq!(play_lamp!(night, &swapped), ["4 5", "5 5"]);
     Ok(())
 }
 
@@ -153,7 +146,7 @@ fn an_entity_that_listens_to_the_provider_left_out_stops_the_start() -> Test {
         if with_day {
             bricks.push(day::brick()?);
         }
-        let mut builder = link(&game(&source)?, &bricks, &BTreeMap::new())?;
+        let mut builder = link(&game(&source)?, &bricks)?;
         builder.entity("lamp", |lamp| {
             // Events of the game's own need no brick.
             lamp.on(|_: &mut i64, _: &Dusk, _| Ok(()));
@@ -173,48 +166,13 @@ fn an_entity_that_listens_to_the_provider_left_out_stops_the_start() -> Test {
     Ok(())
 }
 
-#[test]
-fn config_reaches_the_brick_and_launch_beats_the_game() -> Test {
-    let source = format!("{OFFERED}config = {{ boost = 7 }}");
-    let none = BTreeMap::new();
-    assert_eq!(play_lamp!(day, &source, &none), ["4 107", "5 107"]);
-    let launch = Config::from([("boost".into(), ConfigValue::I64(-100))]);
-    let launch = BTreeMap::from([("day".into(), launch)]);
-    assert_eq!(play_lamp!(day, &source, &launch), ["4 0", "5 0"]);
-    Ok(())
-}
-
-#[test]
-fn every_setting_type_reaches_a_system() -> Test {
-    let manifest = "name = 'a'\nversion = '1.0.0'\n[systems.show]\nphase = 'startup'\n\
-        [config.flag]\ntype = 'bool'\ndefault = true\n\
-        [config.big]\ntype = 'u64'\ndefault = '18446744073709551615'\n\
-        [config.low]\ntype = 'i64'\ndefault = -9223372036854775808\n\
-        [config.word]\ntype = 'string'\ndefault = 'hello'";
-    let seen = new_log();
-    let brick = NativeBrick::new("a.toml", manifest, move |brick, settings| {
-        let (flag, big) = (settings.bool("flag")?, settings.u64("big")?);
-        let (low, word) = (settings.i64("low")?, settings.text("word")?);
-        brick.startup("show", move || {
-            log(seen, format!("{flag} {big} {low} {word}"));
-            Ok(())
-        });
-        Ok(())
-    })?;
-    let game = game("[bricks.a]\nversion = '1.0.0'")?;
-    link(&game, &[brick], &BTreeMap::new())?.initialize()?;
-    let expected = format!("true {} {} hello", u64::MAX, i64::MIN);
-    assert_eq!(entries(seen), [expected]);
-    Ok(())
-}
-
 /// A brick called `name` with two ordered systems in one phase.
 fn stepper(name: &'static str, seen: Log) -> Result<NativeBrick, ManifestError> {
     let manifest = format!(
         "name = '{name}'\nversion = '1.0.0'\n[systems.first]\nphase = 'simulate'\n\
         [systems.second]\nphase = 'simulate'\nafter = ['first']"
     );
-    NativeBrick::new(name, &manifest, move |brick, _| {
+    NativeBrick::new(name, &manifest, move |brick| {
         let note = |system: &'static str| {
             move |tick: Tick| {
                 log(seen, format!("{} {name}/{system}", tick.0));
@@ -247,11 +205,7 @@ fn the_games_phases_and_order_reach_the_kernel() -> Test {
         ),
     ] {
         let bricks = [stepper("b", seen)?, stepper("a", seen)?];
-        let builder = link(
-            &game(&format!("{plain}{change}"))?,
-            &bricks,
-            &BTreeMap::new(),
-        )?;
+        let builder = link(&game(&format!("{plain}{change}"))?, &bricks)?;
         builder.initialize()?.step()?;
         assert_eq!(entries(seen), expected, "{change}");
     }
@@ -267,9 +221,6 @@ publish!(Miss {});
 
 const GUN: &str = "name = 'gun'
 version = '1.0.0'
-[config.power]
-type = 'i64'
-default = 1
 [events.Hit.fields]
 enemy = 'entity'
 damage = 'i64'
@@ -292,8 +243,7 @@ fn idle() -> Result<(), eng_core::SystemError> {
     Ok(())
 }
 
-fn gun(brick: &mut Brick, settings: &Settings) -> Result<(), ManifestError> {
-    settings.i64("power")?;
+fn gun(brick: &mut Brick) -> Result<(), ManifestError> {
     brick.simulate("load", idle);
     brick.simulate("fire", fire).after("load");
     Ok(())
@@ -301,13 +251,13 @@ fn gun(brick: &mut Brick, settings: &Settings) -> Result<(), ManifestError> {
 
 fn only(brick: Result<NativeBrick, ManifestError>) -> Linked {
     let name = "[bricks.gun]\nversion = '1.0.0'";
-    link(&game(name)?, &[brick?], &BTreeMap::new())
+    link(&game(name)?, &[brick?])
 }
 
 /// Links a brick that exports both events, with a changed manifest or registration.
 fn armed(
     manifest: &str,
-    register: impl Fn(&mut Brick, &Settings) -> Result<(), ManifestError> + 'static,
+    register: impl Fn(&mut Brick) -> Result<(), ManifestError> + 'static,
 ) -> Linked {
     let brick = NativeBrick::new("gun/brick.toml", manifest, register);
     only(brick.map(|brick| brick.exports::<Hit>().exports::<Miss>()))
@@ -358,12 +308,6 @@ fn a_manifest_that_differs_from_the_rust_brick_is_rejected() -> Test {
             "sends = ['gun/Miss']",
             ["fire", "sends"],
         ),
-        ("[config.power]", "[config.force]", ["config.power", "i64"]),
-        (
-            "type = 'i64'\ndefault = 1",
-            "type = 'bool'\ndefault = true",
-            ["config.power", "i64"],
-        ),
     ] {
         assert_eq!(GUN.matches(from).count(), 1, "{from}");
         mismatch(armed(&GUN.replace(from, to), gun), &words)?;
@@ -376,14 +320,14 @@ fn a_manifest_that_differs_from_the_rust_brick_is_rejected() -> Test {
 
 #[test]
 fn a_rust_brick_that_differs_from_its_manifest_is_rejected() -> Test {
-    let extra = armed(GUN, |brick, settings| {
+    let extra = armed(GUN, |brick| {
         brick.react("reload", idle);
-        gun(brick, settings)
+        gun(brick)
     });
     mismatch(extra, &["reload", "not declared"])?;
-    let double = armed(GUN, |brick, settings| {
+    let double = armed(GUN, |brick| {
         brick.simulate("load", idle);
-        gun(brick, settings)
+        gun(brick)
     });
     mismatch(double, &["load", "twice"])?;
 
@@ -392,7 +336,7 @@ fn a_rust_brick_that_differs_from_its_manifest_is_rejected() -> Test {
     mismatch(only(Ok(twice)), &["Hit", "twice"])?;
     let quiet = new()?.exports::<Hit>();
     mismatch(only(Ok(quiet)), &["Miss", "does not export"])?;
-    let foreign = armed(GUN, |brick, _| {
+    let foreign = armed(GUN, |brick| {
         brick.simulate("load", |_: Reader<day::Shine>| Ok(()));
         brick.simulate("fire", fire).after("load");
         Ok(())
@@ -404,7 +348,7 @@ fn a_rust_brick_that_differs_from_its_manifest_is_rejected() -> Test {
 fn a_field_named_after_a_keyword_matches_its_plain_name() -> Test {
     publish!(Notice { r#type: i64 });
     let manifest = "name = 'gun'\nversion = '1.0.0'\n[events.Notice.fields]\ntype = 'i64'";
-    let brick = NativeBrick::new("gun/brick.toml", manifest, |_, _| Ok(()));
+    let brick = NativeBrick::new("gun/brick.toml", manifest, |_| Ok(()));
     only(brick.map(|brick| brick.exports::<Notice>()))?.initialize()?;
     let _ = Notice { r#type: 1 }.r#type;
     Ok(())
@@ -415,11 +359,11 @@ fn two_bricks_cannot_share_an_event_type() -> Test {
     let brick = |name: &str| {
         let manifest = format!("name = '{name}'\nversion = '1.0.0'\n[events.Second]");
         let file = format!("{name}/brick.toml");
-        let brick = NativeBrick::new(&file, &manifest, |_, _| Ok(()));
+        let brick = NativeBrick::new(&file, &manifest, |_| Ok(()));
         brick.map(|brick| brick.exports::<Second>())
     };
     let game = game("[bricks.ant]\nversion = '1.0.0'\n[bricks.gun]\nversion = '1.0.0'")?;
-    let result = link(&game, &[brick("ant")?, brick("gun")?], &BTreeMap::new());
+    let result = link(&game, &[brick("ant")?, brick("gun")?]);
     mismatch(result, &["ant", "gun", "Second"])
 }
 
@@ -427,7 +371,7 @@ fn two_bricks_cannot_share_an_event_type() -> Test {
 fn nothing_runs_when_one_brick_does_not_match() -> Test {
     let seen = new_log();
     let good = "name = 'ant'\nversion = '1.0.0'\n[systems.wake]\nphase = 'startup'";
-    let good = NativeBrick::new("ant.toml", good, move |brick, _| {
+    let good = NativeBrick::new("ant.toml", good, move |brick| {
         brick.startup("wake", move || {
             log(seen, "ran");
             Ok(())
@@ -437,7 +381,7 @@ fn nothing_runs_when_one_brick_does_not_match() -> Test {
     let bad = NativeBrick::new("gun/brick.toml", GUN, gun)?;
     let game = game("[bricks.ant]\nversion = '1.0.0'\n[bricks.gun]\nversion = '1.0.0'")?;
     let bricks = [good, bad];
-    mismatch(link(&game, &bricks, &BTreeMap::new()), &["Hit"])?;
+    mismatch(link(&game, &bricks), &["Hit"])?;
     assert!(entries(seen).is_empty());
     Ok(())
 }
@@ -445,11 +389,11 @@ fn nothing_runs_when_one_brick_does_not_match() -> Test {
 #[test]
 fn an_unselected_brick_is_never_registered() -> Test {
     let seen = new_log();
-    let spare = NativeBrick::new("a.toml", "name = 'a'\nversion = '1.0.0'", move |_, _| {
+    let spare = NativeBrick::new("a.toml", "name = 'a'\nversion = '1.0.0'", move |_| {
         log(seen, "registered");
         Ok(())
     })?;
-    link(&game("")?, &[spare], &BTreeMap::new())?.initialize()?;
+    link(&game("")?, &[spare])?.initialize()?;
     assert!(entries(seen).is_empty());
     Ok(())
 }

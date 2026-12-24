@@ -3,12 +3,12 @@
 
 use eng_brick::LinkedGame;
 use eng_core::{Entity, Kind, Me, SystemError, event};
-use testing_checker::{self as checker, Here, Roll};
+use testing_checker::{self as checker, Census, Counted, Here, Roll};
 use testing_collision::{self as collision, Body, Hit, Locate};
 use testing_environment::{Environment, Event as Label, What};
 use testing_screen::{self as screen, Mark, Refresh, Show};
-use testing_spawner::{self as spawner, Due};
-use testing_weapon::{self as weapon, Fired, Fly};
+use testing_spawner::{self as spawner, Cast, Casted, Due};
+use testing_weapon::{self as weapon, Aim, Aimed, Fired, Fly};
 
 /// How far a bullet flies before it leaves.
 const RANGE: u64 = 35;
@@ -121,6 +121,48 @@ impl Bullet {
     }
 }
 
+/// The game's settings: which targets and shots exist, and how many entities
+/// the game started with. The bricks ask with events; the director answers and
+/// consumes what it dealt out. It counts itself in `souls`.
+struct Director {
+    /// A tick, a place and health each.
+    targets: Vec<(u64, u64, i64)>,
+    /// A tick and a number of bullets each.
+    shots: Vec<(u64, u64)>,
+    souls: u64,
+}
+
+impl Director {
+    fn cast(&mut self, _: &Cast, me: &mut Me) -> Outcome {
+        let targets = std::mem::take(&mut self.targets);
+        for (tick, place, health) in targets {
+            if tick == me.tick().0 {
+                me.send(Casted { place, health });
+            } else {
+                self.targets.push((tick, place, health));
+            }
+        }
+        Ok(())
+    }
+
+    fn aim(&mut self, _: &Aim, me: &mut Me) -> Outcome {
+        let shots = std::mem::take(&mut self.shots);
+        for (tick, bullets) in shots {
+            if tick == me.tick().0 {
+                me.send(Aimed { bullets });
+            } else {
+                self.shots.push((tick, bullets));
+            }
+        }
+        Ok(())
+    }
+
+    fn census(&mut self, _: &Census, me: &mut Me) -> Outcome {
+        me.send(Counted { souls: self.souls });
+        Ok(())
+    }
+}
+
 struct Board {
     score: u64,
     log: Environment,
@@ -145,6 +187,30 @@ fn answer<V: Send + Sync + 'static>(kind: &mut Kind<V>) {
 }
 
 pub fn define(game: &mut LinkedGame, environment: &Environment) {
+    game.entity("director", |kind| {
+        answer(kind);
+        kind.uses(spawner::NAME)
+            .uses(weapon::NAME)
+            .at_start(Director {
+                targets: vec![(2, 10, 2), (2, 15, 2), (2, 20, 2)],
+                shots: vec![
+                    (3, 2),
+                    (4, 1),
+                    (5, 1),
+                    (8, 2),
+                    (9, 1),
+                    (10, 1),
+                    (13, 2),
+                    (14, 1),
+                    (15, 1),
+                    (31, 1),
+                ],
+                souls: 2,
+            })
+            .on(Director::cast)
+            .on(Director::aim)
+            .on(Director::census);
+    });
     let log = *environment;
     game.entity("enemy", |kind| {
         answer(kind);

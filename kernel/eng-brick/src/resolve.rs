@@ -3,13 +3,7 @@ use std::collections::BTreeMap;
 
 use eng_core::{Placement, RuntimeError, Slot, order};
 
-use crate::{BrickManifest, Config, GameManifest, ManifestError, SystemOverride, Version};
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlannedBrick {
-    pub version: Version,
-    pub config: Config,
-}
+use crate::{BrickManifest, GameManifest, ManifestError, SystemOverride, Version};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlannedSystem {
@@ -24,7 +18,7 @@ pub struct PlannedSystem {
 /// A checked game selection. Only [`resolve`] makes one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
-    bricks: BTreeMap<String, PlannedBrick>,
+    bricks: BTreeMap<String, Version>,
     providers: BTreeMap<String, String>,
     systems: Vec<PlannedSystem>,
     /// The same systems as the game placed them, for linking.
@@ -32,7 +26,7 @@ pub struct Plan {
 }
 
 impl Plan {
-    pub fn bricks(&self) -> &BTreeMap<String, PlannedBrick> {
+    pub fn bricks(&self) -> &BTreeMap<String, Version> {
         &self.bricks
     }
 
@@ -48,32 +42,18 @@ impl Plan {
 }
 
 /// Checks a game's selection against the bricks available to it. Bricks the
-/// game does not select are ignored. `launch` holds config by brick name.
+/// game does not select are ignored.
 pub fn resolve(
     game: &GameManifest,
     available: &[impl Borrow<BrickManifest>],
-    launch: &BTreeMap<String, Config>,
 ) -> Result<Plan, ManifestError> {
-    if let Some(brick) = launch
-        .keys()
-        .find(|name| !game.bricks().contains_key(*name))
-    {
-        return Err(ManifestError::config(
-            None,
-            format!("launch config names {brick}, which the game does not select"),
-            "Select the brick in game.toml or remove its launch config.",
-        ));
-    }
     let available: Vec<_> = available.iter().map(Borrow::borrow).collect();
     let selected = select(game, &available)?;
     let mut bricks = BTreeMap::new();
     let mut providers = BTreeMap::<String, String>::new();
-    let none = Config::new();
     for brick in &selected {
         let name = brick.name();
-        let config = brick.merge_config(game, launch.get(name).unwrap_or(&none))?;
-        let version = brick.version();
-        bricks.insert(name.to_owned(), PlannedBrick { version, config });
+        bricks.insert(name.to_owned(), brick.version());
         for capability in brick.provides() {
             if let Some(other) = providers.insert(capability.clone(), name.to_owned()) {
                 return Err(mismatch(
@@ -211,8 +191,8 @@ fn adjust(
 ) -> Result<(), ManifestError> {
     if let Some(phase) = change.phase {
         if matches!(placement.slot, Slot::Startup | Slot::Draw) {
-            return Err(ManifestError::config(
-                Some(game.file()),
+            return Err(ManifestError::manifest(
+                game.file(),
                 format!(
                     "{} runs in {:?} and cannot move to a tick phase",
                     placement.full_name(),
