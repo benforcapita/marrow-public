@@ -1,0 +1,58 @@
+name = "test-switch"
+version = "1.2.3"
+provides = ["switch"]
+
+[capabilities.switch]
+events = ["Changed"]
+controls = ["enabled", "set-enabled"]
+
+[config.enabled]
+type = "bool"
+default = false
+
+[config.limit]
+type = "u64"
+default = "18446744073709551615"
+
+[config.offset]
+type = "i64"
+default = -9223372036854775808
+
+[config.label]
+type = "string"
+default = "initial"
+
+[events.Changed.fields]
+Enabled = "bool"
+enabled = "bool"
+
+[systems.initialize]
+phase = "startup"
+
+[systems.collect]
+phase = "prepare"
+
+[systems.update]
+phase = "simulate"
+receives = ["test-switch/Changed"]
+sends = ["test-switch/Changed"]
+after = ["collect"]
+
+[systems.observe]
+phase = "react"
+
+[systems.present]
+phase = "draw"
+
+[controls.enabled]
+effect = "read"
+config = "enabled"
+returns = "bool"
+
+[controls.set-enabled]
+effect = "write"
+event = "Changed"
+
+[controls.set-enabled.params]
+Enabled = "bool"
+enabled = "bool"

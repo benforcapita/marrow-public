@@ -1,0 +1,16 @@
+[package]
+name = "eng-cli"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "eng"
+path = "src/main.rs"
+
+[dependencies]
+eng-core = { path = "../../kernel/eng-core" }
+serde_json = "1"
+
+[lints]
+workspace = true

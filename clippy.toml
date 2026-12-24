@@ -1,0 +1,5 @@
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "its order changes on every run", replacement = "std::collections::BTreeMap" },
+    { path = "std::collections::HashSet", reason = "its order changes on every run", replacement = "std::collections::BTreeSet" },
+    { path = "std::hash::RandomState", reason = "it is seeded by the host, so runs would differ" },
+]

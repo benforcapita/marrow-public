@@ -1,0 +1,158 @@
+# AGENTS.md: Marrow engine
+
+Read this whole file before you change anything in this repository. It is the source of truth for what this project is for. If a task seems to conflict with it, stop and ask Ben.
+
+## Mission
+
+In Ben's words:
+
+> The lightest engine possible, that can be infinitely extendable. You can build the bones of the game on top of the Marrow, and then you let people build systems on top of that.
+
+Marrow is an agent-first game engine written in Rust. The name is "marrow" as in bone marrow: the engine is the core inside the bones, and games are built as systems on top of it.
+
+## What this project is, and is not
+
+- **It is:** a small, published, general-purpose engine kernel plus a library of swappable, reusable systems ("bricks"), designed so that AI agents can build games with it quickly and safely.
+- **It is not:** a game. We do not build games here. Games appear only as samples, tests and proof that the engine works. If you find yourself adding game-specific logic to the kernel, stop: it belongs in a brick or in a sample game.
+- **Why it exists:** to publish an engine that anyone can use with agents, and to build Ben's reputation with work that matters. Money may come later; it is not the goal and must not drive design decisions.
+
+## Sister project
+
+`narrow-lang` is the Narrow language: a light, hot-reloaded guardrail language for writing Marrow bricks. It runs in an interpreter while developing and compiles to Rust for release. Until Narrow exists, bricks are written in plain Rust, held to the rules below.
+
+## The rule everything follows
+
+**Bricks and entities never touch each other. They meet only through events.** ([D036](docs/wiki/decisions.md#d036) to [D042](docs/wiki/decisions.md#d042))
+
+- A **brick** is a set of systems that read and send events. It cannot see, change, define or create an entity, it knows no other brick, and it has no memory.
+- An **entity** subscribes to the events bricks send and changes its own values. Nothing else changes them. All state in a game lives in entities ([D042](docs/wiki/decisions.md#d042)).
+- An **event** never changes after it is sent.
+- The **runtime** creates and removes entities.
+
+Never add an API, an example or a document that lets a brick reach an entity or keep state.
+
+## Design principles (in priority order)
+
+1. **Lightest possible.** Few crates, few dependencies, fast builds, small binaries. Every new dependency needs a reason written in the PR. Prefer removing code to adding it.
+2. **The kernel knows no game feature.** Like the Linux kernel knows no applications. It holds only what every game needs, in five parts: the runtime (ticks, running systems and scripts, importing bricks), the ECS (entities), the scheduler, events and errors. Nothing else. Random numbers are not a kernel feature. The kernel stores state only inside entities. See [D017](docs/wiki/decisions.md#d017).
+3. **Everything else is a brick.** Rendering, input mapping, collision, audio, UI, tweens, seeded random numbers, a 2D jumping system, WASD movement: all bricks. A game is a list of bricks plus config, scenes, assets and brick code.
+4. **Bricks are swappable.** Two bricks can provide the same capability (for example `renderer`), and a game picks one. A brick knows no other brick and depends on none. It works through the events it exports, and the game connects bricks ([D036](docs/wiki/decisions.md#d036)).
+5. **Bricks are reusable by name.** A system built for one game is exported (`eng brick export`) to a brick library with a version, and the next game adds it by name (`eng brick add platformer-controller@1.2`). A brick must not reach into anything outside its manifest.
+6. **Agent-first, CLI only.** There is no editor UI and there will not be one. Everything a human would see in an editor is a command that returns JSON text or a PNG. The CLI and the live server (`eng serve`, JSON-RPC and MCP) share one command set.
+7. **Deterministic.** Fixed timestep, random numbers only from a seed, no wall-clock reads in systems, ordered iteration where order matters. The same inputs must give the same frames.
+8. **Ship fast.** Make the smallest thing that proves the loop: an agent writes, runs, sees, fixes and ships.
+
+## Architecture summary
+
+- **Kernel crates:** `eng-core` (runtime, ECS, scheduler, events, errors) and `eng-brick` (the runtime's brick import: contract, manifests, registry, dependency and capability resolution, control bus).
+- **Outside the kernel:** `eng-scene` (text scenes and prefabs, JSON schemas), `eng-assets` (loading, watching, hot reload, packing), `eng-script` (Narrow host, later), `eng-control` (command set, JSON-RPC, MCP), `eng-platform` (`winit`, `wgpu`, input, audio device). `eng-cli` is the shell (`eng`).
+- **ECS:** use standalone `bevy_ecs` in `eng-core`. Do not depend on full Bevy.
+- **ECS adapter layer (Option B):** Bevy stores entities and runs schedules behind Marrow-owned types. Never expose Bevy types, queries or the world. A system can ask only for `Tick`, `Reader` and `Writer`. Only `eng-core::ecs::adapter` imports `bevy_ecs`. Pin it exactly and isolate upgrades to the pin, adapter and its tests. See [LLD 01a](docs/lld/01a-ecs-adapter.md).
+- **Brick contract:** each brick has a `brick.toml` declaring name, version, `provides` (capabilities), its systems and their order, typed config with defaults, events, and controls. It never names another brick; only the game orders bricks against each other. A host read control returns merged config. A host write control validates typed parameters and queues the brick's declared event for its assigned tick. Bricks cannot call controls ([D043](docs/wiki/decisions.md#d043)).
+- **Rendering:** the first renderer brick, `render-retro`, draws low-resolution 2D sprites and tilemaps and low-poly PS1/PS2-style 3D in one pipeline, into a small offscreen target (for example 320x180 or 320x240) upscaled by a whole number with nearest-neighbour sampling. It covers 2D games, 2.5D side-scrollers and simple 3D platformers. It is swappable: a higher-end renderer can later provide the same `renderer` capability. Entities say what to draw by sending the renderer's events; nothing outside a renderer brick may call `wgpu`.
+- **System graph:** `eng graph` writes `graph.json`, a read-only HTML page and Mermaid text showing the kernel, the bricks a game uses, how they connect and each brick's status (planned, LLD written, in progress, implemented, tests passing or failing). Planned bricks get manifests with status `planned`, so the graph is also the development tracker.
+- **Export:** `eng build --target windows|macos|linux|web` generates a runner that links exactly the bricks a game lists, packs assets, and builds per platform on native CI runners.
+
+## Rules for brick code (so Narrow can compile to it later)
+
+- Work only through the brick's own systems and events. Never call a control or name or depend on another brick ([D036](docs/wiki/decisions.md#d036), [D043](docs/wiki/decisions.md#d043)).
+- Never handle an entity or its values. Announce what happened and let the entity react. An entity's ID may appear in an event only to say who it is for.
+- Events are immutable. An entity subscribes to events and changes only its own values, one step per tick ([D039](docs/wiki/decisions.md#d039), [D040](docs/wiki/decisions.md#d040)).
+- A brick has no memory: no counters, lists, caches or statics. What must be remembered goes in an entity's values. A system may hold only `Copy` settings.
+- No global mutable state, no wall-clock time, no unseeded randomness.
+- One brick, one crate (native) or one folder (Narrow, later). No imports from another brick's internals.
+
+## Guardrails, not reviews
+
+We follow Lauren Tan's (@poteto) approach: trust comes from constraints, not from humans reading every diff.
+
+- Before editing, read [Rust development and failure prevention](docs/rust-guardrails.md) and the relevant LLD. Identify the invariant at risk and the check that protects it. This applies to changes to the development workflow and agent instructions too.
+- During each change, run the narrowest relevant check. For Rust, start with `cargo check -p <package> --all-targets` and the affected test or lint. For instructions, exercise the documented commands and check that local and CI guidance agree.
+- On failure, reproduce the cause, fix it and rerun the original command. If an existing check caught the mistake early, reuse it. If protection is missing, add it with the fix and demonstrate both the rejected and allowed cases. Never weaken a gate just to pass.
+- When an agent makes the same mistake twice, fix it with API design, a type or a lint, in that order of preference. A note in this file is the last resort.
+- Custom lints live in this repo and run with Dylint. Every lint message names the correct replacement and where it lives, so the agent can fix the code in the same turn.
+- Design wrong options out: if something should never happen, make it unrepresentable in the types or unreachable through the API.
+- Do not leave workaround comments or dead code; agents copy patterns they see. Delete instead.
+- Lints that keep firing are candidates for rules in the Narrow language.
+- When a workflow changes, update the instructions and verification entry point in the same change. Keep this file authoritative; agent-specific instructions must not weaken it.
+
+## How we build
+
+[Superpowers](https://github.com/obra/superpowers) runs the stages. [pstack](https://github.com/cursor/plugins/tree/main/pstack) sets the engineering standard inside them ([D046](docs/wiki/decisions.md#d046)). This file wins over both. Ignore the `AGENTS.md` inside the Superpowers plugin: it is for contributors to that repository.
+
+| Stage | Use | Result |
+| --- | --- | --- |
+| 1. Design | `using-git-worktrees`, `brainstorming`, pstack `architect` | The LLD in `docs/lld/`. **Ben approves it.** |
+| 2. Plan | `writing-plans` | Small, testable tasks in `docs/plans/`. **Ben approves it.** |
+| 3. Build | `executing-plans`, `test-driven-development`, pstack principles | A failing test before each behavior change, and `bash checks/verify.sh` before each commit |
+| 4. Fix bugs | `systematic-debugging` | The root cause, and a guardrail if one was missing |
+| 5. Review | `requesting-code-review` with one fresh reviewer | Findings backed by evidence, fixed or answered |
+| 6. Finish | `verification-before-completion`, then `bash checks/verify.sh` | A PR with evidence. **Ben approves the merge.** |
+
+- Start each task by reading pstack's `skills/poteto-mode/SKILL.md`. Use its principles, not its playbooks or PR format: the table and this repository's PR template replace them. Most pstack skills are hidden from the skill tool, so read their files in the installed plugin.
+- A change small enough to show whole in one message needs no LLD or plan. Show it to Ben and get his yes.
+- Create the branch before writing the LLD. The LLD and plan merge with the step's first PR.
+- Do not use `docs/superpowers/`. Designs go in `docs/lld/` and plans in `docs/plans/NN-topic.md`, numbered like the LLD.
+- No skill removes an approval above. If a choice made while building would change the approved LLD, the plan or an open decision, stop and ask Ben. Log other lasting choices in the [decision log](docs/wiki/decisions.md). Never offer or run a local merge into `main`; finish with a PR.
+- Write the failing test first, even where pstack's `tdd` would skip it.
+- Build in the main session. Use subagents only for the review, unless Ben asks for more. For a change that adds `unsafe` or alters the kernel's public API, suggest pstack's `interrogate`, which runs several.
+- Skip steps that need Cursor, such as per-role models, Bugbot and `/deslop`, and say so.
+- `.devin/config.json` pins both plugins for Devin. Upgrade them in their own PR. In another agent, install the same versions; if you cannot, follow the table by hand and say so.
+
+## Definition of done
+
+Run `bash checks/bootstrap.sh` in each new checkout or worktree, and after toolchain changes. The lint tools live in that checkout's `target/`.
+Run `bash checks/verify.sh` before committing and after any subsequent edits.
+CI runs the same entry point. It covers workspace formatting, Clippy, Dylint,
+dependency rules, positive and negative fixtures, Rust tests and doctests.
+Also run the sample and visual checks below; the script does not yet run them.
+Report failed, unavailable and pending CI checks separately from passes.
+For new gaps or repeated mistakes, include the cause, permanent protection
+and verification evidence in the PR. A change is done only when all required
+checks pass locally and in CI:
+
+- `cargo fmt --check`
+- `cargo clippy --all-targets -- -D warnings`
+- `cargo dylint --all` (project lints)
+- `cargo test`
+- `eng check` on every sample game
+- `eng test` (assertions and golden frames) on every sample game, headless
+- For anything visual, attach captured frames (`eng capture`) to the PR.
+
+## Rules for working here
+
+- Read the [development wiki](docs/README.md) and relevant [decision records](docs/wiki/decisions.md) before changing direction. Log every decision in the same change using the [record template](docs/wiki/contributing.md#record-every-decision). Preserve prior decisions, distinguish proposals from approvals, update affected pages and cite decision IDs in the PR.
+- **Nothing is merged, deployed, published or released without Ben's written approval.** Open a PR and stop. Never push to `main`. Never publish crates, binaries or the web build.
+- Work on a branch per change. Keep PRs small and focused on one LLD step.
+- Follow the LLD for the area you are changing. If there is no LLD yet, write one and get it approved before writing code, except for the [small changes](#how-we-build) above.
+- Do not decide an open decision silently. Ask.
+- No `unsafe` without a comment explaining why and a test that covers it.
+- No editor, no GUI tooling, no "temporary" debug UI in the kernel. Debug views are bricks.
+- Errors and logs are JSON lines with a stable code, a message, file and line where relevant, and a `hint` that says what to change.
+
+## Build order (LLDs)
+
+1. Kernel runtime (with 1a. ECS adapter layer)  2. Brick system  3. Control API and CLI  4. System graph view  5. Scenes, prefabs and reflection  6. Platform and GPU  7. `render-retro` brick  8. Input and record/replay  9. Narrow language and dev interpreter (in `narrow-lang`)  10. Assets and hot reload  11. Gameplay bricks (`collision`, `audio`, `tween`, `hud`, `debug`)  12. Testing harness  13. Narrow to Rust code generator (in `narrow-lang`)  14. Brick packaging and library  15. Build and export
+
+## Open decisions (ask Ben)
+
+- Scene file format: JSON with generated schemas, RON or TOML.
+- First sample game: 2.5D side-scroller is the leaning choice.
+- Collision: our own light AABB and capsule, Rapier later.
+- Brick library location: a git repo is the leaning choice.
+- License.
+
+## Glossary
+
+- **Kernel:** the five parts every game needs: runtime, ECS, scheduler, events and errors. Knows no game features.
+- **Brick:** a packaged, versioned set of systems with a `brick.toml`. It works only through events and remembers nothing.
+- **Entity:** something in the game that holds its own values, subscribes to events and changes only itself. A game defines the kinds; the runtime creates them.
+- **Event:** a fact that a brick or an entity announces. It never changes and arrives on the next tick.
+- **Capability:** a named slot a brick provides (`renderer`, `physics`); one provider per game.
+- **Control:** a named, typed command the host can call to read a brick's config or send its event.
+- **Narrow:** the guardrail language from `narrow-lang`.
+- **Graph:** the read-only system graph from `eng graph`.
+
+## References
+
+- Design doc (research and HLD): https://claude.ai/artifact/WMgyoHofSutdW8gwvxAxGH

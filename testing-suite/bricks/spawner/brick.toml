@@ -1,0 +1,10 @@
+name = "spawner"
+version = "1.0.0"
+
+[events.Due.fields]
+place = "u64"
+health = "i64"
+
+[systems.call]
+phase = "prepare"
+sends = ["spawner/Due"]

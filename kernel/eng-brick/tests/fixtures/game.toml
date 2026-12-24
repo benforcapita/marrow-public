@@ -1,0 +1,13 @@
+[bricks.test-switch]
+version = "1.2.3"
+
+[bricks.test-switch.config]
+enabled = true
+limit = "0"
+
+[bricks.test-switch.systems.update]
+phase = "react"
+after = []
+
+[bricks.test-switch.systems.observe]
+after_bricks = []

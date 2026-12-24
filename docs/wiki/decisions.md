@@ -1,0 +1,536 @@
+# Marrow decision log
+
+[Wiki home](../README.md) | [Development trace](traceability.md) | [How to add a decision](contributing.md#record-every-decision) | [Open questions](../README.md#decisions-for-ben)
+
+This is the history of choices, not a feature checklist. The first entries
+were reconstructed from the project rules, Ben's direction and the code.
+**Accepted** describes direction. **Implemented** describes a choice in
+the code without implying separate approval. See [tasks](../TASKS.md) for progress.
+
+| Area | Decisions |
+| --- | --- |
+| Product | [Kernel and bricks](#d001), [Five-part kernel](#d017), [Default bricks and order](#d020), [Responsiveness first](#d024), [Agent interface](#d002), [Narrow](#d003), [Renderer](#d004) |
+| ECS | [Backend](#d005), [Option B](#d006), [System parameters](#d019) |
+| Bricks | [Independent systems](#d036), [Entity creation](#d037), [Entities change themselves](#d039), [One step per tick](#d040), [Built into the API](#d041), [No memory in bricks](#d042), [LLD 02 approved](#d043), [Linking](#d044), [Host controls](#d045), [Resolver](#d038), [Same-phase order](#d030), [Manifest and resolution](#d031), [Typed control bus](#d032), [Shared infrastructure only](#d033), [Manifest parsing](#d034), [No self-send](#d049), [Known targets, no brick names](#d050) |
+| Runtime | [Time](#d007), [Randomness](#d018) (replaces [D008](#d008)), [Phases](#d021), [Separate ticks](#d027) (replaces [D022](#d022), [D023](#d023), [D025](#d025)), [Events](#d009), [Event timing](#d028) (replaces [D026](#d026)), [Scheduling](#d010), [Failures](#d011), [CLI](#d012), [Plain-value events](#d048), [Latest-tick drawing](#d051) |
+| Development | [Testing suite](#d029), [Guardrails](#d013), [Toolchains](#d014), [Dependency checks](#d015), [Wiki](#d016), [Conversation record](#d035), [Build workflow](#d046), [Tight gates](#d047), [Real test bricks](#d052) |
+
+## D001
+
+- **Title:** Keep game features in swappable bricks
+- **Recorded:** 2026-12-21
+- **Status:** Accepted
+- **Source:** Ben's mission and [project rules](../../AGENTS.md#design-principles-in-priority-order).
+- **Decision:** Marrow is a general-purpose Rust engine. A game selects versioned bricks and one provider per capability. Start with statically linked native bricks.
+- **Why:** Hard-coding game systems would grow the kernel and couple unrelated games. Static registration avoids a dynamic Rust ABI.
+- **Impact:** Changing native providers requires a rebuild. Test swaps through declared interfaces, never imports of another brick's internals.
+
+## D002
+
+- **Title:** Use a single command set instead of an editor
+- **Recorded:** 2026-12-21
+- **Status:** Accepted
+- **Source:** [Project rules](../../AGENTS.md) and [control design](../lld/03-control-api.md).
+- **Decision:** CLI, JSON-RPC and MCP expose the same operations. Agents inspect JSON or captured frames. The system graph is read-only.
+- **Why:** Separate editor and automation paths drift. Agents need reproducible commands, not UI navigation.
+- **Impact:** A new operation needs one handler and transport parity tests. The live transports are planned, not yet available.
+
+## D003
+
+- **Title:** Separate the Narrow compiler from the runtime
+- **Recorded:** 2026-12-21
+- **Status:** Accepted
+- **Source:** Ben's 2026-12-20 [two-project decision](../hld/marrow-mvp.md) and [toolchain design](../lld/00-architecture.md).
+- **Decision:** Build Rust bricks first. `narrow-lang` owns the checked intermediate representation, development interpreter and Rust generation. Marrow hosts development and coordinates release builds.
+- **Why:** Development needs fast reload; exported games should not carry a compiler or interpreter. Cargo and rustc already build native executables.
+- **Impact:** Compare state and frames across both back ends. Inspect release dependencies and packaged files for development tools.
+
+## D004
+
+- **Title:** Start with one replaceable retro renderer
+- **Recorded:** 2026-12-21
+- **Status:** Accepted
+- **Source:** [Architecture rules](../../AGENTS.md#architecture-summary) and [renderer plan](../lld/07-render-retro.md).
+- **Decision:** `render-retro` will share one virtual target across sprites, tilemaps and low-poly 3D. Only renderer bricks issue GPU calls.
+- **Why:** One small target supports 2D, 2.5D and simple 3D without three pipelines or a mandatory GPU for headless simulation.
+- **Impact:** Capture before integer upscaling. Keep renderer-specific data out of game code. This does not choose the first sample game.
+
+## D005
+
+- **Title:** Use standalone `bevy_ecs`
+- **Recorded:** 2026-12-21
+- **Status:** Accepted
+- **Source:** Ben selected standalone ECS on 2026-12-21; [architecture](../lld/00-architecture.md).
+- **Decision:** Use Bevy's ECS for storage, queries and scheduling. Marrow owns the loop. Do not depend on full Bevy.
+- **Why:** A custom ECS duplicates mature machinery. Full Bevy brings higher-level engine choices into the kernel.
+- **Impact:** The private adapter absorbs upgrade work. The dependency check rejects full Bevy even under a renamed import.
+
+## D006
+
+- **Title:** Option B: wrap brick-facing ECS boundaries
+- **Recorded:** 2026-12-21
+- **Status:** Accepted
+- **Source:** Ben chose Option B on 2026-12-21; [LLD 01a](../lld/01a-ecs-adapter.md).
+- **Decision:** Use Marrow types and declared reads and writes. Preserve familiar query semantics, with no raw world or Bevy types in the public API. Add operations as bricks need them.
+- **Why:** Re-exports would expose backend changes. An independent query engine would duplicate Bevy's work.
+- **Impact:** Keep imports inside the adapter. Test read-only bindings and undeclared access in step 02. The exact query syntax is not settled by this decision. On 2026-12-23 [D041](#d041) removed queries from the public API. The private backend stays.
+
+## D007
+
+- **Title:** Measure simulation time in fixed ticks
+- **Recorded:** 2026-12-21
+- **Status:** Implemented
+- **Source:** [Runtime contract](../lld/01-kernel-runtime.md) and [runtime loop](../../kernel/eng-core/src/runtime.rs).
+- **Decision:** Count completed ticks at 60 Hz. Start at zero, run startup once and use the same path for one step and a batch. Reject overflow before any mutation.
+- **Why:** Wall-clock time and accumulated floating-point deltas make runs harder to reproduce.
+- **Impact:** A 120-tick run represents two simulation seconds, not a delay. Test batch equivalence and overflow at the counter limit.
+
+## D008
+
+- **Title:** Give every world one seeded SplitMix64 stream
+- **Recorded:** 2026-12-21
+- **Status:** Superseded
+- **Source:** [Generator and reference vectors](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/kernel/eng-core/src/rng.rs).
+- **Decision:** Use wrapping 64-bit arithmetic, seed once and expose draws only in simulation callbacks.
+- **Why:** A fixed algorithm avoids an extra dependency and platform entropy. Global state would couple independent runs.
+- **Impact:** Draw order matters. Check the known seed-zero vector and interleaved worlds. A sequence change requires a replay compatibility decision. Superseded on 2026-12-22 by [D018](#d018): not every game needs random numbers.
+
+## D009
+
+- **Title:** Deliver typed events on the next tick
+- **Recorded:** 2026-12-21
+- **Status:** Implemented
+- **Source:** [Event store](../../kernel/eng-core/src/events.rs) and [worked example](kernel.md#example-two-readers-one-event).
+- **Decision:** Swap current and pending batches at tick start. Preserve emission order and allow every reader to see the same immutable batch.
+- **Why:** Immediate delivery depends on registration order; destructive reads starve later readers.
+- **Impact:** Simulation events have one tick of latency. Test multiple readers and expiry. External input staging is a separate step 08 concern. [D028](#d028) confirms next-tick delivery for every phase and adds drawing.
+
+## D010
+
+- **Title:** Freeze registration and explicitly order systems
+- **Recorded:** 2026-12-21
+- **Status:** Implemented
+- **Source:** [Builder](../../kernel/eng-core/src/runtime.rs) and [scheduler adapter](../../kernel/eng-core/src/ecs/adapter.rs).
+- **Decision:** Consume the builder at initialization. Run startup, fixed-update and read-only update slots with ordered single-threaded schedules.
+- **Why:** Single-threaded execution alone does not define order. Mutable presentation could change the simulation between captures.
+- **Impact:** No parallel scheduling yet. Reject conflicting unordered writers and compare seeded traces with schedule shuffling enabled. On 2026-12-22 [D019](#d019) replaced registration order with explicit order and [D021](#d021) replaced the two per-tick slots.
+
+## D011
+
+- **Title:** Stop on the first failed callback
+- **Recorded:** 2026-12-21
+- **Status:** Implemented
+- **Source:** [Runtime errors](../../kernel/eng-core/src/error.rs) and [failure tests](../../kernel/eng-core/tests/kernel.rs).
+- **Decision:** Skip subsequent callbacks, do not count the failed tick and reject further steps. Report slot, ordinal, attempted tick and cause.
+- **Why:** Earlier writes may already be visible. Retrying a partially applied tick is unsafe without rollback.
+- **Impact:** Restart after a callback failure. A rejected oversized batch is different: it did not mutate state and a smaller request can proceed. [D019](#d019) replaced the ordinal with the system name on 2026-12-22.
+
+## D012
+
+- **Title:** Keep the first CLI bounded and machine-readable
+- **Recorded:** 2026-12-21
+- **Status:** Implemented
+- **Source:** [CLI](../../tools/eng-cli/src/main.rs) and [process tests](../../tools/eng-cli/tests/headless.rs).
+- **Decision:** Require `run --headless --frames N`, default the seed to zero and distinguish frame and seed types. Use `serde_json` in the CLI only. Exit 0 for success, 1 for runtime or output errors and 2 for invalid arguments.
+- **Why:** A bounded run is easy to automate. Separate stdout and stderr let agents consume the result without parsing logs. A serializer escapes invalid input reliably.
+- **Impact:** Check exact output, invalid flags and failed writes. Live sessions belong to the later control layer. [D018](#d018) removed the seed flag and report field on 2026-12-22.
+
+## D013
+
+- **Title:** Build failure prevention into every change
+- **Recorded:** 2026-12-21
+- **Status:** Accepted
+- **Source:** Ben's development-cycle direction and [Rust guardrails](../rust-guardrails.md).
+- **Decision:** Investigate each failure. Reuse checks that already work. Close gaps through API design, types, lints or executable tests, including for tooling and instructions.
+- **Why:** Reminders alone do not prevent repeat errors. A new lint for every compiler message would duplicate existing protection.
+- **Impact:** Keep rejected and valid cases together. Run the same verification command locally and in CI. A missing lint library must fail the check.
+
+## D014
+
+- **Title:** Isolate the nightly lint toolchain
+- **Recorded:** 2026-12-21
+- **Status:** Implemented
+- **Source:** [Stable pin](../../rust-toolchain.toml), [nightly pin](../../lints/rust-toolchain.toml) and [bootstrap script](../../checks/bootstrap.sh).
+- **Decision:** Keep Rust 1.97.1 for the engine. Use nightly-2026-11-12 for Dylint 6.7.0 and compiler-private checks.
+- **Why:** Dylint 6.7 needs Rust 1.98 or later and the plugin uses compiler internals. A separate pin avoids moving game builds to nightly.
+- **Impact:** Developers need two toolchains for verification. Test upgrades against both the real workspace and lint fixtures.
+
+## D015
+
+- **Title:** Pin and check the ECS dependency
+- **Recorded:** 2026-12-21
+- **Status:** Implemented
+- **Source:** [Workspace pin](../../Cargo.toml), [core features](../../kernel/eng-core/Cargo.toml) and [verification](../../checks/verify.sh).
+- **Decision:** Pin `bevy_ecs` to 0.20.1 with defaults off and `std` enabled. Add `debug` for test shuffling only. Check resolved dependencies and deny exported private types.
+- **Why:** A manifest text search misses renamed dependencies. A dependency graph alone misses types in public signatures.
+- **Impact:** Upgrades are deliberate. The graph and public API checks do not by themselves police every private import within `eng-core`.
+
+## D016
+
+- **Title:** Keep the development wiki and decision history in Git
+- **Recorded:** 2026-12-21
+- **Status:** Accepted
+- **Source:** Ben requested a development wiki and a record of every decision; [contributor workflow](contributing.md).
+- **Decision:** Version the wiki alongside the engine. Record each decision with its source, reason and impact in the same change. Preserve replaced decisions.
+- **Why:** A new contributor should be able to reconstruct a choice without access to chat history or an external workspace.
+- **Impact:** Every PR identifies the relevant decisions. Link and record checks can catch broken documentation, but the author must identify decisions that have not been written down.
+
+## D017
+
+- **Title:** Keep only five parts in the kernel
+- **Recorded:** 2026-12-22
+- **Status:** Accepted
+- **Source:** Ben's direction on 2026-12-22; [project rules](../../AGENTS.md#design-principles-in-priority-order).
+- **Decision:** The kernel holds only what every game needs: the runtime (ticks, running systems and scripts, importing bricks), the ECS (entities), the scheduler, events and errors. State management is a brick if a game needs it.
+- **Why:** The earlier rules also listed scenes, assets, the command interface and the platform layer. Not every game needs them, and a larger kernel works against the lightest possible engine.
+- **Impact:** Refines [D001](#d001). The ECS adapter offers bricks no resource store. Each later LLD must say whether its part is a brick or a tool. [D019](#d019) and [D027](#d027) build entities and components; choosing bricks from a file is still step 02. On 2026-12-23 [D042](#d042) ruled out a state management brick: all state is in entities.
+
+## D018
+
+- **Title:** Make seeded random numbers a stateless brick
+- **Recorded:** 2026-12-22
+- **Status:** Accepted
+- **Source:** Ben on 2026-12-21: "the random seed should not be in the kernel", and on 2026-12-22 that the seed should keep no state; [original design](https://github.com/benforcapita/marrow-engine/blob/a91f8f94438ea3d73a7196a52922d231683fd072/docs/lld/11f-seed-manager.md).
+- **Decision:** Replace [D008](#d008). The `seed-manager` brick calculates each number from the seed, tick, a label and an index. Remove the seed from the runtime, run report and CLI. The exact calculation is an implementation choice.
+- **Why:** A shared generator needs stored state, and any new brick that draws from it shifts every other brick's numbers.
+- **Impact:** Numbers differ from the D008 sequence; no recordings existed. Repeating a label and index in one tick repeats the number. Supersedes [PR 4](https://github.com/benforcapita/marrow-engine/pull/4), closed unmerged, which planned a stored generator under its own number D017. [D033](#d033) removes the early implementation and supersedes the plan to wire it up in step 02; randomness remains outside the kernel.
+
+## D019
+
+- **Title:** Connect bricks through system parameters
+- **Recorded:** 2026-12-22
+- **Status:** Implemented
+- **Source:** Ben asked on 2026-12-22 to bring the kernel up to its five parts; [how it works](kernel.md) and [kernel tests](../../kernel/eng-core/tests/kernel.rs).
+- **Decision:** A system asks for `Query`, `Entities`, `Reader`, `Writer` and `Tick` as parameters, and that is its declared access. `import` adds a brick under a name. Systems that share data need an explicit order, or the game does not start. Every kernel failure is one `RuntimeError` with a code, message and hint.
+- **Why:** The first kernel passed every system one shared context, so it had no entities, could never detect a missing order and named systems only by number. Declaring access separately from use would let the two drift.
+- **Impact:** Refines [D006](#d006) and replaces registration-order scheduling in [D010](#d010). [D027](#d027) sets when entities appear and disappear, and adds `View` for looking. Systems may capture settings such as a seed. The exact names are open to change in step 02. On 2026-12-23 [D036](#d036) and [D037](#d037) ruled out bricks that handle components or create entities. [D041](#d041) removed `Query`, `View` and `Entities`; the rest of this record holds.
+
+## D020
+
+- **Title:** Offer default bricks and a default order, never require them
+- **Recorded:** 2026-12-22
+- **Status:** Accepted
+- **Source:** Ben's direction on 2026-12-22, after comparing the kernel with [Unity's event function order](https://docs.unity3d.com/Manual/execution-order.html); extends [D001](#d001).
+- **Decision:** Keep bricks modular. Marrow provides default bricks and a recommended execution order, which includes the phase each default brick runs in. During import, users accept the defaults or choose their own bricks and assign their phases and order. The kernel runs the chosen schedule.
+- **Why:** Defaults give a working game quickly without every user designing a schedule. Fixing them in the kernel would restrict which bricks fit and how a game combines them.
+- **Impact:** Defaults live outside the kernel, which must not favour them over a user's choice. Partly built: a brick recommends a phase and order in code, and a game changes either with `adjust`. There are no default bricks yet, and no choice from a file. Data that two systems share still needs some order, but the game picks it. Test one game with the defaults and one with a replaced brick once defaults exist. Still [open](../README.md#decisions-for-ben): ordering within a phase and the default brick list. Ben will decide the default list after work on bricks starts.
+
+## D021
+
+- **Title:** Split each tick into prepare, simulate and react, with a separate draw
+- **Recorded:** 2026-12-22
+- **Status:** Accepted
+- **Source:** Ben accepted the suggested structure on 2026-12-22, after comparing the kernel with [Unity's event function order](https://docs.unity3d.com/Manual/execution-order.html).
+- **Decision:** Every tick runs three phases in order: `prepare`, `simulate`, `react`. `draw` is separate from the tick and can only read. Each brick comes with a recommended phase, but users can choose or change it, as [D020](#d020) says. A brick uses only the phases it needs, or none.
+- **Why:** With one changing slot, bricks can only be ordered by naming each other. Shared phases give a common order without that, for example input before movement and movement before damage. Keeping drawing outside the tick means it cannot change the game.
+- **Impact:** Built. Replaces the `fixed_update` and `update` slots in [D010](#d010); `startup` stays. `step` and `run` never draw: the host calls `draw`. The kernel does not enforce a recommended phase, but a system that changes the game cannot run in `draw`. Not settled here: ordering within a phase, the default brick list and how often a window calls `draw`. See [D027](#d027) for entity changes and [D028](#d028) for events.
+
+## D022
+
+- **Title:** Create entities immediately, like Unity's Instantiate
+- **Recorded:** 2026-12-22
+- **Status:** Superseded
+- **Source:** Ben's direction on 2026-12-22 to copy classic GameObject creation, not DOTS command buffers. Unity's [Instantiate](https://docs.unity3d.com/ScriptReference/Object.Instantiate.html), [Awake](https://docs.unity3d.com/ScriptReference/MonoBehaviour.Awake.html) and [Start](https://docs.unity3d.com/ScriptReference/MonoBehaviour.Start.html) pages, read the same day.
+- **Decision:** Creating an entity returns it at once, with its components, and the system that created it can use it straight away. It exists in the same tick, so one created in `prepare` is seen in `simulate`. When other systems first run on it is a separate scheduling question.
+- **Why:** It is the behavior Unity users know. Unity returns the finished clone and calls `Awake` and `OnEnable` if it is active. `Start` comes later, before the object's first update. Marrow has no per-object callbacks: the components passed at creation do the job of `Awake`, and systems do the rest.
+- **Impact:** Built: `spawn` returns the ID and the components, which the creator can read and change until it creates another entity or ends. Unity's pages do not say whether a new object gets its first `Update` in the same frame, or promise when it is first drawn, so neither can be copied. [D027](#d027) settles when others see it and when they may act on it. Copying an existing entity, as Instantiate does, belongs to [prefabs](../lld/05-scenes.md). On 2026-12-23 [D037](#d037) moved creation to the runtime, so there is no creator to use the entity at once. Superseded by [D037](#d037) and [D041](#d041).
+
+## D023
+
+- **Title:** Remove entities within the same tick
+- **Recorded:** 2026-12-22
+- **Status:** Superseded
+- **Source:** Ben's preference on 2026-12-22, accepted the same day with [D025](#d025). First stated before [D022](#d022) chose Unity's behavior for creation only; Unity's [Destroy](https://docs.unity3d.com/ScriptReference/Object.Destroy.html) page.
+- **Decision:** Removing an entity takes effect in the same tick, so later phases no longer see it.
+- **Why:** Later phases should not act on something already removed.
+- **Impact:** Superseded on 2026-12-22 by [D027](#d027): something could already have acted on the entity earlier in that tick. This differs from Unity, where removal always waits until after the current `Update` loop but happens before rendering. Copying that would keep an entity removed in `prepare` visible in `simulate` and `react`.
+
+## D024
+
+- **Title:** Prefer responsiveness over throughput when they conflict
+- **Recorded:** 2026-12-22
+- **Status:** Accepted
+- **Source:** Ben's stated priority on 2026-12-22, while discussing the [open timing questions](../README.md#decisions-for-ben).
+- **Decision:** When a design choice trades one against the other, choose the one that shows the result of an action sooner, even if less work fits in each tick.
+- **Why:** Ben wants games built on Marrow to feel polished, with action and rendering as fast as possible.
+- **Impact:** Applies only where the two conflict; it does not excuse avoidable cost or weaken determinism. State the delay and the cost of each option, measured where possible. It does not override the timing rules in [D027](#d027) and [D028](#d028).
+
+## D025
+
+- **Title:** Apply entity changes together at the end of each phase
+- **Recorded:** 2026-12-22
+- **Status:** Superseded
+- **Source:** Ben accepted the recommended timing on 2026-12-22, weighed with [D024](#d024).
+- **Decision:** Entities created or removed in a phase change for everyone else when that phase ends. The creator can use its new entity at once ([D022](#d022)). Later systems in the same phase and queries already running do not see the change. `draw` includes changes made in `react` the first time it runs after that tick.
+- **Why:** Every system in a phase works from the same entities, so bricks that create them need no order against bricks that only read them. Showing changes within the phase would be sooner, but would force bricks to name each other. Creating in an earlier phase gives the same speed.
+- **Impact:** Superseded on 2026-12-22 by [D027](#d027), which keeps the end-of-phase moment for seeing changes but moves acting on a new entity, and removal, to the next tick. An entity created in the wrong phase loses a tick, about 17 ms, so recommended phases matter. Two systems can act on the same entity before it is removed, so bricks must count a kill once. In a test on an M1 Pro, 1,000 creations and removals took 129 microseconds in one batch and 131 in three. Test each phase boundary, a running query, removal and `draw` after `react`.
+
+## D026
+
+- **Title:** Let later phases read events in the same tick
+- **Recorded:** 2026-12-22
+- **Status:** Superseded
+- **Source:** Ben accepted the recommended timing on 2026-12-22, weighed with [D024](#d024); replaces the next-tick rule in [D009](#d009).
+- **Decision:** When a phase starts, its readers get every event sent since that phase last started. A hit sent in `simulate` reaches `react` and `draw` without waiting a tick. A reader in the same or an earlier phase gets it on the next tick.
+- **Why:** Today a hit in tick 1 causes damage in tick 2 and score in tick 3. Delivering at phase starts removes that wait for later phases and stays repeatable, because the moment never depends on the order of bricks within a phase.
+- **Impact:** Never built. Superseded on 2026-12-22 by [D028](#d028): Ben wants a reaction on a different tick from its hit. Every reader still sees each event once, in the order sent. A run that never draws must discard events kept for `draw`. The public article says "on the next tick" and will need an update. Test all phase pairs, two readers, several ticks between draws and a run with no drawing.
+
+## D027
+
+- **Title:** Keep an entity's creation, interaction and removal on separate ticks
+- **Recorded:** 2026-12-22
+- **Status:** Accepted
+- **Source:** Ben's direction on 2026-12-22: an entity is created on tick A, shot on a later tick B and removed on a later tick C. Built in the [entity adapter](https://github.com/benforcapita/marrow-engine/blob/d7d67c5fa5d97aefd9743539b2a35afd51a4021b/kernel/eng-core/src/ecs/adapter/query.rs) and checked by the [kernel tests](../../kernel/eng-core/tests/kernel.rs).
+- **Decision:** Seeing an entity and acting on it are different. **Creation:** the creator uses the new entity at once. When the phase ends everyone can see it with `View`, and drawing shows it that tick. `Query`, for acting on entities, finds it from the next tick. **Removal:** a system asks for it. When that phase ends the entity leaves `Query`. It is gone before the next tick starts, so nothing acts on it in the tick it is removed. Later systems in the same phase and queries already running notice neither change.
+- **Why:** Removing it in the asking tick would break the rule, because an earlier phase may already have acted on it. Waiting for the tick boundary is the only moment that is always safe. Two parameters make the safe choice the default: a brick has to ask for `View` to notice an entity it may not touch.
+- **Impact:** Replaces [D023](#d023) and [D025](#d025). A new entity first moves one tick after it appears, and a dying one is drawn once more, each about 17 ms. `despawn` returns `true` only for the first request, so a brick counts a death or score once however many hits arrive. The kernel cannot stop a brick from using `View` to choose a target, so bricks must pick targets with `Query`. On an M1 Pro the rule adds nothing measurable to moving entities. A tick with 10,000 movers, 1,000 creations and 1,000 removals takes about 0.33 ms, up from 0.20 ms. On 2026-12-23 [D037](#d037) moved creation to the runtime. The separate ticks still hold. `Query` and `View` are gone ([D041](#d041)): an entity reacts from the tick after its creation, and handles nothing after it leaves.
+
+## D028
+
+- **Title:** Read every event on the next tick, and draw it once
+- **Recorded:** 2026-12-22
+- **Status:** Accepted
+- **Source:** Ben's direction on 2026-12-22 that a hit reaction falls on a different tick from the hit; built in the [event store](../../kernel/eng-core/src/ecs/adapter/system.rs).
+- **Decision:** An event sent in any phase reaches every phase of the next tick, never a later phase of the same tick. Drawing gets each event once, after it has arrived, however many ticks or drawings pass.
+- **Why:** The hit and its reaction stay separate and repeatable in every phase, so moving a brick to another phase never changes which tick it reacts in. Drawing follows the same rule, so a hit sound and the damage it causes appear together.
+- **Impact:** Replaces [D026](#d026) and keeps [D009](#d009). Each step in a chain costs a tick: hit, then damage, then score. The rule covers events only: a brick that writes another entity's component directly takes effect in the same tick, so send hits as events. On 2026-12-23 [D040](#d040) confirmed this and extended it to entities. [D041](#d041) removed the direct writes this record warns about. The drawing half of the decision and its "sound and damage appear together" promise no longer hold: [D051](#d051) supersedes it on 2026-12-24 — a draw system reads the events of the latest tick, the same batch the tick's phases read, however often the host draws — two drawings of one tick match, a frame does not depend on earlier drawings, and the store keeps one tick, so a run without a screen piles nothing up and no bookkeeping tracks what drawing consumed. Built in PR C of [plan 02](../plans/02-close-the-gaps.md). The next-tick delivery half stands.
+
+## D029
+
+- **Title:** Test the kernel through a suite of test bricks
+- **Recorded:** 2026-12-22
+- **Status:** Accepted
+- **Source:** Ben's direction on 2026-12-22; [testing suite](kernel.md#the-testing-suite).
+- **Decision:** Scenarios that test the kernel are built from bricks in their own `testing-suite` folder, such as a weapon and a health brick. Every test brick supports the testing environment, and all scenario checks live in one `checker` brick.
+- **Why:** The kernel exists to connect bricks, so their interaction is the most realistic test of it. Checks inside a brick also use the kernel the way a game does.
+- **Impact:** One crate per brick, checked so that no test brick imports another. Bricks log what they do outside the kernel, so a broken kernel cannot hide it. Small tests of a single rule stay in `eng-core`. These bricks are not the default bricks, whose list is still [open](../README.md#decisions-for-ben). On 2026-12-23 [D041](#d041) turned health and score from bricks into entities, and the checker now also reviews the log after the game.
+
+## D030
+
+- **Title:** Require explicit conflicting order and break independent ties by name
+- **Recorded:** 2026-12-22
+- **Status:** Accepted
+- **Source:** Ben merged [PR 6](https://github.com/benforcapita/marrow-engine/pull/6) and confirmed approval of [LLD 02 ordering](../lld/02-brick-system.md#resolution-and-order) in chat.
+- **Decision:** Keep explicit same-phase ordering for actual conflicts. After checking that order, choose the next ready system by brick name, then system name.
+- **Why:** Unspecified nonconflicting order is simpler but gives up a stable full trace. Breaking conflicts by name would let a rename change gameplay and hide missing configuration.
+- **Impact:** Preserves the conflict guard from [D019](#d019) and game overrides from [D020](#d020). Test both an unconfigured conflict and reproducible plans and traces after shuffling inputs. Built on 2026-12-23: the [scheduler](../../kernel/eng-core/src/ecs/adapter.rs) checks for missing orders first and applies the names after that. Tests compare the plan with what the kernel runs, for several import orders.
+
+## D031
+
+- **Title:** Resolve explicit brick selections against linked manifests
+- **Recorded:** 2026-12-22
+- **Status:** Accepted
+- **Source:** Ben merged [PR 6](https://github.com/benforcapita/marrow-engine/pull/6) and confirmed approval of the [LLD 02 manifest and registration contract](../lld/02-brick-system.md#manifests-and-registration) in chat.
+- **Decision:** Use `brick.toml` for contracts and defaults and `game.toml` for exact versions, selection and overrides. Resolve requirements against selected linked bricks and reject conflicts or cycles before startup. Bind declared config, schemas and access to native types.
+- **Why:** Explicit selections make runs easy to reproduce without a package solver or dynamic loader. Dependency edges describe interfaces, not the schedule.
+- **Impact:** Provides typed per-run config for any selected brick and leaves package compatibility and distribution to step 14. Exercise version, provider, config and access failures in native fixtures. On 2026-12-23 [D036](#d036) removed requirements between bricks and [D038](#d038) removed them from the manifest. [D041](#d041) removed component schemas.
+
+## D032
+
+- **Title:** Route typed controls through one bus with a tick boundary for writes
+- **Recorded:** 2026-12-22
+- **Status:** Accepted
+- **Source:** Ben merged [PR 6](https://github.com/benforcapita/marrow-engine/pull/6) and confirmed approval of the [LLD 02 control bus contract](../lld/02-brick-system.md#control-bus) in chat.
+- **Decision:** Bind calls by brick or resolved capability. Constrain reads to read-only bindings and execute writes from an ordered queue at the opening of the assigned tick.
+- **Why:** A single handler works for native and later transport callers. A boundary avoids mutating a running schedule while keeping writes visible in the next assigned tick.
+- **Impact:** Depends on declared access and matching signatures. Test provider swaps, read-only bindings, rejected calls and ordered writes; step 03 owns transport admission and pause/step behavior. On 2026-12-23 [D036](#d036) ruled out a brick calling another brick's control, and handlers that change components. The bus needs revising before it is built. [D043](#d043) approves the revised bus, in which a write control only sends an event.
+
+## D033
+
+- **Title:** Build shared brick infrastructure before individual bricks
+- **Recorded:** 2026-12-23
+- **Status:** Accepted
+- **Source:** Ben in chat after [PR 6](https://github.com/benforcapita/marrow-engine/pull/6): "Delete it all together thus step is the general build infrastructure for the entire bricks system."
+- **Decision:** Remove `seed-manager` altogether and defer it until work on the bricks themselves. [LLD 02](../lld/02-brick-system.md) covers only shared infrastructure, exercised with native test fixtures.
+- **Why:** Seeded randomness is a feature of a brick, not part of the infrastructure every brick uses.
+- **Impact:** Remove the crate, its design and all step 02 integration and checks specific to it. [D018](#d018) still keeps seeded randomness out of the kernel. Step 02 ships no production bricks.
+
+## D034
+
+- **Title:** Validate manifests in `eng-brick`
+- **Recorded:** 2026-12-23
+- **Status:** Implemented
+- **Source:** [LLD 02 manifest contract](../lld/02-brick-system.md#manifests-and-registration) and the [manifest crate](../../kernel/eng-brick/Cargo.toml).
+- **Decision:** Decode TOML with `serde` and the parsing features of `toml`. Validate local declarations and defaults while parsing; validate game and launch override values against the brick schema before returning typed config.
+- **Why:** A maintained TOML parser handles syntax, duplicates and source locations; typed decoding rejects unknown manifest keys without adding parser dependencies to `eng-core`.
+- **Impact:** Run `cargo test --locked -p eng-brick` to check the contract with generic fixtures. Linked bindings, dependency and capability resolution, scheduling and the control bus are separate work.
+
+## D035
+
+- **Title:** Record each working conversation, not only its decisions
+- **Recorded:** 2026-12-23
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-23: "everything in this conversation including my questions and the decisions with their reasonings should be part of a traceability and trackers" (spelling corrected); [day three](traceability.md#12-day-three-the-brick-system).
+- **Decision:** Extend [D016](#d016). The trace also records Ben's questions and directions and what came of each. Decisions stay in this log, unresolved choices in the open list and work in the checklist.
+- **Why:** The log keeps answers. Without the question that led to one, a new contributor cannot tell what was asked, what was only suggested and what is still unanswered.
+- **Impact:** Each session updates the current day's section in the trace, in the same change as its work. Summarize faithfully and quote where the wording matters. Leave out secrets and unrelated projects. No check can detect a question nobody wrote down.
+
+## D036
+
+- **Title:** Bricks are independent systems that work through events
+- **Recorded:** 2026-12-23
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-23, while reviewing the [LLD 02](../lld/02-brick-system.md) gaps: "i dont want the bricks to handle any objects or components, entities are using the bricks not the other way around", "they are systems that export events that are getting used by event managers", "the system is modular and dependency free" and "every brick doesn't know anything about another brick, it can only use systems" (spelling corrected).
+- **Decision:** A brick is a set of systems. It exports the events it uses, not its Rust types. It handles no objects or components, names no other brick and depends on none. Event managers use the events. Entities use bricks, never the reverse.
+- **Why:** A brick that knows nothing outside itself can be added, removed or swapped without touching anything else.
+- **Impact:** Ben says this was always the intent. The written rules and code had drifted from it: they gave bricks component queries, component schemas and requirements on other bricks. Corrects [D019](#d019), [D031](#d031) and [D032](#d032). [D038](#d038) enforces independence in the manifest and [D041](#d041) in the code. [D039](#d039) and [D040](#d040) settle how an event changes an entity, and when.
+
+## D037
+
+- **Title:** Only the runtime creates entities, through the ECS
+- **Recorded:** 2026-12-23
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-23, answering how a system should declare what it creates ([gap](traceability.md#gaps-found)): "the runtime is the one that call the ecs to create entities and registrate them with the bricks they are using, brick cannot create entities, so only one place can create entities".
+- **Decision:** The runtime asks the ECS to create each entity and registers it with the bricks it uses. Bricks cannot create entities.
+- **Why:** One place creates entities, so there is one place to check, order and trace. It also removes the question of declaring what a brick creates.
+- **Impact:** Supersedes [D022](#d022) and refines [D027](#d027). Built in [D041](#d041): a brick that tries to define or create an entity does not compile.
+
+## D038
+
+- **Title:** Resolve a game's selection without dependencies between bricks
+- **Recorded:** 2026-12-23
+- **Status:** Implemented
+- **Source:** Ben asked for the resolver on 2026-12-23; [resolver](../../kernel/eng-brick/src/resolve.rs), following [D036](#d036).
+- **Decision:** `resolve` turns `game.toml` and the available manifests into a `Plan`: versions, merged config, one provider per capability and every system in order. A `brick.toml` that names another brick or a requirement is rejected. Only the game orders bricks against each other. The kernel exports its order check as `order`, and both use it.
+- **Why:** LLD 02 had planned named requirements and a dependency-cycle check. Independent bricks need neither. A second copy of the order rules in `eng-brick` could drift from the kernel's.
+- **Impact:** Removes `requires`, `after_bricks` and `cap:` references from `brick.toml`. The plan keeps the declared order apart from the [D030](#d030) tie-break, so a tie-break never hides a conflict. [D044](#d044) starts a game from a plan. The kernel runs systems in the order it shows. Run `cargo test --locked -p eng-brick --test resolve`.
+
+## D039
+
+- **Title:** Events never change, and an entity changes only itself
+- **Recorded:** 2026-12-23
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-23, answering what changes an entity after a brick sends an event ([conversation](traceability.md#conversation)): "events are immutable, the ECS entity is the one that changes the values inside of it", for example "the event of move doesn't change the player, the entity subscribes to the event and changes its own position" (spelling corrected).
+- **Decision:** An event is a fact that nobody can edit. An entity subscribes to the events it cares about and changes its own values in response. No brick, event manager or other entity changes them.
+- **Why:** Each value has one owner, so there is one place to look when it is wrong. The same event can mean different things to different entities, and a brick needs no knowledge of either.
+- **Impact:** Replaces the suggestion that an event manager applies the change. Completes [D036](#d036). Readers already get events as read-only. Built in [D041](#d041). Tests check that a hit changes only the entity it names.
+
+## D040
+
+- **Title:** An entity takes one step per tick
+- **Recorded:** 2026-12-23
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-23: "the change is one per tick at the end of the phase [...] the hit is a change, the subtraction of health is another tick, and the death is another tick, so hitting an enemy and killing it takes 3 ticks" (spelling corrected). Confirms [D027](#d027) and [D028](#d028).
+- **Decision:** Each link in a chain of events takes its own tick, and a change takes effect at the end of the phase. A hit in tick 1 takes health in tick 2 and kills in tick 3.
+- **Why:** Every step can be seen, replayed and tested on its own, and nothing depends on the order inside a tick.
+- **Impact:** Rejects the suggestion to apply an event's change in the tick it is sent, which would have been faster ([D024](#d024)). Each link costs about 17 ms, so keep chains short where a player feels them. Built in [D041](#d041). The old `health` test brick did two steps in one tick and is gone. Read as one step per tick, not one event: several hits that arrive together are handled together, in the order sent.
+
+## D041
+
+- **Title:** Make it impossible for a brick to reach an entity
+- **Recorded:** 2026-12-23
+- **Status:** Implemented
+- **Source:** Ben in chat on 2026-12-23: "I want it to be absolutely clear in the documents and also in the examples and in the code, bricks don't interact with entities, entities subscribe to events that bricks emit and entity handles its own values" (spelling corrected). Built in [runtime.rs](../../kernel/eng-core/src/runtime.rs) and [entity.rs](../../kernel/eng-core/src/ecs/adapter/entity.rs).
+- **Decision:** `import` hands a brick a `Brick`, which can only add systems. A system can ask only for `Tick`, `Reader` and `Writer`. A game defines each kind of entity with `RuntimeBuilder::entity`: one Rust type for its values, and a reaction for each event it subscribes to. A reaction gets its own values, the event to read and `Me`, which can send an event or leave. Entities act once per tick, after the bricks. `Query`, `View`, `Entities` and `Component` are gone, and `brick.toml` rejects `components`, `reads` and `writes`.
+- **Why:** A rule that only a document states gets broken: the first kernel and its test bricks did so. Code that cannot be written needs no review. One type per kind keeps the API small. Shared components would let kinds reuse a reaction, but no game needs that yet.
+- **Impact:** Implements [D036](#d036), [D037](#d037), [D039](#d039) and [D040](#d040). Entities also send events, because nothing else could tell a brick or a scoreboard what happened to them. Compile-fail tests cover a system that asks for an entity, a brick that defines one and a reaction that edits an event. Nine deliberate kernel breaks in a throwaway copy were all caught. On an M1 Pro, 10,000 entities that each change and report every tick take about 0.32 ms of the 16.7 ms available, and 0.38 ms with 1,000 created and 1,000 removed per tick. Bevy now only stores entities and runs schedules, so [D005](#d005) deserves another look if it ever gets in the way. [D042](#d042) also closes off memory inside a brick.
+
+## D042
+
+- **Title:** Bricks have no memory; all state is in entities
+- **Recorded:** 2026-12-23
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-23, asked whether a brick may remember what entities told it: "No. Bricks don't have any kind of memory. Every memory and all state management is inside the entities." Then: "Yes, enforce it in the code. Entities are the only things that manage their own state." Built in [system.rs](../../kernel/eng-core/src/ecs/adapter/system.rs) and the [lint](../../lints/src/lib.rs).
+- **Decision:** A brick keeps nothing between ticks but its settings. Systems and reactions must be `Copy`, so a captured counter, list or lock does not compile. The lint `marrow_hidden_memory` rejects statics that can hold state. A brick that needs values asks each tick, and entities answer with events.
+- **Why:** State in one place can be saved, replayed and inspected, and a brick can be swapped or reloaded without losing anything. The alternative, a copy inside the brick, sends fewer events but can go out of date.
+- **Impact:** Built. Extends [D018](#d018)'s stateless seed to every brick and rules out the state management brick [D017](#d017) allowed. Text settings must be `&'static str`. Entities report every tick; [D041](#d041) has the cost. Limits: state that code deliberately leaks and passes in by reference is not caught. Since [D047](#d047) the lints cover every crate except the named host crates, so new brick crates need no listing. GPU and audio objects belong to the platform layer, to be designed in steps 06 and 07.
+
+## D043
+
+- **Title:** Approve the revised brick system design
+- **Recorded:** 2026-12-23
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-23, asked to approve the rest of [LLD 02](../lld/02-brick-system.md): "Yes, I approve the rest of the design."
+- **Decision:** Build linking and the control bus as LLD 02 describes: start a game from its brick list after checking each Rust brick against its manifest, and let a control send one of its brick's events or answer from the brick's config.
+- **Why:** It replaces the parts of the first version that let bricks touch components and each other. A command and a game event then follow one path and replay the same way.
+- **Impact:** Replaces the control and binding parts of [D031](#d031) and [D032](#d032). Built: linking in [D044](#d044) and the control bus in [D045](#d045), one PR each.
+
+## D044
+
+- **Title:** Start a game only if every Rust brick matches its manifest exactly
+- **Recorded:** 2026-12-23
+- **Status:** Implemented
+- **Source:** The linking step Ben approved in [D043](#d043); [link.rs](../../kernel/eng-brick/src/link.rs).
+- **Decision:** A native brick carries its own `brick.toml`, so its name and version exist once. `link` compares events, fields, systems, phases, order and settings, and rejects any difference in either direction. The kernel reports which events each system asks for. `publish!` exports an event and is checked by the compiler. An entity that waits for a brick the game left out stops the start.
+- **Why:** The manifest is what people, agents and the system graph read, so it must be true. A looser rule, where the manifest quietly wins, would let the two drift. A plain macro needs no extra crate, unlike a derive.
+- **Impact:** A phase or order is written twice, in Rust and in `brick.toml`, and must match; the game can still change both. A brick may not name another brick or share its event types, which completes [D036](#d036). The [tests](../../kernel/eng-brick/tests/link.rs) caught each deliberate break of the checks. Review of [PR 12](https://github.com/benforcapita/marrow-engine/pull/12) found four gaps, now fixed and tested: an entity could wait for a brick missing from the program, a boxed field passed as its content, a system could be registered twice, and fields named after a Rust keyword never matched. Controls are not linked until the control bus. Text settings are kept for the life of the program, because systems hold only `Copy` settings ([D042](#d042)).
+
+## D045
+
+- **Title:** Route host write controls through the game's event channel
+- **Recorded:** 2026-12-23
+- **Status:** Implemented
+- **Source:** [D043](#d043) and the approved [control bus design](../lld/02-brick-system.md#control-bus).
+- **Decision:** Link read controls to merged config and write controls to published native events. Validate the exact arguments before enqueueing, and deliver the event at the opening of its assigned tick in host order. Bricks cannot call controls.
+- **Why:** A command and the equivalent game event must take the same path. Directly calling brick systems or changing entity values would bypass that path and the brick boundaries.
+- **Impact:** Completes step 02. `eng-core` exposes only a tick-boundary input for events; lookup, admission, and control binding live in `eng-brick`. Run the [control tests](../../kernel/eng-brick/tests/control.rs) for delivery, provider swaps and rejected calls. Transports and entity inspection remain step 03 work.
+
+## D046
+
+- **Title:** Build with Superpowers for the stages and pstack for the standard
+- **Recorded:** 2026-12-24
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-24: "from now on i want you to use /poteto-help and superpowers [...] in general for all futher builds". Shown the workflow, he answered "looks right, lets make". Written in the [project rules](../../AGENTS.md#how-we-build).
+- **Decision:** Every build goes through design, plan, build, review and finish. A change small enough to show whole in one message needs only Ben's yes. Superpowers runs those stages and pstack's `poteto-mode` and principles guide the work inside them. Ben approves the LLD, the plan and the merge. Work stays in the main session, with one fresh reviewer at the end. `AGENTS.md` wins over both plugins.
+- **Why:** Both cover planning, testing and review, and they disagree on when to ask, when a test comes first and where designs live. One written answer stops each session from choosing its own. A Marrow skill would be a third thing to maintain, and typing the commands each time is easy to forget. One subagent per task costs more and suits linked work, such as step 03, poorly.
+- **Impact:** Adds a plan approval that did not exist before. [`.devin/config.json`](../../.devin/config.json) pins pstack 0.15.51 and Superpowers 7.1.0 by commit, like the other tools ([D014](#d014)), so an upgrade is a reviewed change. pstack is written for Cursor, so its per-role models and Cursor-only steps are skipped. Removes the `CLAUDE.md` advice to give bricks to subagents. Superpowers ships contributor rules that Devin loads into every session, so the project rules say to ignore them. No check proves that an agent followed the stages.
+## D047
+
+- **Title:** Make every stated rule fail a build, a lint or a start
+- **Recorded:** 2026-12-24
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-24 ([trace](traceability.md#13-day-four-how-agents-build)), after a review of the merged kernel: he accepted the guardrail fixes and wants "a tight development envierment so the development cycle would need the least amount of human intervantion".
+- **Decision:** The lints cover every crate except the host crates named in `lints/src/lib.rs`. Clippy rejects `HashMap`, `HashSet` and `RandomState` anywhere in the workspace. Release builds stop on overflow instead of wrapping. `checks/mutants.sh` breaks the lines a PR changes and fails when no test notices.
+- **Why:** A review catches a mistake once; a gate catches it every time. The review showed each of these rules could be broken without any check noticing: a brick crate outside the lint scope compiled with a static counter and a clock read, a `HashMap` changed event order between runs, and release builds wrapped health to a huge negative number.
+- **Impact:** The kernel moves to `BTreeMap` and `BTreeSet`, which iterate in sorted order. `overflow-checks = true` is set under `[profile.release]` and guarded by `architecture.py`. `LinkedRuntime` is `Send`, so `eng serve` can later move a game to its own thread. Each mutation that survived the test suite gained a test. `cargo-mutants` is a development tool, not a shipped dependency.
+
+## D048
+
+- **Title:** Events carry only plain values
+- **Recorded:** 2026-12-24
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-24 ([trace](traceability.md#13-day-four-how-agents-build)): "i want complete decapuling and values should be inmutable, so an event can only carry a new value that would be set in the entity".
+- **Decision:** An event field is one of `bool`, `i64`, `u64`, `f32`, `String` or `Entity`, and a game's own event type is defined only through the macro the kernel provides. No references, locks or shared ownership can ride in an event.
+- **Why:** An event that carries something two holders can change couples the bricks that hold it and breaks replay, since the value no longer follows the event stream. The review showed this was possible today through a hand-written `impl Event`.
+- **Impact:** The kernel seals the value types and the macro is the only constructor. Compile-fail examples cover a lock in an event, a hand-written implementation, and the newtype bypass. Adversarial review proved the first seal was soft in four ways — `Value` itself was implementable downstream, the lint matched trait names instead of identities, it skipped every macro expansion, and crates named like the kernel were exempt — so the final gate is: `Value` itself is sealed, and the lint matches the five sealed traits by full path and accepts only expansions of `event!`, `publish!` and the kernel's own type-defining macros, with no crate exemptions at all. A brick-written macro or an `include!` that writes the impls is rejected. Events the engine already sent did not fit the six types (`Side`, `char`, `Tick`, `Phase`), so those payloads were redesigned as plain values during the build rather than waiting for PR D. Remaining limit: the lint runs on workspace crates only, so a published brick compiled as a dependency is unchecked — the brick packaging and library steps (14 and 15) must run the lints on every brick they accept. Built in PR B of [plan 02](../plans/02-close-the-gaps.md).
+
+## D049
+
+- **Title:** A brick never receives an event it sends
+- **Recorded:** 2026-12-24
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-24 ([trace](traceability.md#13-day-four-how-agents-build)): a brick cannot send to itself; "memory is only in the enteties".
+- **Decision:** `RuntimeBuilder::initialize` rejects a brick that subscribes to an event it sends with `brick.sends_to_itself`.
+- **Why:** A brick that hears its own events can count or accumulate between ticks, which is exactly the hidden memory the brick rules exist to prevent.
+- **Impact:** The `checker` test brick, which relied on this, is rewritten. The check is exact for direct shapes, including split across two systems of one brick and the draw slot. Its limits, both proven by adversarial review: an entity that echoes one event into another lets a brick count across ticks, and one crate imported under two names passes — the kernel compares the import names and cannot know crate identity. Neither matters through `link()`, where the import name is the manifest name and manifests are unique; both are why memory must live in entities the game writes, not in bricks. Built in PR B of [plan 02](../plans/02-close-the-gaps.md).
+
+## D050
+
+- **Title:** Sending to a brick the game left out is a clear error, and bricks cannot name bricks
+- **Recorded:** 2026-12-24
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-24 ([trace](traceability.md#13-day-four-how-agents-build)), accepting both review recommendations.
+- **Decision:** An entity or the host that sends an event only an unselected brick declares gets `entity.unknown_event` or `input.unknown_event` with the file and line of the send. Brick methods return a `Recommended` type whose only ordering power is `after` within the brick, and the game's `adjust` rejects moving a startup or draw system to another phase.
+- **Why:** Silent drops waste debugging time on a mistake the kernel can name. A brick that names or reorders another brick reaches outside its manifest.
+- **Impact:** Sends leave no static trace at startup, so the error surfaces mid-run and permanently poisons the runtime, consistent with the existing failure model. Brick sends stay unchecked, as do kernel-only games that never call `expect_exports` — those exist only in tests, since `link()` always provides the export set. The file and line come from `#[track_caller]` inside `send`, carried per event through the outbox; capturing it any later would point inside the kernel. `expect_exports` accumulates across calls. When several sends fail in one tick, one error surfaces per run: the host path blames the first sent, the entity path the first in kind-name order per event type; fixing it reveals the next. Built in PR B of [plan 02](../plans/02-close-the-gaps.md).
+
+## D051
+
+- **Title:** Drawing shows the latest tick
+- **Recorded:** 2026-12-24
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-24 ([trace](traceability.md#13-day-four-how-agents-build)): "i Accept the recomendation of the drawing on the latest thick".
+- **Decision:** `Reader` in a draw system reads the events of the current tick, however often the host draws. The event store keeps one tick and the drawing bookkeeping goes away. This replaces the drawing half of [D028](#d028).
+- **Why:** Drawing each event once meant a second draw in one tick showed nothing, so a fast screen flickered; golden frames depended on whether frame one was drawn; and undrawn events piled up without limit. A redraw of the same tick now matches the first draw.
+- **Impact:** One-off effects such as a sound need their own rule before step 07. Built in PR C of [plan 02](../plans/02-close-the-gaps.md).
+
+## D052
+
+- **Title:** The testing suite uses real bricks and stays lean
+- **Recorded:** 2026-12-24
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-24 ([trace](traceability.md#13-day-four-how-agents-build)): "the testing suit should use real bricks but a lean testing breaks so we could test it fast".
+- **Decision:** Every test brick gets a `brick.toml` and `publish!`, and scenarios start from a `game.toml` through `link`. Lists of targets and shots become fixed tables in their brick, so settings need no list type. What the kernel tests already cover is removed.
+- **Why:** The docs call the suite the example to copy, but its bricks skipped the manifest and linking, so copying it taught the wrong pattern.
+- **Impact:** Built in PR D of [plan 02](../plans/02-close-the-gaps.md). The plan's proof overclaimed: the suite did not shrink — linking ceremony and the manifests cost more than removing the kernel-covered scenarios saved (Rust 999 to 1093 lines, plus 252 lines of `brick.toml`). It is no slower: scenarios run in 0.53s against 0.60s. Interrogation found `import order` vacuous — `link` normalizes brick order, so nothing can observe it — and it was removed with the kernel-error scenarios.
+

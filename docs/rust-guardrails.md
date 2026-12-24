@@ -1,0 +1,142 @@
+# Rust development and failure prevention
+
+**Rule:** Every failed compile, lint, test, build or agent workflow is evidence.
+Determine what allowed the mistake and whether the existing check caught it
+early enough. The goal is to prevent the same **cause** from escaping again,
+not to make every intermediate edit compile or generate one lint per diagnostic.
+
+Run `bash checks/bootstrap.sh` once per checkout or worktree and `bash checks/verify.sh` for the
+current gates. These cover workspace formatting, Clippy, resolved host
+dependencies, lint inheritance, Dylint fixtures and Rust tests. The first
+custom rule, `marrow_simulation_wall_clock`, covers direct `Instant` and
+`SystemTime` reads in `eng_core` and the testing suite, including aliases. It cannot inspect
+third-party internals. Add brick scopes as those crates land. Runtime,
+sample and export checks below are requirements for their respective steps.
+
+`marrow_hidden_memory` rejects statics that can hold state in the same crates:
+atomics, locks, lazy values, `static mut` and `thread_local!`. Together with the
+`Copy` bound on systems and reactions it keeps all state in entities
+([D042](wiki/decisions.md#d042)). It cannot see state that code deliberately leaks and
+passes in by reference, as the test log does.
+
+The architecture check restricts direct `bevy_ecs` edges to `eng-core`.
+The pinned lint toolchain runs Cargo's `-Zpublic-dependency` check with
+`exported_private_dependencies` denied in `eng-core`. If a Bevy type leaks,
+wrap it inside `ecs::adapter` and expose only a Marrow type. Stable builds
+do not require this nightly flag.
+
+## When a failure happens
+
+1. **Reproduce.** Keep the smallest failing command, relevant target/features,
+   diagnostic code and input. Start with the first causal error, not cascading
+   diagnostics. Preserve the first failure even if a retry passes.
+2. **Classify.** Is this an ordinary rejected edit, an API that invites misuse,
+   a valid program with wrong behavior, a missing build configuration, or a
+   broken environment? Group by violated invariant, not compiler error number.
+3. **Find the earliest reliable boundary.** If an existing gate already rejects
+   the mistake in the normal edit loop, fix the caller and rerun it. No duplicate
+   lint or incident file for a typo. If only CI caught it, check why the local
+   command missed it. If valid code violated a contract, add protection now.
+4. **Close the gap.** Prefer changing the API, then encoding the invariant in
+   a type, then a built-in lint or a project lint. For behavioral, dependency
+   or environment failures use the appropriate executable check below. On the
+   second occurrence of the same misuse, strengthen the boundary even if
+   rustc caught both attempts. A comment or a reminder is not a fix.
+5. **Prove it.** Show that the old misuse fails for the intended reason and a
+   legitimate neighbor passes. For behavior, show a failing regression on
+   the old implementation and a passing result on the fix. Do not restore old
+   code over someone else's changes to obtain evidence. Rerun the original
+   command, then the required gates. A missing tool is a blocker, not a pass.
+6. **Keep the evidence with the fix.** For a new gap or repeated misuse, include
+   the short record below in the PR. Store the durable example next to its
+   test or lint. Search existing fixtures and prior fixes before creating a
+   rule. If no reliable check is possible yet, name the uncovered case and
+   follow-up explicitly; do not mark the prevention work complete.
+
+```text
+Invariant / root cause:
+Reproducer and first failing diagnostic:
+Existing gate and why it missed or discouraged the correct use:
+Change and permanent check (path or test name):
+Bad case rejected / good case accepted / commands run:
+Remaining gap, if any:
+```
+
+## Choose the right protection
+
+| Example failure | Prevention | Evidence |
+| --- | --- | --- |
+| Misspelled method (`E0599`) | Existing `cargo check`; correct the call | Original target compiles. No new rule. |
+| Repeated borrow errors when registering systems after startup | Consume the builder on startup; registration exists only on the builder | A valid startup compiles; post-start registration fails for the expected reason. |
+| Tick and frame count silently swapped | Named fields and distinct `Tick` and `FrameCount` types | Assigning the wrong type fails type checking. |
+| A system reads wall time | Expose simulation ticks. Reject calls to resolved wall-clock APIs in simulation code, not host pacing | Aliased calls fail; simulation clock and platform pacing pass. |
+| Correctly typed code delivers an event twice | Two-reader, two-tick regression test | Both readers see the batch once; the next batch is empty. |
+| A brick reaches into an entity | Bricks get a `Brick` with no way to an entity; systems accept only `Tick`, `Reader` and `Writer` | Asking for an entity's values or defining one from a brick fails to compile; sending an event passes. |
+| A brick remembers something between ticks | Systems and reactions must be `Copy`, and a lint rejects statics that hold state | A captured counter fails to compile and a static one fails the lint; `Copy` settings and fixed tables pass. |
+| A brick imports another brick's internals | Remove that edge; check resolved Cargo package identities and declared interfaces | Renaming the forbidden dependency still fails; a shared contract passes. |
+| Release includes the interpreter | Inspect target normal dependencies and packaged artifacts | Development may include it; a release fixture must not. |
+| Code works locally but not on a supported target | Add the failing target/feature combination to the relevant CI job | Reproduce with the same lockfile, toolchain and flags. |
+| A missing tool, stale fixture or flaky test blocks the loop | Check prerequisites, isolate inputs and record seed/order; fix the cause | Clean setup works; deliberately missing prerequisites produce a specific remedy. Never retry to green. |
+
+## Rust rules and enforcement
+
+| Boundary | Rule | First enforcement |
+| --- | --- | --- |
+| Public API | Hide mutable internals. Validate untrusted values once. Use distinct types for interchangeable primitives and enums for exclusive states. | Visibility, constructors, exhaustive matches and compile-fail examples paired with valid examples. |
+| Ownership | Borrow for the required scope. Do not add cloning, leaks, global state, locks or `unsafe` just to satisfy the borrow checker. | Narrow the API first. Require an invariant, safety explanation and coverage for any necessary unsafe code. |
+| Errors | Return typed errors for recoverable failures. Handle every `Result`. Do not panic on malformed projects, scripts, assets or CLI input. | Deny `unused_must_use`; apply Clippy `unwrap_used`, `expect_used` and `panic` to production paths. Test invalid inputs and diagnostics separately. |
+| Determinism | Random numbers come only from a seed. No host time, OS randomness or order-sensitive traversal of unordered data in simulation. | Restricted context, scoped API checks and replay tests with different insertion orders. A lint cannot prove determinism. |
+| Dependencies | Kernel code never imports concrete bricks. No full Bevy. Keep development tools out of runtime graphs. | [Architecture checks](lld/00-architecture.md) on resolved dependencies, not text searches. |
+| Diagnostics | Engine failures carry a stable code, message, corrective hint and location when available. | Parse real process output, verify exit status and assert no success payload on failure. |
+| Exceptions | No crate-wide lint silencing, disabled CI jobs, deleted assertions or unreviewed golden updates to make a check pass. | Use the smallest justified `#[expect(..., reason = "...")]` where supported. Deny unfulfilled expectations. Never suppress a mandatory invariant. |
+
+Use workspace lint settings inherited by every member. Test-only ergonomics
+belong in test targets, not an exemption covering the library. Keep warnings
+fatal in CI. A compiler diagnostic, a lint diagnostic and an engine JSON error
+have different consumers; do not wrap rustc errors as engine bugs.
+
+## Project lint contract
+
+- Try rustc, Clippy and its configuration before Dylint. Use Dylint for a
+  Marrow-specific restriction that needs semantic context. Keep lint crates
+  and their pinned compatible compiler toolchain out of shipped dependencies.
+- Give each rule a stable name, scope, rejected construct and safe alternative.
+  Resolve symbols, not spelling. Test aliases, re-exports, allowed contexts and
+  the nearest valid usage. State any limits such as calls hidden in dependencies.
+- Every diagnostic points to the offending span and names the replacement and
+  its location. Example: `marrow::simulation_wall_clock: use
+  the Tick parameter from eng-core; host pacing belongs in eng-platform`.
+- Run positive and negative fixtures separately from production builds. Assert
+  the expected rule ID and span, not just a nonzero exit. A missing plugin,
+  unrelated syntax error or no discovered fixtures must fail the harness.
+- If a rule fires repeatedly, reconsider the API or a Narrow language restriction.
+  Retire a redundant lint only after equivalent coverage passes.
+
+## Development loop
+
+Guardrails are part of every change, not a separate setup milestone.
+Before implementation, name the invariant and its existing check. When
+changing agent instructions or tooling, follow the instructions from a fresh
+shell, compare them with CI and correct any mismatch in the same change.
+Keep shared policy in [AGENTS.md](../AGENTS.md) and link to it from other
+agent instructions. Don't replace an executable check with a written rule.
+Follow the [decision workflow](wiki/contributing.md#record-every-decision).
+The wiki checks validate record structure and local links, not whether the
+author remembered to record a new decision.
+
+At workspace bootstrap, verify `rustc -Vv`, `cargo -V`, `cargo fmt --version`,
+`cargo clippy --version` and `cargo dylint --version` in the same shell CI
+or the agent will use. Distinguish a missing executable on `PATH` from an
+absent toolchain. Use a writable build directory for compile fixtures:
+rustc may create metadata beside its output, so do not target `/dev/null`.
+
+During an edit, start with `cargo check -p <package> --all-targets` and the
+smallest relevant test or lint. For changes to public contracts check consumers
+with `cargo check --workspace --all-targets`. Exercise supported feature sets
+separately when they are mutually exclusive.
+
+Before committing, run `bash checks/verify.sh`. Before a PR, run the
+[definition of done](../AGENTS.md#definition-of-done)
+locally and in CI. Include workspace members, doctests, lint fixtures and
+affected target checks. A green `cargo check` does not test linking, runtime
+behavior or release packaging. Report unavailable commands explicitly.

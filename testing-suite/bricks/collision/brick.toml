@@ -1,0 +1,21 @@
+name = "collision"
+version = "1.0.0"
+
+[events.Locate]
+
+[events.Body.fields]
+entity = "entity"
+place = "u64"
+bullet = "bool"
+
+[events.Hit.fields]
+entity = "entity"
+
+[systems.ask]
+phase = "prepare"
+sends = ["collision/Locate"]
+
+[systems.compare]
+phase = "simulate"
+receives = ["collision/Body"]
+sends = ["collision/Hit"]

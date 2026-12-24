@@ -1,0 +1,19 @@
+[package]
+name = "testing-suite"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+eng-brick = { path = "../../kernel/eng-brick" }
+eng-core = { path = "../../kernel/eng-core" }
+testing-environment = { path = "../environment" }
+testing-checker = { path = "../bricks/checker" }
+testing-faulty = { path = "../bricks/faulty" }
+testing-collision = { path = "../bricks/collision" }
+testing-screen = { path = "../bricks/screen" }
+testing-spawner = { path = "../bricks/spawner" }
+testing-weapon = { path = "../bricks/weapon" }
+
+[lints]
+workspace = true

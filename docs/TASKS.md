@@ -1,0 +1,177 @@
+# Marrow MVP build checklist
+
+Follow the [HLD](hld/marrow-mvp.md) in numbered order. "Needs" lists its direct
+dependencies, not every earlier step. Approve each LLD and plan before coding. Use a
+branch and a focused PR per change. Update the [decision log](wiki/decisions.md)
+and affected wiki pages as part of each step. See [open decisions](README.md#decisions-for-ben) and the
+[definition of done](../AGENTS.md#definition-of-done). Commands here are targets,
+not claims about what works today.
+
+## Where we left off
+
+**24 December 2026: step 02 is complete. A game starts from its `game.toml`, and the host can call controls without giving bricks access to entities or other bricks.**
+Update this section whenever work stops. The [trace](wiki/traceability.md#13-day-four-how-agents-build) has the reasoning and evidence.
+
+| Part | State |
+| --- | --- |
+| Kernel (step 01) | Built: runtime, scheduler, ECS, events and errors. Bricks cannot reach entities or remember anything ([D041](wiki/decisions.md#d041), [D042](wiki/decisions.md#d042)) |
+| Brick system (step 02) | Built: manifests and resolution ([D038](wiki/decisions.md#d038)), native linking ([D044](wiki/decisions.md#d044)), and typed controls ([D045](wiki/decisions.md#d045)) |
+| Production bricks | None. Individual bricks are outside step 02 ([D033](wiki/decisions.md#d033)) |
+| [Testing suite](wiki/kernel.md#the-testing-suite) | Six test bricks, three kinds of entity and seven scenarios, all passing. Run `cargo run -p testing-suite` |
+| Steps 03 to 15 | Not started. There is no window, drawing, input or sound |
+
+**Pick up here:**
+
+**Step 03:** expand the [control API and CLI](lld/03-control-api.md) outline and get Ben's approval. It is the first step to follow the [build stages](../AGENTS.md#how-we-build) ([D046](wiki/decisions.md#d046)).
+The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
+
+## Before implementation
+
+- [ ] Review [LLD 00: Architecture and dependency boundaries](lld/00-architecture.md). Confirm which dependencies belong in development tools versus shipped games.
+- [ ] Review the [Rust development rules](rust-guardrails.md) and how to verify new guardrails.
+
+## First proof: drive a headless world
+
+### 01. [Kernel runtime](lld/01-kernel-runtime.md)
+
+Needs: none.
+
+- [x] Select the ECS: standalone `bevy_ecs`.
+- [x] Start LLD 01 with the private adapter from [LLD 01a](lld/01a-ecs-adapter.md).
+- [x] Choose Option B: wrap brick-facing operations with Marrow types and keep Bevy private.
+- [x] Pin `bevy_ecs` exactly and keep every import of it inside the `eng-core` adapter module. Reject direct `bevy_ecs` dependencies elsewhere.
+- [x] Create the Rust workspace and `eng-core` value types. Configure CI for formatting, Clippy, Dylint and tests.
+- [x] Pin toolchains, check workspace lint inheritance and test the dependency rules against valid and forbidden fixture graphs.
+- [x] Verify the lint harness rejects a missing plugin or empty negative fixtures. Check a prohibited simulation wall-clock call and an allowed simulation clock read.
+- [x] Add compile-fail and valid examples for typed tick and frame arguments.
+- [x] Create the minimal `eng-cli` entry point and test startup ownership and read-only presentation access.
+- [x] Implement fixed schedules, simulation time, events and JSON-line diagnostics.
+- [x] Verify `eng run --headless --frames 120` ends at tick 120 and repeats exactly.
+
+### 02. [Brick system](lld/02-brick-system.md)
+
+Needs: 01.
+
+- [x] Give systems typed events as declared access. Test real order conflicts and read-only drawing ([D019](wiki/decisions.md#d019), [D041](wiki/decisions.md#d041)).
+- [x] Parse and validate `brick.toml` and `game.toml`, including typed config, schemas and access declarations ([D034](wiki/decisions.md#d034)).
+- [x] Define linked `Brick` registrations and validate their bindings against the manifest ([D044](wiki/decisions.md#d044)).
+- [x] Run `prepare`, `simulate` and `react` in every tick, with a separate read-only `draw` ([D021](wiki/decisions.md#d021)).
+- [x] Keep creation, interaction and removal on separate ticks ([D027](wiki/decisions.md#d027)). Only the runtime creates entities ([D037](wiki/decisions.md#d037)).
+- [x] Read events on the next tick in every phase; drawing reads the latest tick ([D028](wiki/decisions.md#d028), [D051](wiki/decisions.md#d051)).
+- [x] Let a game change the phase and order a brick recommends ([D020](wiki/decisions.md#d020)).
+- [x] Support offering a default selection with phases and order at import ([D020](wiki/decisions.md#d020)). An offered default is an ordinary `game.toml`; no production defaults in step 02.
+- [x] Resolve versions, capabilities and named ordering before registration. Reject order cycles, competing providers and any dependency between bricks ([D038](wiki/decisions.md#d038)).
+- [x] Reject duplicate `after` and `after_bricks` entries in `game.toml`, as `brick.toml` already does.
+- [x] Run independent systems in brick then system name order, whatever order they were imported in ([D030](wiki/decisions.md#d030)). Test with shuffled imports.
+- [x] Revise LLD 02 for [D036](wiki/decisions.md#d036) to [D040](wiki/decisions.md#d040).
+- [x] Get the rest of LLD 02 approved ([D043](wiki/decisions.md#d043)).
+- [x] Let entities subscribe to events and change only themselves ([D039](wiki/decisions.md#d039)), one step per tick ([D040](wiki/decisions.md#d040)).
+- [x] Take components out of `brick.toml`, and every way to reach an entity out of the brick API. Prove it with compile-fail tests ([D041](wiki/decisions.md#d041)).
+- [x] Keep all state in entities: systems and reactions capture only `Copy` settings, and a lint rejects statics that hold state ([D042](wiki/decisions.md#d042)).
+- [x] Move the [testing suite](wiki/kernel.md#the-testing-suite) to events. Health and score are now entities, not bricks.
+- [x] Reject unknown field types in event and control declarations.
+- [x] Load a native test brick from a `game.toml`. Swap providers without changing the entity.
+- [x] Call a control through the bus and get the same result as from the matching event ([D045](wiki/decisions.md#d045)).
+
+### 03. [Control API and CLI](lld/03-control-api.md)
+
+Needs: 01, 02. Establish this interface before visual work.
+
+- [ ] Route `eng` and `eng serve` through one `eng-control` command set with JSON-RPC and MCP adapters.
+- [ ] Support project and brick scaffolding, listing, `schema`, `check`, `run`, `inspect`, `ctl`, live edits and single stepping.
+- [ ] Discover and call the test control through all three interfaces. Compare results and invalid-parameter diagnostics.
+
+### 04. [System graph](lld/04-system-graph.md)
+
+Needs: 02, 03.
+
+- [ ] Add planned manifests for the seven MVP bricks. Combine manifests, game selection and test status into nodes and edges.
+- [ ] Compare `eng graph` JSON with live output. Check read-only HTML and Mermaid show the same dependencies, capabilities, data access, controls, events and statuses.
+
+## Second proof: see and reproduce a frame
+
+### 05. [Scenes, prefabs and reflection](lld/05-scenes.md)
+
+Needs: 01, 02.
+
+- [ ] Confirm the scene format and sample. Generate schemas from registered types and implement prefab expansion, loading and saving in `eng-scene`.
+- [ ] Round-trip a fixture without changing its world. Run `eng check` on a bad field and verify the location and fix.
+
+### 06. [Platform and GPU](lld/06-platform.md)
+
+Needs: 01.
+
+- [ ] Define `eng-platform` window, device, input and audio lifecycles. Keep drawing in the renderer brick.
+- [ ] Verify window creation and offscreen readback without a display, including a software adapter on Linux CI.
+
+### 07. [`render-retro`](lld/07-render-retro.md)
+
+Needs: 02, 05, 06.
+
+- [ ] Provide `renderer` through camera, sprite, atlas, tilemap, mesh, material, light and text data. Test side, follow and free cameras.
+- [ ] Combine vertex-lit meshes, fog, sprites and text in one virtual target. Present at integer nearest-neighbour scale.
+- [ ] Run `eng capture --frames 1,60,120 --out shots/` on 2D and mixed 3D fixtures. Verify virtual-size PNGs and attach them to the PR.
+
+### 08. [Input and record/replay](lld/08-input-replay.md)
+
+Needs: 01, 02.
+
+- [ ] Map device events to named actions in `input`. Record the seed and tick-ordered input stream.
+- [ ] Replay a recording headlessly with `eng replay` and compare state and captured frames with the original.
+
+## Third proof: edit and test a playable sample
+
+### 09. [Narrow development interpreter](lld/09-narrow-interpreter.md)
+
+Needs: 02, 03, 05.
+
+- [ ] In `narrow-lang`, parse and type-check against brick schemas, produce typed IR and interpret bytecode with memory and instruction limits.
+- [ ] Bind `eng-script` to the interpreter. Reload a valid system without losing entity state; report a bad edit at its source line.
+
+### 10. [Assets and hot reload](lld/10-assets.md)
+
+Needs: 01, 05.
+
+- [ ] Follow [LLD 10a](lld/10a-asset-compilation.md) to validate asset inputs and compare packed and loose assets.
+- [ ] Load images, audio and glTF through `eng-assets`. Define watching, scene reload and the packed asset format.
+- [ ] Edit an asset and observe the next capture without restarting. Verify a malformed replacement produces a useful diagnostic.
+
+### 11. [Gameplay bricks](lld/11-gameplay.md)
+
+Needs: 02, 07, 09.
+
+- [ ] Confirm collision scope. Build `collision` and its kinematic controller; test contact, separation and movement.
+- [ ] Implement `audio`, `tween`, `hud` and `debug` as independent bricks with declared interfaces and isolated tests.
+- [ ] Assemble the chosen sample outside the kernel. Play and replay a short interaction with debug overlays disabled.
+
+### 12. [Testing harness](lld/12-testing.md)
+
+Needs: 03, 07, 08, 09.
+
+- [ ] Implement headless `eng test` assertions and golden-frame comparisons with explicit tolerances and JSON results.
+- [ ] Exercise a failing assertion and a changed frame. Verify actionable diffs and nonzero exits, then run every sample in CI.
+
+## Final proof: reuse and export
+
+### 13. [Narrow to Rust](lld/13-narrow-rust.md)
+
+Needs: 09, 12.
+
+- [ ] Generate Rust from the same typed IR in `narrow-lang`. Map diagnostics to source and flag invalid generated Rust as a compiler bug.
+- [ ] Run identical brick tests in interpreted and generated modes. Compare world state and captures; verify the release runner excludes the interpreter.
+
+### 14. [Brick packaging and library](lld/14-brick-library.md)
+
+Needs: 02, 09, 12.
+
+- [ ] Confirm library storage. Implement isolated `eng brick export`, version checks, `search` and `add` by name and version.
+- [ ] Reject undeclared dependencies and incompatible schema changes. Import a tested brick into a clean second project without the original game.
+
+### 15. [Build and export](lld/15-build-export.md)
+
+Needs: 02, 10, 13.
+
+- [ ] Follow [LLD 15a](lld/15a-build-orchestration.md) to coordinate native and Narrow builds and verify failure handling.
+- [ ] Generate a runner from `game.toml` with only selected bricks. Pack scenes and assets and produce ready-to-zip output.
+- [ ] Exercise `eng build --target` for Windows, macOS, Linux and web in CI. Smoke-test each output outside the source tree.
+- [ ] Repeat the full CLI workflow from an empty folder: create, add, inspect, run, capture, fix, replay, test and build. Stop at local or CI artifacts; publication requires Ben's written approval.

@@ -1,0 +1,19 @@
+name = "weapon"
+version = "1.0.0"
+
+[events.Fired]
+
+[events.Fly]
+
+[systems.fly]
+phase = "simulate"
+sends = ["weapon/Fly"]
+
+[systems.fire]
+phase = "simulate"
+sends = ["weapon/Fired"]
+
+[systems.burst]
+phase = "simulate"
+sends = ["weapon/Fired"]
+after = ["fire"]

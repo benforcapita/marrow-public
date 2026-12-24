@@ -1,0 +1,39 @@
+name: Rust guardrails
+
+# Pushes to pull request branches are covered by the pull_request trigger, so
+# restrict push to main. Otherwise every pull request ran the suite twice.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guardrails-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      # Bootstrap compiles the Dylint tools once; reuse them until their
+      # versions or toolchains change.
+      - uses: actions/cache@v4
+        with:
+          path: target/dev-tools
+          key: dev-tools-${{ hashFiles('checks/bootstrap.sh', 'rust-toolchain.toml', 'lints/rust-toolchain.toml') }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+            target/dylint
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - run: bash checks/bootstrap.sh
+      - run: bash checks/verify.sh

@@ -1,0 +1,34 @@
+[workspace]
+members = [
+    "kernel/eng-brick",
+    "kernel/eng-core",
+    "testing-suite/bricks/*",
+    "testing-suite/environment",
+    "testing-suite/scenarios",
+    "tools/eng-cli",
+]
+exclude = ["lints"]
+resolver = "3"
+
+[workspace.dependencies]
+bevy_ecs = { version = "=0.20.1", default-features = false, features = ["std"] }
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+[profile.release]
+overflow-checks = true
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+unfulfilled_lint_expectations = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[workspace.metadata.dylint]
+libraries = [{ path = "lints" }]

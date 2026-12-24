@@ -1,0 +1,34 @@
+[workspace]
+
+[workspace.metadata.dylint]
+libraries = [{ path = "../../lints" }]
+
+[package]
+name = "fixture-sim"
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[features]
+invalid = []
+invalid-brick = []
+invalid-order = []
+
+[dependencies]
+eng-core = { path = "../../kernel/eng-core" }
+eng-brick = { path = "../../kernel/eng-brick" }
+
+[lib]
+path = "simulation.rs"
+
+[[bin]]
+name = "eng-platform"
+path = "platform.rs"
+
+[[bin]]
+name = "wind"
+path = "brick.rs"
+
+[[bin]]
+name = "order"
+path = "order.rs"

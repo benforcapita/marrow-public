@@ -1,0 +1,11 @@
+[package]
+name = "testing-environment"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+eng-core = { path = "../../kernel/eng-core" }
+
+[lints]
+workspace = true

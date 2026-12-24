@@ -1,0 +1,4 @@
+/target/
+/lints/target/
+/checks/fixtures/target/
+__pycache__/

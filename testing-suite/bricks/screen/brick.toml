@@ -1,0 +1,18 @@
+name = "screen"
+version = "1.0.0"
+
+[events.Refresh]
+
+[events.Show.fields]
+place = "u64"
+shape = "string"
+
+[events.Mark]
+
+[systems.ask]
+phase = "prepare"
+sends = ["screen/Refresh"]
+
+[systems.line]
+phase = "draw"
+receives = ["screen/Show", "screen/Mark"]

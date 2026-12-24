@@ -1,0 +1,17 @@
+[package]
+name = "eng-core"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bevy_ecs.workspace = true
+
+[dev-dependencies]
+bevy_ecs = { workspace = true, features = ["debug"] }
+# Tests build a brick's exported event the way a brick does. Cyclic
+# dev-dependencies are allowed: eng-brick already depends on eng-core.
+eng-brick = { path = "../eng-brick" }
+
+[lints]
+workspace = true

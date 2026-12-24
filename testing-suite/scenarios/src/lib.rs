@@ -1,0 +1,292 @@
+//! Puts the test bricks and entities together. Each scenario is a small game that
+//! tests the kernel through how they interact. Every game starts from a game.toml
+//! through `link`, as a real game does.
+
+mod entities;
+
+use std::collections::BTreeMap;
+
+use eng_brick::{GameManifest, LinkedGame, LinkedRuntime, NativeBrick, link};
+use eng_core::{Event, FrameCount, Phase, Slot};
+use testing_checker::{self as checker, Totals};
+use testing_collision as collision;
+use testing_environment::Environment;
+use testing_faulty as faulty;
+use testing_screen as screen;
+use testing_spawner as spawner;
+use testing_weapon as weapon;
+
+type Verdict = Result<(), String>;
+
+pub struct Scenario {
+    pub name: &'static str,
+    pub run: fn() -> Verdict,
+}
+
+/// Every scenario of the suite.
+pub const ALL: &[Scenario] = &[
+    Scenario {
+        name: "a fight counts every kill once",
+        run: fight,
+    },
+    Scenario {
+        name: "drawing never changes the game",
+        run: drawing,
+    },
+    Scenario {
+        name: "two drawings of one tick are the same picture",
+        run: same_picture_twice,
+    },
+    Scenario {
+        name: "bricks work in any phase the game picks",
+        run: any_phase,
+    },
+    Scenario {
+        name: "a failing brick stops the game",
+        run: failing_brick,
+    },
+    Scenario {
+        name: "a failing entity stops the game",
+        run: failing_entity,
+    },
+];
+
+const TICKS: u64 = 70;
+/// Per target: two bullets hit together, a third lands in the tick it dies and a
+/// fourth after it left. The last shot meets nothing and flies out of range.
+const FIGHT: Totals = Totals {
+    hits: 24,
+    late: 3,
+    deaths: 3,
+    score: 3,
+};
+
+/// The fight, as a game.toml a real game could ship.
+const GAME: &str = r#"
+[bricks.spawner]
+version = "1.0.0"
+
+[bricks.weapon]
+version = "1.0.0"
+
+[bricks.collision]
+version = "1.0.0"
+
+[bricks.screen]
+version = "1.0.0"
+
+[bricks.checker]
+version = "1.0.0"
+
+[bricks.checker.config]
+at_start = "1"
+"#;
+
+/// Adds the faulty brick to the game.
+const FAULTY: &str = "\n[bricks.faulty]\nversion = \"1.0.0\"\n";
+
+struct Game {
+    runtime: LinkedRuntime,
+    environment: Environment,
+}
+
+fn text<E: std::fmt::Debug>(error: E) -> String {
+    format!("{error:?}")
+}
+
+/// The five bricks of the test game.
+fn standard_bricks(environment: &Environment) -> Result<Vec<NativeBrick>, String> {
+    [
+        spawner::brick,
+        weapon::brick,
+        collision::brick,
+        screen::brick,
+        checker::brick,
+    ]
+    .iter()
+    .map(|make| make(environment).map_err(text))
+    .collect()
+}
+
+/// Links a game.toml with bricks and the entities of the test game. `change`
+/// may add bricks; every brick shares the one environment.
+fn link_game(
+    toml: &str,
+    change: impl FnOnce(Vec<NativeBrick>, &Environment) -> Result<Vec<NativeBrick>, String>,
+) -> Result<(LinkedGame, Environment), String> {
+    let environment = Environment::default();
+    let bricks = change(standard_bricks(&environment)?, &environment)?;
+    let manifest = GameManifest::parse("game.toml", toml).map_err(text)?;
+    let mut linked = link(&manifest, &bricks, &BTreeMap::new()).map_err(text)?;
+    entities::define(&mut linked, &environment);
+    Ok((linked, environment))
+}
+
+fn game(
+    toml: &str,
+    change: impl FnOnce(Vec<NativeBrick>, &Environment) -> Result<Vec<NativeBrick>, String>,
+) -> Result<Game, String> {
+    let (linked, environment) = link_game(toml, change)?;
+    let runtime = linked.initialize().map_err(text)?;
+    Ok(Game {
+        runtime,
+        environment,
+    })
+}
+
+fn standard() -> Result<Game, String> {
+    game(GAME, |bricks, _| Ok(bricks))
+}
+
+/// Plays to the last tick, drawing after every `ticks` ticks if given.
+fn play(mut game: Game, draw_every: Option<u64>) -> Result<Environment, String> {
+    let batch = draw_every.unwrap_or(TICKS);
+    let mut left = TICKS;
+    while left > 0 {
+        let ticks = batch.min(left);
+        game.runtime.run(FrameCount(ticks)).map_err(text)?;
+        if draw_every.is_some() {
+            game.runtime.draw().map_err(text)?;
+        }
+        left -= ticks;
+    }
+    checker::finished(&game.environment, TICKS, FIGHT)?;
+    Ok(game.environment)
+}
+
+fn fight() -> Verdict {
+    play(standard()?, Some(1)).map(drop)
+}
+
+/// The fight as text, one line per tick.
+pub fn watch() -> Result<Vec<String>, String> {
+    let pictures = play(standard()?, Some(1))?.pictures();
+    let line = |picture: &testing_environment::Picture| {
+        let marks = "x".repeat(picture.marks);
+        format!("{:>3} {} {marks}", picture.tick, picture.line)
+    };
+    Ok(pictures.iter().map(line).collect())
+}
+
+fn drawing() -> Verdict {
+    let never = play(standard()?, None)?;
+    for every in [1, 3, 7] {
+        checker::same_game(&never, &play(standard()?, Some(every))?)?;
+    }
+    // Draw before the first tick, then twice per tick: both drawings of a tick
+    // show the same latest tick, and the game does not change.
+    let mut twice = standard()?;
+    twice.runtime.draw().map_err(text)?;
+    for _ in 0..TICKS {
+        twice.runtime.step().map_err(text)?;
+        twice.runtime.draw().map_err(text)?;
+        twice.runtime.draw().map_err(text)?;
+    }
+    checker::finished(&twice.environment, TICKS, FIGHT)?;
+    checker::same_game(&never, &twice.environment)
+}
+
+/// A redraw of one tick shows exactly the same picture, and the fight still
+/// adds up.
+fn same_picture_twice() -> Verdict {
+    let mut game = standard()?;
+    for _ in 0..TICKS {
+        game.runtime.step().map_err(text)?;
+        game.runtime.draw().map_err(text)?;
+        game.runtime.draw().map_err(text)?;
+    }
+    checker::finished(&game.environment, TICKS, FIGHT)?;
+    let pictures = game.environment.pictures();
+    if pictures.len() % 2 != 0 {
+        return Err(format!("an odd number of pictures: {}", pictures.len()));
+    }
+    for pair in pictures.chunks_exact(2) {
+        if pair[0] != pair[1] {
+            return Err(format!("two drawings of one tick differ: {:?}", pair[0]));
+        }
+    }
+    Ok(())
+}
+
+fn phase_name(phase: Phase) -> String {
+    format!("{phase:?}").to_lowercase()
+}
+
+/// Events wait for the next tick and entities act when all phases are done, so
+/// the phase of a brick changes nothing. The game picks phases in game.toml.
+fn any_phase() -> Verdict {
+    let first = play(standard()?, None)?;
+    let phases = [Phase::Prepare, Phase::Simulate, Phase::React];
+    for spawner_phase in phases {
+        for weapon_phase in phases {
+            for collision_phase in phases {
+                let mut toml = GAME.to_string();
+                for (brick, systems, phase) in [
+                    ("spawner", ["call"].as_slice(), spawner_phase),
+                    ("weapon", ["fly", "fire", "burst"].as_slice(), weapon_phase),
+                    ("collision", ["ask", "compare"].as_slice(), collision_phase),
+                ] {
+                    for system in systems {
+                        toml.push_str(&format!(
+                            "\n[bricks.{brick}.systems.{system}]\nphase = \"{}\"\n",
+                            phase_name(phase)
+                        ));
+                    }
+                }
+                let result = game(&toml, |bricks, _| Ok(bricks))
+                    .and_then(|other| play(other, Some(1)))
+                    .and_then(|other| checker::same_game(&first, &other));
+                result.map_err(|error| {
+                    format!("{spawner_phase:?}, {weapon_phase:?}, {collision_phase:?}: {error}")
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn failing_brick() -> Verdict {
+    let names = ["faulty/fail", faulty::CODE, "lib.rs"];
+    for phase in [Phase::Prepare, Phase::Simulate, Phase::React] {
+        let toml = format!(
+            "{GAME}{FAULTY}\n[bricks.faulty.systems.fail]\nphase = \"{}\"\n",
+            phase_name(phase)
+        );
+        let mut game = game(&toml, |mut bricks, environment| {
+            bricks.push(faulty::brick(environment).map_err(text)?);
+            Ok(bricks)
+        })?;
+        let result = game.runtime.run(FrameCount(TICKS));
+        let at = Some((Some(phase.into()), faulty::TICK));
+        checker::stopped(result, "runtime.system_failed", at, &names)?;
+        checker::stopped(game.runtime.step(), "runtime.failed", None, &[])?;
+        checker::stopped(game.runtime.draw(), "runtime.failed", None, &[])?;
+    }
+    let toml = format!("{GAME}{FAULTY}");
+    let mut game = game(&toml, |mut bricks, environment| {
+        bricks.push(faulty::brick_drawing(environment).map_err(text)?);
+        Ok(bricks)
+    })?;
+    game.runtime.run(FrameCount(faulty::TICK)).map_err(text)?;
+    let at = Some((Some(Slot::Draw), faulty::TICK));
+    checker::stopped(game.runtime.draw(), "runtime.system_failed", at, &names)?;
+    checker::stopped(game.runtime.step(), "runtime.failed", None, &[])
+}
+
+/// Goes off when the first shot is fired.
+struct Mine;
+
+fn failing_entity() -> Verdict {
+    fn explode<E: Event>(_: &mut Mine, _: &E, me: &mut eng_core::Me) -> faulty::Outcome {
+        faulty::fail(me.tick(), 3)
+    }
+    let (mut linked, _) = link_game(GAME, |bricks, _| Ok(bricks))?;
+    linked.entity("mine", |kind| {
+        kind.at_start(Mine).on(explode::<weapon::Fired>);
+    });
+    let mut runtime = linked.initialize().map_err(text)?;
+    let result = runtime.run(FrameCount(TICKS));
+    let names = ["mine", faulty::CODE, "lib.rs"];
+    checker::stopped(result, "runtime.entity_failed", Some((None, 3)), &names)?;
+    checker::stopped(runtime.step(), "runtime.failed", None, &[])
+}

@@ -1,0 +1,15 @@
+{
+  "requiredPlugins": [
+    {
+      "source": "git-subdir",
+      "url": "https://github.com/cursor/plugins",
+      "path": "pstack",
+      "sha": "b4dd22336193349fc85f21956cda8abb8e7ae0cb"
+    },
+    {
+      "source": "github",
+      "repo": "obra/superpowers",
+      "sha": "522986dabe61efd8bee711a6ffe30df679cf6195"
+    }
+  ]
+}

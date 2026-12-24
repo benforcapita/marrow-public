@@ -1,0 +1,314 @@
+use std::any::{Any, TypeId, type_name};
+use std::collections::BTreeMap;
+
+use bevy_ecs::component::{Component, Mutable, StorageType};
+use bevy_ecs::entity::Entity as BevyEntity;
+use bevy_ecs::prelude::{Mut, World};
+
+use super::system::{Arrived, announce, channel};
+use crate::events::Stamped;
+use crate::{Event, EventType, RuntimeError, SystemError, Tick};
+
+/// The name of one entity. It lets an event say who it is for, and nothing more:
+/// no one can use it to look inside the entity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Entity(BevyEntity);
+
+/// An entity's own values, as the world stores them.
+struct Body<V> {
+    values: V,
+    leaving: bool,
+}
+
+impl<V: Send + Sync + 'static> Component for Body<V> {
+    const STORAGE_TYPE: StorageType = StorageType::Table;
+    type Mutability = Mutable;
+}
+
+#[cfg(test)]
+pub(crate) fn stored<V: Send + Sync + 'static>(world: &mut World) -> usize {
+    world.query::<&Body<V>>().iter(world).count()
+}
+
+/// What an entity can do besides changing its own values.
+pub struct Me<'a> {
+    id: Entity,
+    tick: Tick,
+    leaving: &'a mut bool,
+    out: &'a mut Outbox,
+}
+
+impl Me<'_> {
+    pub fn id(&self) -> Entity {
+        self.id
+    }
+
+    pub fn tick(&self) -> Tick {
+        self.tick
+    }
+
+    /// Announces an event. It arrives on the next tick.
+    #[track_caller]
+    pub fn send<E: Event>(&mut self, event: E) {
+        self.out.push(event, std::panic::Location::caller());
+    }
+
+    /// Asks the runtime to remove this entity. It handles nothing more, and is
+    /// gone before the next tick.
+    pub fn leave(&mut self) {
+        *self.leaving = true;
+    }
+}
+
+/// What entities sent during their step.
+#[derive(Default)]
+pub(crate) struct Outbox(BTreeMap<TypeId, Box<dyn Queue>>);
+
+trait Queue: Send + Sync {
+    fn events(&mut self) -> &mut dyn Any;
+    fn post(&mut self, world: &mut World) -> Result<(), RuntimeError>;
+}
+
+impl<E: Event> Queue for Vec<Stamped<E>> {
+    fn events(&mut self) -> &mut dyn Any {
+        self
+    }
+
+    fn post(&mut self, world: &mut World) -> Result<(), RuntimeError> {
+        announce(world, self)
+    }
+}
+
+impl Outbox {
+    fn push<E: Event>(&mut self, event: E, at: &'static std::panic::Location<'static>) {
+        let queue = self
+            .0
+            .entry(TypeId::of::<E>())
+            .or_insert_with(|| Box::new(Vec::<Stamped<E>>::new()));
+        let Some(events) = queue.events().downcast_mut::<Vec<Stamped<E>>>() else {
+            unreachable!("queues are keyed by the type they hold");
+        };
+        events.push((event, at));
+    }
+
+    pub fn post(&mut self, world: &mut World) -> Result<(), RuntimeError> {
+        self.0.values_mut().try_for_each(|queue| queue.post(world))
+    }
+}
+
+type Reaction =
+    dyn Fn(&mut World, &[BevyEntity], Tick, &mut Outbox) -> Result<(), SystemError> + Send + Sync;
+type Maker<V> = dyn Fn(&mut World) -> Vec<V> + Send + Sync;
+
+/// One kind of entity: the values each one holds and how it reacts to events.
+///
+/// Only a game defines kinds, and only the runtime creates entities from them.
+/// An entity changes nothing but its own values, and those values are the only
+/// memory in a game. A reaction can hold nothing but `Copy` settings.
+///
+/// ```
+/// use eng_core::{Entity, FrameCount, RuntimeBuilder, Tick, Writer, event};
+///
+/// event!(Hit for enemy { enemy: Entity });
+/// event!(Fell {});
+///
+/// struct Enemy { health: i64 }
+///
+/// let mut game = RuntimeBuilder::new();
+/// game.entity("enemy", |enemy| {
+///     enemy.at_start(Enemy { health: 1 });
+///     enemy.on(|enemy: &mut Enemy, _: &Hit, me| {
+///         enemy.health -= 1;
+///         if enemy.health == 0 {
+///             me.send(Fell {});
+///         }
+///         Ok(())
+///     });
+/// });
+/// game.initialize()?.run(FrameCount(3))?;
+/// # Ok::<(), eng_core::RuntimeError>(())
+/// ```
+///
+/// State kept beside an entity instead of inside it does not compile:
+///
+/// ```compile_fail,E0277
+/// use eng_core::{RuntimeBuilder, event};
+/// use std::sync::atomic::{AtomicU64, Ordering};
+/// event!(Hit {});
+/// struct Enemy;
+/// RuntimeBuilder::new().entity("enemy", |enemy| {
+///     let hits = AtomicU64::new(0);
+///     enemy.on(move |_: &mut Enemy, _: &Hit, _| {
+///         hits.fetch_add(1, Ordering::Relaxed);
+///         Ok(())
+///     });
+/// });
+/// ```
+///
+/// An event cannot be changed, not even by the entity it is for:
+///
+/// ```compile_fail,E0594
+/// use eng_core::{RuntimeBuilder, event};
+/// event!(Hit { damage: i64 });
+/// struct Enemy;
+/// RuntimeBuilder::new().entity("enemy", |enemy| {
+///     enemy.on(|_: &mut Enemy, hit: &Hit, _| {
+///         hit.damage = 0;
+///         Ok(())
+///     });
+/// });
+/// ```
+pub struct Kind<V> {
+    name: String,
+    uses: Vec<String>,
+    events: Vec<EventType>,
+    start: Vec<V>,
+    makers: Vec<Box<Maker<V>>>,
+    reactions: Vec<Box<Reaction>>,
+    /// In the order they were created.
+    living: Vec<BevyEntity>,
+}
+
+impl<V: Send + Sync + 'static> Kind<V> {
+    pub(crate) fn new(name: String) -> Self {
+        Self {
+            name,
+            uses: Vec::new(),
+            events: Vec::new(),
+            start: Vec::new(),
+            makers: Vec::new(),
+            reactions: Vec::new(),
+            living: Vec::new(),
+        }
+    }
+
+    /// Names a brick whose events this kind relies on. The game does not start
+    /// without that brick.
+    pub fn uses(&mut self, brick: impl Into<String>) -> &mut Self {
+        self.uses.push(brick.into());
+        self
+    }
+
+    /// Has the runtime create one with these values when the game starts.
+    pub fn at_start(&mut self, values: V) -> &mut Self {
+        self.start.push(values);
+        self
+    }
+
+    /// Has the runtime create one for every such event. The new entity handles
+    /// events from the next tick.
+    pub fn create_on<E: Event>(
+        &mut self,
+        make: impl Fn(&E) -> V + Copy + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.events.push(EventType::of::<E>());
+        self.makers.push(Box::new(move |world| {
+            channel::<E>(world);
+            let arrived = world.resource::<Arrived<E>>();
+            arrived.this_tick().iter().map(&make).collect()
+        }));
+        self
+    }
+
+    /// Subscribes to an event. The entity gets the event to read and its own
+    /// values to change, after the bricks have run. Reactions run in the order
+    /// they are listed, each with its events in the order they were sent. Every
+    /// entity of this kind handles one event, oldest entity first, before the next.
+    pub fn on<E: Event>(
+        &mut self,
+        react: impl Fn(&mut V, &E, &mut Me) -> Result<(), SystemError> + Copy + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.events.push(EventType::of::<E>());
+        self.reactions
+            .push(Box::new(move |world, living, tick, out| {
+                channel::<E>(world);
+                world.resource_scope(|world, arrived: Mut<Arrived<E>>| {
+                    let mut tell = |id: BevyEntity, event: &E| {
+                        let Some(mut body) = world.get_mut::<Body<V>>(id) else {
+                            return Ok(());
+                        };
+                        let Body { values, leaving } = &mut *body;
+                        if *leaving {
+                            return Ok(());
+                        }
+                        let mut me = Me {
+                            id: Entity(id),
+                            tick,
+                            leaving,
+                            out: &mut *out,
+                        };
+                        react(values, event, &mut me)
+                    };
+                    for event in arrived.this_tick() {
+                        match event.target() {
+                            Some(Entity(id)) => tell(id, event)?,
+                            None => living.iter().try_for_each(|id| tell(*id, event))?,
+                        }
+                    }
+                    Ok(())
+                })
+            }));
+        self
+    }
+
+    fn create(&mut self, world: &mut World, values: Vec<V>) {
+        let leaving = false;
+        let bodies = values.into_iter().map(|values| Body { values, leaving });
+        self.living
+            .extend(bodies.map(|body| world.spawn(body).id()));
+    }
+}
+
+/// A kind with its values hidden, so the runtime can hold every kind.
+pub(crate) trait AnyKind: Send + Sync {
+    fn name(&self) -> &str;
+    fn uses(&self) -> &[String];
+    /// Every event it subscribes to.
+    fn events(&self) -> &[EventType];
+    /// Identifies the values. Two kinds may not share them.
+    fn values(&self) -> (TypeId, &'static str);
+    fn start(&mut self, world: &mut World);
+    fn react(&self, world: &mut World, tick: Tick, out: &mut Outbox) -> Result<(), SystemError>;
+    /// Removes entities that left, then creates new ones.
+    fn renew(&mut self, world: &mut World);
+}
+
+impl<V: Send + Sync + 'static> AnyKind for Kind<V> {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn uses(&self) -> &[String] {
+        &self.uses
+    }
+
+    fn events(&self) -> &[EventType] {
+        &self.events
+    }
+
+    fn values(&self) -> (TypeId, &'static str) {
+        (TypeId::of::<V>(), type_name::<V>())
+    }
+
+    fn start(&mut self, world: &mut World) {
+        let values = std::mem::take(&mut self.start);
+        self.create(world, values);
+    }
+
+    fn react(&self, world: &mut World, tick: Tick, out: &mut Outbox) -> Result<(), SystemError> {
+        let mut reactions = self.reactions.iter();
+        reactions.try_for_each(|react| react(world, &self.living, tick, out))
+    }
+
+    fn renew(&mut self, world: &mut World) {
+        self.living.retain(|id| {
+            let stays = world.get::<Body<V>>(*id).is_some_and(|body| !body.leaving);
+            if !stays {
+                world.despawn(*id);
+            }
+            stays
+        });
+        let made: Vec<_> = self.makers.iter().flat_map(|make| make(world)).collect();
+        self.create(world, made);
+    }
+}
