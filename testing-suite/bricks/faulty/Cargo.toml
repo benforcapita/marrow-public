@@ -7,7 +7,6 @@ publish.workspace = true
 [dependencies]
 eng-brick = { path = "../../../kernel/eng-brick" }
 eng-core = { path = "../../../kernel/eng-core" }
-testing-environment = { path = "../../environment" }
 
 [lints]
 workspace = true

@@ -65,12 +65,8 @@ fn unknown_export<T: Event>(
     })
 }
 
-struct Channel {
-    deliver: fn(&mut World),
-}
-
 #[derive(Resource, Default)]
-struct Channels(Vec<Channel>);
+struct Channels(Vec<fn(&mut World)>);
 
 pub(crate) fn channel<T: Send + Sync + 'static>(world: &mut World) {
     if world.contains_resource::<Sent<T>>() {
@@ -81,9 +77,10 @@ pub(crate) fn channel<T: Send + Sync + 'static>(world: &mut World) {
     let id = world.register_component::<Sent<T>>();
     let mut names = world.get_resource_or_init::<Names>();
     names.0.insert(id, format!("event {}", type_name::<T>()));
-    world.get_resource_or_init::<Channels>().0.push(Channel {
-        deliver: deliver::<T>,
-    });
+    world
+        .get_resource_or_init::<Channels>()
+        .0
+        .push(deliver::<T>);
 }
 
 /// Sends what entities announced, after everything the bricks sent. An event of
@@ -130,17 +127,13 @@ fn deliver<T: Send + Sync + 'static>(world: &mut World) {
         .extend(sent.into_iter().map(|(event, _)| event));
 }
 
-fn each_channel(world: &mut World, run: impl Fn(&Channel, &mut World)) {
-    let channels = take(&mut world.get_resource_or_init::<Channels>().0);
-    for channel in &channels {
-        run(channel, world);
-    }
-    world.resource_mut::<Channels>().0 = channels;
-}
-
 /// Hands everything sent in the last tick to this one.
 pub(crate) fn deliver_events(world: &mut World) {
-    each_channel(world, |channel, world| (channel.deliver)(world));
+    let channels = take(&mut world.get_resource_or_init::<Channels>().0);
+    for deliver in &channels {
+        deliver(world);
+    }
+    world.resource_mut::<Channels>().0 = channels;
 }
 
 #[cfg(test)]
