@@ -1,6 +1,7 @@
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
@@ -78,5 +79,65 @@ fn cli_errors_keep_stdout_empty_and_emit_one_json_line_on_stderr()
         assert_eq!(err["code"], *expected_code);
         assert!(err["hint"].as_str().is_some_and(|s| !s.is_empty()));
     }
+    Ok(())
+}
+
+#[test]
+fn eng_serve_stdio_works_and_rejects_brick_selecting_projects()
+-> Result<(), Box<dyn std::error::Error>> {
+    let empty_dir = temp_dir("serve-empty");
+    fs::create_dir_all(&empty_dir)?;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_eng"))
+        .args(["serve", "--stdio"])
+        .current_dir(&empty_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        writeln!(
+            stdin,
+            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"status\",\"params\":{{}}}}"
+        )?;
+        writeln!(
+            stdin,
+            "{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"step\",\"params\":{{\"frames\":1}}}}"
+        )?;
+        writeln!(
+            stdin,
+            "{{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"shutdown\",\"params\":{{}}}}"
+        )?;
+    }
+    let output = child.wait_with_output()?;
+    assert!(output.status.success(), "{output:?}");
+    let lines: Vec<Value> = String::from_utf8(output.stdout)?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0]["result"]["state"], "paused");
+    assert_eq!(lines[1]["result"]["frames"], 1);
+    assert_eq!(lines[1]["result"]["tick"], 1);
+    assert_eq!(lines[2]["result"]["stopped"], true);
+
+    // A project whose game.toml selects bricks is explicitly refused until step 15.
+    let project_dir = temp_dir("serve-bricks");
+    fs::create_dir_all(&project_dir)?;
+    fs::write(
+        project_dir.join("game.toml"),
+        "[bricks.spawner]\nversion = \"0.1.0\"\n",
+    )?;
+    let refused = Command::new(env!("CARGO_BIN_EXE_eng"))
+        .args(["serve", "--stdio"])
+        .current_dir(&project_dir)
+        .output()?;
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(refused.stdout.is_empty());
+    let err: Value = serde_json::from_slice(&refused.stderr)?;
+    assert_eq!(err["code"], "serve.unsupported_game");
+
+    let _ = fs::remove_dir_all(&empty_dir);
+    let _ = fs::remove_dir_all(&project_dir);
     Ok(())
 }

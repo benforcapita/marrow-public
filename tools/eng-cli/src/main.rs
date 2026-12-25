@@ -1,9 +1,9 @@
 use std::ffi::OsString;
-use std::io::{self, Write};
+use std::io::{self, BufReader, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use eng_control::{EngineError, Request, dispatch_offline};
+use eng_control::{EngineError, Request, SessionHandle, dispatch_offline, jsonrpc};
 use serde_json::{Value, json};
 
 fn run_usage() -> EngineError {
@@ -203,16 +203,52 @@ fn parse_schema(mut args: impl Iterator<Item = OsString>) -> Result<Request, Eng
     Ok(Request::new("schema", params))
 }
 
-fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Request, EngineError> {
+enum CliAction {
+    Command(Request),
+    ServeStdio,
+    ServeTcp(String),
+}
+
+fn parse_serve(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, EngineError> {
+    let mut stdio = false;
+    let mut listen: Option<String> = None;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--stdio") if !stdio => stdio = true,
+            Some("--listen") if listen.is_none() => {
+                listen = Some(next_str(&mut args, "--listen")?);
+            }
+            _ => {
+                return Err(EngineError::usage(
+                    "serve.invalid_args",
+                    "Invalid arguments for `eng serve`.",
+                    "Use `eng serve --stdio` or `eng serve --listen <host:port>`.",
+                ));
+            }
+        }
+    }
+    match (stdio, listen) {
+        (true, Some(_)) => Err(EngineError::usage(
+            "serve.invalid_args",
+            "Cannot combine `--stdio` and `--listen`.",
+            "Choose either `--stdio` or `--listen <host:port>`.",
+        )),
+        (false, Some(addr)) => Ok(CliAction::ServeTcp(addr)),
+        (_, None) => Ok(CliAction::ServeStdio),
+    }
+}
+
+fn parse(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, EngineError> {
     let Some(first) = args.next() else {
         return Err(run_usage());
     };
     match first.to_str() {
-        Some("run") => parse_run(args),
-        Some("new") => parse_new(args),
-        Some("brick") => parse_brick(args),
-        Some("check") => parse_path_only("check", args),
-        Some("schema") => parse_schema(args),
+        Some("run") => parse_run(args).map(CliAction::Command),
+        Some("new") => parse_new(args).map(CliAction::Command),
+        Some("brick") => parse_brick(args).map(CliAction::Command),
+        Some("check") => parse_path_only("check", args).map(CliAction::Command),
+        Some("schema") => parse_schema(args).map(CliAction::Command),
+        Some("serve") => parse_serve(args),
         Some("status") => {
             if args.next().is_some() {
                 return Err(EngineError::usage(
@@ -221,10 +257,10 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Request, EngineErro
                     "Use `eng status` with no arguments.",
                 ));
             }
-            Ok(Request::new("status", json!({})))
+            Ok(CliAction::Command(Request::new("status", json!({}))))
         }
         Some(cmd @ ("ctl" | "inspect" | "pause" | "step" | "resume" | "draw" | "shutdown")) => {
-            Ok(Request::new(cmd, json!({})))
+            Ok(CliAction::Command(Request::new(cmd, json!({}))))
         }
         Some(other) => Err(EngineError::usage(
             "command.unknown",
@@ -251,10 +287,30 @@ fn write_result(
         })
 }
 
+fn run_action(action: CliAction) -> Result<(), EngineError> {
+    match action {
+        CliAction::Command(req) => {
+            let val = dispatch_offline(&req)?;
+            write_result(Ok(val), io::stdout().lock())
+        }
+        CliAction::ServeStdio => {
+            eng_control::project::ensure_serve_supported(std::path::Path::new("."))?;
+            let session = SessionHandle::start_empty()?;
+            let stdin = BufReader::new(io::stdin().lock());
+            let stdout = io::stdout().lock();
+            jsonrpc::serve_reader_writer(Some(&session), stdin, stdout, true)?;
+            Ok(())
+        }
+        CliAction::ServeTcp(addr) => {
+            eng_control::project::ensure_serve_supported(std::path::Path::new("."))?;
+            let session = SessionHandle::start_empty()?;
+            jsonrpc::serve_tcp(Some(&session), &addr)
+        }
+    }
+}
+
 fn main() -> ExitCode {
-    let outcome = parse(std::env::args_os().skip(1))
-        .and_then(|req| dispatch_offline(&req))
-        .and_then(|val| write_result(Ok(val), io::stdout().lock()));
+    let outcome = parse(std::env::args_os().skip(1)).and_then(run_action);
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

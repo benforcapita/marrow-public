@@ -12,7 +12,10 @@ use std::fmt;
 pub use eng_core::Sealed;
 pub use eng_core::{Entity, Event, Value};
 
-pub use control::{ControlArgs, ControlBus, ControlError, ControlValue, LinkedGame, LinkedRuntime};
+pub use control::{
+    ControlArgs, ControlBus, ControlDescriptor, ControlError, ControlValue, LinkedGame,
+    LinkedRuntime,
+};
 pub use link::{Field, NativeBrick, Published, link};
 pub use manifest::{
     BrickManifest, Capability, ContractRef, Control, FieldType, GameBrick, GameManifest, Schema,

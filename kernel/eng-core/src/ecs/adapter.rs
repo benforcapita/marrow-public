@@ -199,6 +199,21 @@ impl Runner {
     pub fn draw(&mut self) -> Result<(), RuntimeError> {
         execute(&mut self.world, &mut self.draw)
     }
+
+    pub fn inspect(&self) -> Vec<entity::EntitySnapshot> {
+        let mut out = Vec::new();
+        for kind in &self.kinds {
+            kind.inspect(&self.world, &mut out);
+        }
+        out
+    }
+
+    pub fn kind_names(&self) -> Vec<String> {
+        self.kinds
+            .iter()
+            .map(|kind| kind.name().to_owned())
+            .collect()
+    }
 }
 
 #[cfg(test)]

@@ -14,6 +14,41 @@ use crate::{Event, EventType, RuntimeError, SystemError, Tick};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Entity(BevyEntity);
 
+impl Entity {
+    /// Stable wire representation for host-side inspection and control parameters.
+    pub fn to_bits(self) -> u64 {
+        self.0.to_bits()
+    }
+
+    /// Reconstructs an entity handle from its host wire representation, or
+    /// returns `None` if the bit pattern is not a valid entity ID.
+    ///
+    /// Crate-private so bricks cannot fabricate entity handles; host callers
+    /// decode wire IDs through [`crate::Runtime::entity_from_bits`].
+    pub(crate) fn from_bits(bits: u64) -> Option<Self> {
+        BevyEntity::try_from_bits(bits).map(Self)
+    }
+}
+
+/// Plain value reported by host-only entity inspection ([D056]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum InspectValue {
+    Bool(bool),
+    I64(i64),
+    U64(u64),
+    F32(f32),
+    String(String),
+    Entity(Entity),
+}
+
+/// Deterministic, read-only host snapshot of one living entity.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EntitySnapshot {
+    pub id: Entity,
+    pub kind: String,
+    pub values: BTreeMap<String, InspectValue>,
+}
+
 /// An entity's own values, as the world stores them.
 struct Body<V> {
     values: V,
@@ -99,6 +134,7 @@ impl Outbox {
 type Reaction =
     dyn Fn(&mut World, &[BevyEntity], Tick, &mut Outbox) -> Result<(), SystemError> + Send + Sync;
 type Maker<V> = dyn Fn(&mut World) -> Vec<V> + Send + Sync;
+type Inspector<V> = fn(&V) -> BTreeMap<String, InspectValue>;
 
 /// One kind of entity: the values each one holds and how it reacts to events.
 ///
@@ -165,6 +201,7 @@ pub struct Kind<V> {
     start: Vec<V>,
     makers: Vec<Box<Maker<V>>>,
     reactions: Vec<Box<Reaction>>,
+    inspector: Option<Inspector<V>>,
     /// In the order they were created.
     living: Vec<BevyEntity>,
 }
@@ -178,8 +215,16 @@ impl<V: Send + Sync + 'static> Kind<V> {
             start: Vec::new(),
             makers: Vec::new(),
             reactions: Vec::new(),
+            inspector: None,
             living: Vec::new(),
         }
+    }
+
+    /// Registers a pure, host-only read projection for `Runtime::inspect` ([D056]).
+    /// Never reachable from brick systems or entity reactions.
+    pub fn inspect_with(&mut self, read: fn(&V) -> BTreeMap<String, InspectValue>) -> &mut Self {
+        self.inspector = Some(read);
+        self
     }
 
     /// Names a brick whose events this kind relies on. The game does not start
@@ -271,6 +316,8 @@ pub(crate) trait AnyKind: Send + Sync {
     fn react(&self, world: &mut World, tick: Tick, out: &mut Outbox) -> Result<(), SystemError>;
     /// Removes entities that left, then creates new ones.
     fn renew(&mut self, world: &mut World);
+    /// Appends host-only snapshots for every living entity of this kind.
+    fn inspect(&self, world: &World, out: &mut Vec<EntitySnapshot>);
 }
 
 impl<V: Send + Sync + 'static> AnyKind for Kind<V> {
@@ -310,5 +357,22 @@ impl<V: Send + Sync + 'static> AnyKind for Kind<V> {
         });
         let made: Vec<_> = self.makers.iter().flat_map(|make| make(world)).collect();
         self.create(world, made);
+    }
+
+    fn inspect(&self, world: &World, out: &mut Vec<EntitySnapshot>) {
+        for &id in &self.living {
+            let Some(body) = world.get::<Body<V>>(id) else {
+                continue;
+            };
+            let values = self
+                .inspector
+                .map(|read| read(&body.values))
+                .unwrap_or_default();
+            out.push(EntitySnapshot {
+                id: Entity(id),
+                kind: self.name.clone(),
+                values,
+            });
+        }
     }
 }

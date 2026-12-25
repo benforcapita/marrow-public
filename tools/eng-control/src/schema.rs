@@ -45,7 +45,6 @@ const ALL_STATES: &[&str] = &["offline", "paused", "running", "failed"];
 const OFFLINE_ONLY: &[&str] = &["offline"];
 const OFFLINE_OR_PAUSED: &[&str] = &["offline", "paused"];
 const PAUSED_ONLY: &[&str] = &["paused"];
-const RUNNING_ONLY: &[&str] = &["running"];
 const PAUSED_OR_RUNNING: &[&str] = &["paused", "running"];
 const LIVE_STATES: &[&str] = &["paused", "running", "failed"];
 
@@ -102,7 +101,7 @@ const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "pause",
         scope: "session",
-        valid_states: RUNNING_ONLY,
+        valid_states: &["paused", "running"],
         effect: "session_state",
         description: "Pause a running session after the current tick finishes.",
     },
@@ -203,14 +202,22 @@ pub fn command_input_schema(name: &str) -> Value {
             "additionalProperties": false,
             "properties": {
                 "headless": { "const": true },
-                "frames": { "type": "integer", "minimum": 0 }
+                "frames": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Number of ticks to run (live sessions cap each call at 10000 frames)."
+                }
             }
         }),
         "step" => json!({
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "frames": { "type": "integer", "minimum": 1 }
+                "frames": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": crate::session::MAX_STEP_FRAMES
+                }
             }
         }),
         "inspect" => json!({

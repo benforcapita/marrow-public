@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use eng_core::{
-    Entity, FrameCount, Kind, RunReport, Runtime, RuntimeBuilder, RuntimeError, Tick, TickInput,
+    Entity, EntitySnapshot, FrameCount, Kind, RunReport, Runtime, RuntimeBuilder, RuntimeError,
+    Tick, TickInput,
 };
 
 use crate::FieldType;
@@ -63,6 +64,16 @@ pub(crate) type MakeEvent = fn(&ControlArgs) -> Option<PendingEvent>;
 pub(crate) struct BoundControl {
     pub(crate) params: BTreeMap<String, FieldType>,
     pub(crate) make: MakeEvent,
+}
+
+/// Host-visible metadata for one linked write control.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ControlDescriptor {
+    pub address: String,
+    pub brick: String,
+    pub name: String,
+    pub capability: Option<String>,
+    pub params: BTreeMap<String, FieldType>,
 }
 
 /// The host's controls for one linked game. Systems receive no access to it.
@@ -149,6 +160,43 @@ impl ControlBus {
         Ok(())
     }
 
+    /// Lists every linked write control (both `brick/control` and exported
+    /// `cap:capability/control` addresses) in deterministic address order.
+    pub fn describe(&self) -> Vec<ControlDescriptor> {
+        let mut out = Vec::new();
+        for (brick, controls) in &self.concrete {
+            for (name, bound) in controls {
+                out.push(ControlDescriptor {
+                    address: format!("{brick}/{name}"),
+                    brick: brick.clone(),
+                    name: name.clone(),
+                    capability: None,
+                    params: bound.params.clone(),
+                });
+            }
+        }
+        for (capability, controls) in &self.public {
+            for (name, brick) in controls {
+                if let Some(bound) = self.concrete.get(brick).and_then(|c| c.get(name)) {
+                    out.push(ControlDescriptor {
+                        address: format!("cap:{capability}/{name}"),
+                        brick: brick.clone(),
+                        name: name.clone(),
+                        capability: Some(capability.clone()),
+                        params: bound.params.clone(),
+                    });
+                }
+            }
+        }
+        out.sort_by(|a, b| a.address.cmp(&b.address));
+        out
+    }
+
+    /// Number of queued write controls waiting for future ticks.
+    pub fn pending_count(&self) -> usize {
+        self.pending.values().map(Vec::len).sum()
+    }
+
     fn open(&mut self, tick: Tick, input: &mut TickInput<'_>) {
         self.opened = tick.0;
         if let Some(events) = self.pending.remove(&tick.0) {
@@ -196,6 +244,26 @@ pub struct LinkedRuntime {
 impl LinkedRuntime {
     pub fn controls(&self) -> &ControlBus {
         &self.controls
+    }
+
+    pub fn tick(&self) -> Tick {
+        self.runtime.tick()
+    }
+
+    pub fn is_failed(&self) -> bool {
+        self.runtime.is_failed()
+    }
+
+    pub fn inspect(&self) -> Result<Vec<EntitySnapshot>, RuntimeError> {
+        self.runtime.inspect()
+    }
+
+    pub fn entity_kinds(&self) -> Vec<String> {
+        self.runtime.entity_kinds()
+    }
+
+    pub fn entity_from_bits(&self, bits: u64) -> Option<Entity> {
+        self.runtime.entity_from_bits(bits)
     }
 
     pub fn enqueue(

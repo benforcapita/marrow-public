@@ -1,0 +1,167 @@
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Cursor, Write};
+use std::net::{TcpListener, TcpStream};
+use std::thread;
+
+use eng_brick::{GameManifest, NativeBrick, link, publish};
+use eng_control::{SessionHandle, jsonrpc};
+use eng_core::InspectValue;
+use serde_json::{Value, json};
+
+publish!(Bump { amount: i64 });
+
+struct Counter {
+    total: i64,
+}
+
+fn counter_session() -> Result<SessionHandle, Box<dyn std::error::Error>> {
+    let source = r#"
+name = "counter"
+version = "0.1.0"
+
+[events.Bump]
+fields = { amount = "i64" }
+
+[controls.bump]
+effect = "write"
+event = "Bump"
+params = { amount = "i64" }
+"#;
+    let native = NativeBrick::new("counter.toml", source, |_| Ok(()))?
+        .exports::<Bump>()
+        .writes::<Bump>("bump");
+    let game_manifest =
+        GameManifest::parse("game.toml", "[bricks.counter]\nversion = \"0.1.0\"\n")?;
+
+    let mut linked = link(&game_manifest, &[native])?;
+    linked.entity("counter", |kind| {
+        kind.uses("counter")
+            .at_start(Counter { total: 0 })
+            .inspect_with(|c| BTreeMap::from([("total".into(), InspectValue::I64(c.total))]))
+            .on::<Bump>(|c, bump, _| {
+                c.total += bump.amount;
+                Ok(())
+            });
+    });
+    Ok(SessionHandle::start(linked.initialize()?))
+}
+
+#[test]
+fn jsonrpc_stdio_handles_errors_controls_inspect_and_eof_shutdown()
+-> Result<(), Box<dyn std::error::Error>> {
+    let session = counter_session()?;
+    let mut input: Vec<u8> = Vec::new();
+    input.extend_from_slice(b"\xff\xfe\n");
+    input.extend_from_slice(
+        concat!(
+            "{not json}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"unknown.cmd\",\"params\":{}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ctl\",\"params\":{\"address\":\"counter/bump\",\"tick\":1,\"params\":{\"amount\":\"bad\"}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"ctl\",\"params\":{\"address\":\"counter/bump\",\"tick\":1,\"params\":{\"amount\":5}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"step\",\"params\":{\"frames\":1}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"inspect\",\"params\":{\"kind\":\"counter\"}}\n",
+        )
+        .as_bytes(),
+    );
+    let mut output = Vec::new();
+    jsonrpc::serve_reader_writer(Some(&session), Cursor::new(input), &mut output, true)?;
+
+    let lines: Vec<Value> = String::from_utf8(output)?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    // Non-UTF8 yields -32700 and keeps serving; ctl notification (omitted id) emits no reply.
+    assert_eq!(lines.len(), 6);
+
+    assert_eq!(lines[0]["error"]["code"], -32700);
+    assert_eq!(lines[1]["error"]["code"], -32700);
+    assert_eq!(lines[2]["error"]["code"], -32601);
+    assert_eq!(lines[2]["error"]["data"]["code"], "command.unknown");
+    assert_eq!(lines[3]["error"]["code"], -32602);
+    assert_eq!(lines[3]["error"]["data"]["code"], "control.invalid_params");
+    assert_eq!(lines[4]["result"]["frames"], 1);
+    assert_eq!(lines[5]["result"]["entities"][0]["values"]["total"], 5);
+
+    // EOF with shutdown_on_eof=true shut down the session cleanly.
+    let after_eof = session
+        .dispatch(&eng_control::Request::new("status", json!({})))
+        .err();
+    assert_eq!(
+        after_eof.as_ref().map(|e| e.code.as_str()),
+        Some("session.not_running")
+    );
+    Ok(())
+}
+
+#[test]
+fn tcp_client_disconnect_preserves_session_and_queued_controls()
+-> Result<(), Box<dyn std::error::Error>> {
+    let session = counter_session()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+
+    let server_session = session.clone();
+    let server = thread::spawn(move || jsonrpc::serve_listener(Some(&server_session), &listener));
+
+    // Client 1 queues a control for tick 1, receives ack, then disconnects.
+    {
+        let mut client1 = TcpStream::connect(addr)?;
+        writeln!(
+            client1,
+            "{}",
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "ctl",
+                "params": { "address": "counter/bump", "tick": 1, "params": { "amount": 11 } }
+            })
+        )?;
+        client1.flush()?;
+        let mut reader = BufReader::new(client1);
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        let resp: Value = serde_json::from_str(&line)?;
+        assert_eq!(resp["result"]["queued"], true);
+
+        // While client1 is still connected, a second client is refused immediately with session.busy.
+        let rival = TcpStream::connect(addr)?;
+        let mut rival_reader = BufReader::new(rival);
+        let mut rival_line = String::new();
+        rival_reader.read_line(&mut rival_line)?;
+        let rival_resp: Value = serde_json::from_str(&rival_line)?;
+        assert_eq!(rival_resp["error"]["data"]["code"], "session.busy");
+    }
+    thread::sleep(std::time::Duration::from_millis(15));
+
+    // Client 2 steps, inspects the queued control's effect, and shuts down.
+    {
+        let client2 = TcpStream::connect(addr)?;
+        let mut writer = client2.try_clone()?;
+        let mut reader = BufReader::new(client2);
+
+        for req in [
+            json!({"jsonrpc": "2.0", "id": 2, "method": "step", "params": {"frames": 1}}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "inspect", "params": {"kind": "counter"}}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "shutdown", "params": {}}),
+        ] {
+            writeln!(writer, "{req}")?;
+            writer.flush()?;
+            let mut line = String::new();
+            reader.read_line(&mut line)?;
+            let resp: Value = serde_json::from_str(&line)?;
+            if req["id"] == 3 {
+                assert_eq!(resp["result"]["entities"][0]["values"]["total"], 11);
+            }
+        }
+    }
+
+    server.join().map_err(|_| "server panicked")??;
+
+    // Non-loopback bind addresses are rejected before opening a socket.
+    let non_loopback = jsonrpc::serve_tcp(None, "0.0.0.0:0").err();
+    assert_eq!(
+        non_loopback.as_ref().map(|e| e.code.as_str()),
+        Some("serve.invalid_args")
+    );
+    Ok(())
+}

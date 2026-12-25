@@ -353,6 +353,41 @@ impl Runtime {
         self.failed
     }
 
+    /// Last completed tick (`Tick(0)` before the first step).
+    pub fn tick(&self) -> Tick {
+        Tick(self.report.frames.0)
+    }
+
+    /// Host-only read snapshot of all living entities in deterministic order
+    /// (kind name, then creation order). Never reachable from brick systems.
+    ///
+    /// ```compile_fail
+    /// use eng_core::{Runtime, RuntimeBuilder};
+    /// RuntimeBuilder::new().import("bad", |brick| {
+    ///     brick.simulate("peek", |_: &Runtime| Ok(()));
+    /// });
+    /// ```
+    pub fn inspect(&self) -> Result<Vec<crate::EntitySnapshot>, RuntimeError> {
+        self.reject_failed()?;
+        Ok(self.runner.inspect())
+    }
+
+    /// Names of all entity kinds defined on this runtime, in deterministic order.
+    pub fn entity_kinds(&self) -> Vec<String> {
+        self.runner.kind_names()
+    }
+
+    /// Reconstructs an entity handle from its host wire representation.
+    ///
+    /// Host-only on `&Runtime` so bricks cannot fabricate entity IDs from raw bits.
+    ///
+    /// ```compile_fail
+    /// let _ = eng_core::Entity::from_bits(1);
+    /// ```
+    pub fn entity_from_bits(&self, bits: u64) -> Option<crate::Entity> {
+        crate::Entity::from_bits(bits)
+    }
+
     pub fn step(&mut self) -> Result<RunReport, RuntimeError> {
         self.run(FrameCount(1))
     }

@@ -267,3 +267,23 @@ pub fn check_project(root: &Path) -> Result<Value, EngineError> {
         "systems": systems,
     }))
 }
+
+/// Checks whether `eng serve` can host the project at `root`.
+///
+/// Until step 15 dynamic brick linking lands, `eng serve` can only host an
+/// empty runtime (no `game.toml`, or a `game.toml` selecting zero bricks).
+pub fn ensure_serve_supported(root: &Path) -> Result<(), EngineError> {
+    if !root.join("game.toml").is_file() {
+        return Ok(());
+    }
+    let game = load_game(root)?;
+    if !game.bricks().is_empty() {
+        return Err(EngineError::project(
+            "serve.unsupported_game",
+            "Cannot serve a project whose game.toml selects bricks yet.",
+            "Dynamic brick linking lands in step 15; link bricks in Rust via eng_control::SessionHandle::start or run `eng serve` outside a brick-selecting project.",
+        )
+        .with_file(root.join("game.toml").display().to_string()));
+    }
+    Ok(())
+}
