@@ -1,139 +1,278 @@
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
-use eng_core::{FrameCount, RunReport, RuntimeBuilder, RuntimeError};
+use eng_control::{EngineError, Request, dispatch_offline};
 use serde_json::{Value, json};
 
-fn usage() -> Value {
-    json!({"code":"run.invalid_args", "message":"Invalid run arguments",
-           "hint":"Use eng run --headless --frames N."})
+fn run_usage() -> EngineError {
+    EngineError::usage(
+        "run.invalid_args",
+        "Invalid run arguments",
+        "Use eng run --headless --frames N.",
+    )
 }
 
-fn frame_count(value: Option<OsString>) -> Result<FrameCount, Value> {
+fn parse_frames(value: Option<OsString>) -> Result<u64, EngineError> {
     let raw = value
         .as_deref()
         .and_then(|v| v.to_str())
         .unwrap_or_default();
-    if raw.bytes().all(|b| b.is_ascii_digit())
+    if !raw.is_empty()
+        && raw.bytes().all(|b| b.is_ascii_digit())
         && let Ok(n) = raw.parse()
     {
-        return Ok(FrameCount(n));
+        return Ok(n);
     }
-    Err(
-        json!({"code":"run.invalid_frames", "message":format!("Invalid --frames value: {raw}"),
-        "hint":format!("Pass --frames with a decimal integer from 0 to {}.", u64::MAX)}),
-    )
+    Err(EngineError::usage(
+        "run.invalid_frames",
+        format!("Invalid --frames value: {raw}"),
+        format!(
+            "Pass --frames with a decimal integer from 0 to {}.",
+            u64::MAX
+        ),
+    ))
 }
 
-fn parse(mut args: impl Iterator<Item = OsString>) -> Result<FrameCount, Value> {
-    if args.next().as_deref() != Some("run".as_ref()) {
-        return Err(usage());
-    }
+fn next_str(args: &mut impl Iterator<Item = OsString>, flag: &str) -> Result<String, EngineError> {
+    args.next()
+        .and_then(|v| v.into_string().ok())
+        .ok_or_else(|| {
+            EngineError::usage(
+                "project.invalid_args",
+                format!("Missing value for {flag}."),
+                format!("Pass a valid UTF-8 value after {flag}."),
+            )
+        })
+}
+
+fn parse_run(mut args: impl Iterator<Item = OsString>) -> Result<Request, EngineError> {
     let mut headless = false;
     let mut frames = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--headless") if !headless => headless = true,
             Some("--frames") if frames.is_none() => {
-                frames = Some(frame_count(args.next())?);
+                frames = Some(parse_frames(args.next())?);
             }
-            _ => return Err(usage()),
+            _ => return Err(run_usage()),
         }
     }
     if !headless {
-        return Err(usage());
+        return Err(run_usage());
     }
-    frames.ok_or_else(|| {
-        json!({"code":"run.invalid_frames",
-        "message":"Missing frame count", "hint":"Pass --frames with a non-negative integer."})
-    })
+    let frames = frames.ok_or_else(|| {
+        EngineError::usage(
+            "run.invalid_frames",
+            "Missing frame count",
+            "Pass --frames with a non-negative integer.",
+        )
+    })?;
+    Ok(Request::new(
+        "run",
+        json!({ "headless": true, "frames": frames }),
+    ))
 }
 
-fn diagnostic(error: RuntimeError) -> Value {
-    let mut fields = json!({"code":error.code, "message":error.message, "hint":error.hint});
-    let cause = error.cause.as_deref();
-    let location = cause.and_then(|cause| cause.location);
-    let extra = [
-        ("slot", error.slot.map(|slot| json!(format!("{slot:?}")))),
-        ("system", error.system.map(Value::from)),
-        ("tick", error.tick.map(|tick| json!(tick.0))),
-        ("cause", cause.map(|cause| json!(cause.code))),
-        ("file", location.map(|(file, _)| json!(file))),
-        ("line", location.map(|(_, line)| json!(line))),
-    ];
-    for (name, value) in extra {
-        if let Some(value) = value {
-            fields[name] = value;
+fn parse_new(mut args: impl Iterator<Item = OsString>) -> Result<Request, EngineError> {
+    let mut path: Option<String> = None;
+    let mut name: Option<String> = None;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--name") if name.is_none() => name = Some(next_str(&mut args, "--name")?),
+            Some(other) if !other.starts_with('-') && path.is_none() => path = Some(other.into()),
+            _ => {
+                return Err(EngineError::usage(
+                    "project.invalid_args",
+                    "Invalid arguments for `eng new`.",
+                    "Use `eng new <path> [--name <kebab-name>]`.",
+                ));
+            }
         }
     }
-    fields
+    let path = path.ok_or_else(|| {
+        EngineError::usage(
+            "project.invalid_args",
+            "Missing project path.",
+            "Use `eng new <path> [--name <kebab-name>]`.",
+        )
+    })?;
+    let inferred = Path::new(&path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_owned();
+    let name = name.unwrap_or(inferred);
+    Ok(Request::new("new", json!({ "path": path, "name": name })))
 }
 
-fn output(result: Result<RunReport, RuntimeError>, mut out: impl Write) -> Result<(), Value> {
-    let report = result.map_err(diagnostic)?;
-    let payload = json!({"frames":report.frames.0});
-    writeln!(out, "{payload}").and_then(|_| out.flush()).map_err(|err| {
-        json!({"code":"run.output_failed", "message":err.to_string(), "hint":"Check the output stream."})
-    })
+fn parse_brick(mut args: impl Iterator<Item = OsString>) -> Result<Request, EngineError> {
+    match args.next().as_deref().and_then(|s| s.to_str()) {
+        Some("new") => {
+            let mut name: Option<String> = None;
+            let mut path: Option<String> = None;
+            let mut provides: Vec<String> = Vec::new();
+            while let Some(arg) = args.next() {
+                match arg.to_str() {
+                    Some("--path") if path.is_none() => path = Some(next_str(&mut args, "--path")?),
+                    Some("--provides") => provides.push(next_str(&mut args, "--provides")?),
+                    Some(other) if !other.starts_with('-') && name.is_none() => {
+                        name = Some(other.into());
+                    }
+                    _ => {
+                        return Err(EngineError::usage(
+                            "project.invalid_args",
+                            "Invalid arguments for `eng brick new`.",
+                            "Use `eng brick new <name> [--path <dir>] [--provides <cap>]`.",
+                        ));
+                    }
+                }
+            }
+            let name = name.ok_or_else(|| {
+                EngineError::usage(
+                    "project.invalid_args",
+                    "Missing brick name.",
+                    "Use `eng brick new <name> [--path <dir>] [--provides <cap>]`.",
+                )
+            })?;
+            let mut params = json!({ "name": name, "provides": provides });
+            if let Some(path) = path {
+                params["path"] = Value::String(path);
+            }
+            Ok(Request::new("brick.new", params))
+        }
+        Some("list") => parse_path_only("brick.list", args),
+        _ => Err(EngineError::usage(
+            "command.unknown",
+            "Unknown `brick` subcommand.",
+            "Use `eng brick new` or `eng brick list`.",
+        )),
+    }
+}
+
+fn parse_path_only(
+    command: &str,
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<Request, EngineError> {
+    let mut path: Option<String> = None;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--path") if path.is_none() => path = Some(next_str(&mut args, "--path")?),
+            _ => {
+                return Err(EngineError::usage(
+                    "project.invalid_args",
+                    format!("Invalid arguments for `{command}`."),
+                    "Pass optional `--path <dir>`.",
+                ));
+            }
+        }
+    }
+    let params = match path {
+        Some(path) => json!({ "path": path }),
+        None => json!({}),
+    };
+    Ok(Request::new(command, params))
+}
+
+fn parse_schema(mut args: impl Iterator<Item = OsString>) -> Result<Request, EngineError> {
+    let mut target: Option<String> = None;
+    let mut path: Option<String> = None;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--target") if target.is_none() => {
+                target = Some(next_str(&mut args, "--target")?);
+            }
+            Some("--path") if path.is_none() => path = Some(next_str(&mut args, "--path")?),
+            _ => {
+                return Err(EngineError::usage(
+                    "schema.invalid_target",
+                    "Invalid arguments for `eng schema`.",
+                    "Use `eng schema [--target commands|project|session] [--path <dir>]`.",
+                ));
+            }
+        }
+    }
+    let mut params = json!({});
+    if let Some(target) = target {
+        params["target"] = Value::String(target);
+    }
+    if let Some(path) = path {
+        params["path"] = Value::String(path);
+    }
+    Ok(Request::new("schema", params))
+}
+
+fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Request, EngineError> {
+    let Some(first) = args.next() else {
+        return Err(run_usage());
+    };
+    match first.to_str() {
+        Some("run") => parse_run(args),
+        Some("new") => parse_new(args),
+        Some("brick") => parse_brick(args),
+        Some("check") => parse_path_only("check", args),
+        Some("schema") => parse_schema(args),
+        Some("status") => {
+            if args.next().is_some() {
+                return Err(EngineError::usage(
+                    "status.invalid_args",
+                    "Unexpected arguments for `eng status`.",
+                    "Use `eng status` with no arguments.",
+                ));
+            }
+            Ok(Request::new("status", json!({})))
+        }
+        Some(cmd @ ("ctl" | "inspect" | "pause" | "step" | "resume" | "draw" | "shutdown")) => {
+            Ok(Request::new(cmd, json!({})))
+        }
+        Some(other) => Err(EngineError::usage(
+            "command.unknown",
+            format!("Unknown command {other:?}."),
+            "Run `eng schema` to list valid commands.",
+        )),
+        None => Err(run_usage()),
+    }
+}
+
+fn write_result(
+    result: Result<Value, EngineError>,
+    mut out: impl Write,
+) -> Result<(), EngineError> {
+    let payload = result?;
+    writeln!(out, "{payload}")
+        .and_then(|_| out.flush())
+        .map_err(|err| {
+            EngineError::io(
+                "run.output_failed",
+                err.to_string(),
+                "Check the output stream.",
+            )
+        })
 }
 
 fn main() -> ExitCode {
-    let (status, error) = match parse(std::env::args_os().skip(1)) {
-        Err(error) => (2, error),
-        Ok(frames) => {
-            let run = RuntimeBuilder::new()
-                .initialize()
-                .and_then(|mut runtime| runtime.run(frames));
-            match output(run, io::stdout().lock()) {
-                Ok(()) => return ExitCode::SUCCESS,
-                Err(error) => (1, error),
+    let outcome = parse(std::env::args_os().skip(1))
+        .and_then(|req| dispatch_offline(&req))
+        .and_then(|val| write_result(Ok(val), io::stdout().lock()));
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            if let Ok(line) = serde_json::to_string(&error) {
+                let _ = writeln!(io::stderr().lock(), "{line}");
             }
+            ExitCode::from(error.cli_exit_code())
         }
-    };
-    let _ = writeln!(io::stderr().lock(), "{error}");
-    ExitCode::from(status)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eng_core::SystemError;
-
-    #[test]
-    fn failure_preserves_source_and_writes_no_report() {
-        let mut builder = RuntimeBuilder::new();
-        builder.import("fixture", |b| {
-            b.simulate("load", || {
-                Err(SystemError {
-                    code: "fixture.bad_input",
-                    message: "missing \"value\"".into(),
-                    hint: "Supply a value.",
-                    location: Some(("fixture", 5)),
-                })
-            });
-        });
-        let run = builder
-            .initialize()
-            .and_then(|mut game| game.run(FrameCount(1)));
-        let mut stdout = Vec::new();
-        assert_eq!(
-            output(run, &mut stdout),
-            Err(json!({
-                "code":"runtime.system_failed", "cause":"fixture.bad_input",
-                "message":"missing \"value\"", "hint":"Supply a value.",
-                "file":"fixture", "line":5, "slot":"Simulate", "system":"fixture/load", "tick":1
-            }))
-        );
-        assert!(stdout.is_empty());
-    }
 
     #[test]
     fn broken_output_is_not_success() {
-        let report = RunReport {
-            frames: FrameCount(0),
-        };
-        let result = output(Ok(report), &mut [][..]);
-        assert!(matches!(result, Err(e) if e["code"] == "run.output_failed"));
+        let result = write_result(Ok(json!({"frames": 0})), &mut [][..]);
+        assert!(matches!(result, Err(e) if e.code == "run.output_failed"));
     }
 }

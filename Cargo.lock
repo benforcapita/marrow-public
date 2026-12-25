@@ -333,7 +333,17 @@ dependencies = [
 name = "eng-cli"
 version = "0.1.0"
 dependencies = [
+ "eng-control",
+ "serde_json",
+]
+
+[[package]]
+name = "eng-control"
+version = "0.1.0"
+dependencies = [
+ "eng-brick",
  "eng-core",
+ "serde",
  "serde_json",
 ]
 

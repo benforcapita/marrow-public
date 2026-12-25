@@ -6,6 +6,7 @@ members = [
     "testing-suite/environment",
     "testing-suite/scenarios",
     "tools/eng-cli",
+    "tools/eng-control",
 ]
 exclude = ["lints"]
 resolver = "3"

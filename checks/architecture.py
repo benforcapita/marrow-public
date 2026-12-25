@@ -12,12 +12,16 @@ from pathlib import Path
 TEST_BRICKS = {f"testing-{name}" for name in
                ("spawner", "weapon", "collision", "screen", "faulty", "checker")}
 ALLOWED_LOCAL = {
-    "eng-core": set(), "eng-cli": {"eng-core"}, "eng-brick": {"eng-core"},
+    "eng-core": set(), "eng-brick": {"eng-core"},
+    "eng-control": {"eng-core", "eng-brick"}, "eng-cli": {"eng-control", "eng-core", "eng-brick"},
     "testing-environment": {"eng-core"},
     # Test bricks are real bricks: they link through eng-brick, and connect
     # through the kernel, never through each other.
     **{name: {"eng-core", "eng-brick", "testing-environment"} for name in TEST_BRICKS},
     "testing-suite": {"eng-core", "eng-brick", "testing-environment", *TEST_BRICKS},
+}
+FORBIDDEN_DIRECT = {
+    "eng-cli": {"eng-core", "eng-brick"},
 }
 
 
@@ -30,9 +34,13 @@ def violations(metadata):
             yield f"{name}: declare its architecture role before adding a workspace member"
             continue
         for edge in nodes[root]["deps"]:
-            if name != "eng-core" and packages[edge["pkg"]]["name"] == "bevy_ecs":
+            dep_name = packages[edge["pkg"]]["name"]
+            if name != "eng-core" and dep_name == "bevy_ecs":
                 yield (f"architecture.forbidden_edge: {name} -> bevy_ecs: "
                        "use Marrow's ECS API in eng-core")
+            if dep_name in FORBIDDEN_DIRECT.get(name, ()):
+                yield (f"architecture.forbidden_edge: {name} -> {dep_name}: "
+                       "route eng-cli through eng-control instead of kernel crates directly")
         pending = [(root, [name])]
         seen = set()
         while pending:

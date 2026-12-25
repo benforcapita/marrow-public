@@ -1,0 +1,340 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use eng_brick::FieldType;
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::error::EngineError;
+use crate::project;
+
+/// Static metadata for a canonical `eng-control` command.
+#[derive(Clone, Debug, Serialize)]
+pub struct CommandSpec {
+    pub name: &'static str,
+    pub scope: &'static str,
+    pub valid_states: &'static [&'static str],
+    pub effect: &'static str,
+    pub description: &'static str,
+}
+
+/// Live or project-declared write control descriptor exported by `schema`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ControlInfo {
+    pub address: String,
+    pub brick: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capability: Option<String>,
+    pub effect: &'static str,
+    pub params: BTreeMap<String, String>,
+}
+
+pub fn field_type_name(ty: FieldType) -> &'static str {
+    match ty {
+        FieldType::Bool => "bool",
+        FieldType::I64 => "i64",
+        FieldType::U64 => "u64",
+        FieldType::F32 => "f32",
+        FieldType::String => "string",
+        FieldType::Entity => "entity",
+    }
+}
+
+const ALL_STATES: &[&str] = &["offline", "paused", "running", "failed"];
+const OFFLINE_ONLY: &[&str] = &["offline"];
+const OFFLINE_OR_PAUSED: &[&str] = &["offline", "paused"];
+const PAUSED_ONLY: &[&str] = &["paused"];
+const RUNNING_ONLY: &[&str] = &["running"];
+const PAUSED_OR_RUNNING: &[&str] = &["paused", "running"];
+const LIVE_STATES: &[&str] = &["paused", "running", "failed"];
+
+const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "brick.list",
+        scope: "project",
+        valid_states: ALL_STATES,
+        effect: "read",
+        description: "List bricks declared under a Marrow project in deterministic order.",
+    },
+    CommandSpec {
+        name: "brick.new",
+        scope: "project",
+        valid_states: OFFLINE_ONLY,
+        effect: "write_fs",
+        description: "Scaffold a new stateless brick manifest and source stub.",
+    },
+    CommandSpec {
+        name: "check",
+        scope: "project",
+        valid_states: ALL_STATES,
+        effect: "read",
+        description: "Validate game.toml and brick manifests and resolve the system plan.",
+    },
+    CommandSpec {
+        name: "ctl",
+        scope: "session",
+        valid_states: PAUSED_OR_RUNNING,
+        effect: "write_control",
+        description: "Validate typed parameters and queue a host write control for a future tick.",
+    },
+    CommandSpec {
+        name: "draw",
+        scope: "session",
+        valid_states: PAUSED_ONLY,
+        effect: "read_draw",
+        description: "Invoke the read-only draw slot for the latest completed tick without advancing simulation.",
+    },
+    CommandSpec {
+        name: "inspect",
+        scope: "session",
+        valid_states: PAUSED_ONLY,
+        effect: "read",
+        description: "Return a deterministic host-only snapshot of live entity values at the current tick.",
+    },
+    CommandSpec {
+        name: "new",
+        scope: "project",
+        valid_states: OFFLINE_ONLY,
+        effect: "write_fs",
+        description: "Scaffold a minimal Marrow project with game.toml and bricks/.",
+    },
+    CommandSpec {
+        name: "pause",
+        scope: "session",
+        valid_states: RUNNING_ONLY,
+        effect: "session_state",
+        description: "Pause a running session after the current tick finishes.",
+    },
+    CommandSpec {
+        name: "resume",
+        scope: "session",
+        valid_states: PAUSED_ONLY,
+        effect: "session_state",
+        description: "Resume continuous tick execution from a paused session.",
+    },
+    CommandSpec {
+        name: "run",
+        scope: "hybrid",
+        valid_states: OFFLINE_OR_PAUSED,
+        effect: "advance_ticks",
+        description: "Run a bounded number of headless ticks offline or in a paused session.",
+    },
+    CommandSpec {
+        name: "schema",
+        scope: "hybrid",
+        valid_states: ALL_STATES,
+        effect: "read",
+        description: "Describe commands, project contracts, or live session write controls.",
+    },
+    CommandSpec {
+        name: "serve",
+        scope: "session",
+        valid_states: &["offline"],
+        effect: "transport",
+        description: "Host the live control session over JSON-RPC 2.0 or MCP.",
+    },
+    CommandSpec {
+        name: "shutdown",
+        scope: "session",
+        valid_states: LIVE_STATES,
+        effect: "session_state",
+        description: "Stop the live session cleanly after any in-progress tick finishes.",
+    },
+    CommandSpec {
+        name: "status",
+        scope: "session",
+        valid_states: ALL_STATES,
+        effect: "read",
+        description: "Report current session state, tick, pending control count, and failure flag.",
+    },
+    CommandSpec {
+        name: "step",
+        scope: "session",
+        valid_states: PAUSED_ONLY,
+        effect: "advance_ticks",
+        description: "Advance a paused session by a bounded number of complete ticks.",
+    },
+];
+
+pub fn command_specs() -> &'static [CommandSpec] {
+    COMMANDS
+}
+
+pub fn command_input_schema(name: &str) -> Value {
+    match name {
+        "new" => json!({
+            "type": "object",
+            "required": ["path", "name"],
+            "additionalProperties": false,
+            "properties": {
+                "path": { "type": "string" },
+                "name": { "type": "string" }
+            }
+        }),
+        "brick.new" => json!({
+            "type": "object",
+            "required": ["name"],
+            "additionalProperties": false,
+            "properties": {
+                "path": { "type": "string" },
+                "name": { "type": "string" },
+                "provides": { "type": "array", "items": { "type": "string" } }
+            }
+        }),
+        "brick.list" | "check" => json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "path": { "type": "string" }
+            }
+        }),
+        "schema" => json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "target": { "type": "string", "enum": ["commands", "project", "session"] },
+                "path": { "type": "string" }
+            }
+        }),
+        "run" => json!({
+            "type": "object",
+            "required": ["headless", "frames"],
+            "additionalProperties": false,
+            "properties": {
+                "headless": { "const": true },
+                "frames": { "type": "integer", "minimum": 0 }
+            }
+        }),
+        "step" => json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "frames": { "type": "integer", "minimum": 1 }
+            }
+        }),
+        "inspect" => json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "kind": { "type": "string" },
+                "entity": { "type": "integer", "minimum": 0 }
+            }
+        }),
+        "ctl" => json!({
+            "type": "object",
+            "required": ["address"],
+            "additionalProperties": false,
+            "properties": {
+                "address": { "type": "string" },
+                "tick": { "type": "integer", "minimum": 1 },
+                "params": { "type": "object" }
+            }
+        }),
+        "serve" => json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "stdio": { "type": "boolean" },
+                "listen": { "type": "string" },
+                "mcp": { "type": "boolean" }
+            }
+        }),
+        _ => json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+        }),
+    }
+}
+
+pub fn describe(
+    target: &str,
+    path: Option<&Path>,
+    live_controls: Option<&[ControlInfo]>,
+) -> Result<Value, EngineError> {
+    match target {
+        "commands" => {
+            let commands: Vec<Value> = COMMANDS
+                .iter()
+                .map(|spec| {
+                    json!({
+                        "name": spec.name,
+                        "scope": spec.scope,
+                        "valid_states": spec.valid_states,
+                        "effect": spec.effect,
+                        "description": spec.description,
+                        "input_schema": command_input_schema(spec.name),
+                    })
+                })
+                .collect();
+            Ok(json!({
+                "target": "commands",
+                "field_types": ["bool", "i64", "u64", "f32", "string", "entity"],
+                "commands": commands,
+            }))
+        }
+        "project" => {
+            let root = path.unwrap_or_else(|| Path::new("."));
+            let game = project::load_game(root)?;
+            let bricks = project::load_bricks(root)?;
+            let available: Vec<_> = bricks.iter().map(|(_, m)| m).collect();
+            let plan = eng_brick::resolve(&game, &available)?;
+
+            let mut controls = Vec::new();
+            for (_, brick) in &bricks {
+                if plan.bricks().get(brick.name()) != Some(&brick.version()) {
+                    continue;
+                }
+                for (name, control) in brick.controls() {
+                    let params: BTreeMap<String, String> = control
+                        .params
+                        .iter()
+                        .map(|(k, v)| (k.clone(), field_type_name(*v).to_owned()))
+                        .collect();
+                    controls.push(ControlInfo {
+                        address: format!("{}/{name}", brick.name()),
+                        brick: brick.name().to_owned(),
+                        name: name.clone(),
+                        capability: None,
+                        effect: "write",
+                        params: params.clone(),
+                    });
+                    for (cap, cap_spec) in brick.capabilities() {
+                        if cap_spec.controls.iter().any(|c| c == name) {
+                            controls.push(ControlInfo {
+                                address: format!("cap:{cap}/{name}"),
+                                brick: brick.name().to_owned(),
+                                name: name.clone(),
+                                capability: Some(cap.clone()),
+                                effect: "write",
+                                params: params.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+            controls.sort_by(|a, b| a.address.cmp(&b.address));
+            Ok(json!({
+                "target": "project",
+                "controls": controls,
+            }))
+        }
+        "session" => match live_controls {
+            Some(controls) => Ok(json!({
+                "target": "session",
+                "controls": controls,
+            })),
+            None => Err(EngineError::session_state(
+                "session.not_running",
+                "No live session is active.",
+                "Start a live session with `eng serve` or use `schema` with target 'commands' or 'project'.",
+            )),
+        },
+        other => Err(EngineError::usage(
+            "schema.invalid_target",
+            format!("Unknown schema target {other:?}."),
+            "Use 'commands', 'project', or 'session'.",
+        )),
+    }
+}

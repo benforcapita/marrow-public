@@ -142,18 +142,18 @@ rustflags = ["--codegen", "overflow_checks=yes"]
 
 
 class Boundaries(unittest.TestCase):
-    base = ("eng-cli", "eng-core", None)
+    base = (("eng-cli", "eng-control", None), ("eng-control", "eng-core", None))
 
     def test_build_tools_are_not_runtime_dependencies(self):
-        data = graph(self.base, ("eng-core", "bevy_ecs", None), ("eng-cli", "packer", "build"))
+        data = graph(*self.base, ("eng-core", "bevy_ecs", None), ("eng-cli", "packer", "build"))
         self.assertEqual(list(violations(data)), [])
 
     def test_indirect_tool_import(self):
-        errors = list(violations(graph(self.base, ("eng-core", "packer", None))))
-        self.assertTrue(any("eng-cli -> eng-core -> packer" in error for error in errors))
+        errors = list(violations(graph(*self.base, ("eng-core", "packer", None))))
+        self.assertTrue(any("eng-cli -> eng-control -> eng-core -> packer" in error for error in errors))
 
     def test_kernel_cannot_import_a_brick(self):
-        errors = list(violations(graph(self.base, ("eng-core", "testing-weapon", None))))
+        errors = list(violations(graph(*self.base, ("eng-core", "testing-weapon", None))))
         self.assertTrue(any("eng-core -> testing-weapon" in error for error in errors))
 
     def test_test_bricks_cannot_import_each_other(self):
@@ -166,13 +166,13 @@ class Boundaries(unittest.TestCase):
         self.assertTrue(any("testing-weapon -> testing-collision" in e for e in violations(crossed)))
 
     def test_renamed_bevy_is_still_bevy(self):
-        errors = list(violations(graph(self.base, ("eng-core", "bevy", None))))
+        errors = list(violations(graph(*self.base, ("eng-core", "bevy", None))))
         self.assertTrue(any("eng-core -> bevy:" in error for error in errors))
 
     def test_ecs_is_private_even_when_renamed(self):
         for kind in (None, "dev", "build"):
             with self.subTest(kind=kind):
-                errors = list(violations(graph(self.base, ("eng-cli", "bevy_ecs", kind))))
+                errors = list(violations(graph(*self.base, ("eng-cli", "bevy_ecs", kind))))
                 self.assertTrue(any("eng-cli -> bevy_ecs" in error for error in errors))
 
     def test_bevy_stays_in_the_adapter(self):
@@ -219,3 +219,32 @@ class Boundaries(unittest.TestCase):
         diagnostics = "\n".join(release_wraps(workspace, [(".cargo/config.toml", config)]))
         self.assertIn("[profile.bench]", diagnostics)
         self.assertIn("[profile.measure.package.eng-core]", diagnostics)
+
+    def test_eng_control_and_cli_boundaries(self):
+        self.assertEqual(
+            list(violations(graph(
+                ("eng-cli", "eng-control", None),
+                ("eng-control", "eng-core", None),
+                ("eng-control", "eng-brick", None),
+                ("eng-brick", "eng-core", None),
+                members=("eng-cli", "eng-control", "eng-brick", "eng-core"),
+            ))),
+            [],
+        )
+        errors = list(violations(graph(
+            ("testing-spawner", "eng-control", None),
+            members=("testing-spawner",),
+        )))
+        self.assertTrue(any("testing-spawner -> eng-control" in e for e in errors))
+        core_control = list(violations(graph(
+            ("eng-core", "eng-control", None),
+            members=("eng-core",),
+        )))
+        self.assertTrue(any("eng-core -> eng-control" in e for e in core_control))
+        for forbidden in ("eng-core", "eng-brick"):
+            with self.subTest(forbidden=forbidden):
+                direct = list(violations(graph(
+                    ("eng-cli", forbidden, None),
+                    members=("eng-cli",),
+                )))
+                self.assertTrue(any(f"eng-cli -> {forbidden}" in e for e in direct))

@@ -75,7 +75,7 @@ declare_lint_pass!(Marrow => [MARROW_SIMULATION_WALL_CLOCK, MARROW_HIDDEN_MEMORY
 
 /// The crates that talk to the host. Every other crate is simulation, so a new
 /// brick is covered without anyone listing it.
-const HOST: &[&str] = &["eng", "eng_platform"];
+const HOST: &[&str] = &["eng", "eng_control", "eng_platform"];
 
 /// The traits that define events and their fields. Matched by the defining crate
 /// and path, so an unrelated trait that happens to share the name is nobody's
