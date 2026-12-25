@@ -9,7 +9,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 
 | Area | Decisions |
 | --- | --- |
-| Product | [Kernel and bricks](#d001), [Five-part kernel](#d017), [Default bricks and order](#d020), [Responsiveness first](#d024), [Agent interface](#d002), [Narrow](#d003), [Renderer](#d004), [MIT license](#d054) |
+| Product | [Kernel and bricks](#d001), [Five-part kernel](#d017), [Default bricks and order](#d020), [Responsiveness first](#d024), [Agent interface](#d002), [LLD 03 approved](#d056), [Narrow](#d003), [Renderer](#d004), [MIT license](#d054) |
 | ECS | [Backend](#d005), [Option B](#d006), [System parameters](#d019) |
 | Bricks | [Independent systems](#d036), [Entity creation](#d037), [Entities change themselves](#d039), [One step per tick](#d040), [Built into the API](#d041), [No memory in bricks](#d042), [LLD 02 approved](#d043), [Linking](#d044), [Host controls](#d045), [Resolver](#d038), [Same-phase order](#d030), [Manifest and resolution](#d031), [Typed control bus](#d032), [Shared infrastructure only](#d033), [Manifest parsing](#d034), [No self-send](#d049), [Known targets, no brick names](#d050), [Settings are entities](#d055) |
 | Runtime | [Time](#d007), [Randomness](#d018) (replaces [D008](#d008)), [Phases](#d021), [Separate ticks](#d027) (replaces [D022](#d022), [D023](#d023), [D025](#d025)), [Events](#d009), [Event timing](#d028) (replaces [D026](#d026)), [Scheduling](#d010), [Failures](#d011), [CLI](#d012), [Plain-value events](#d048), [Latest-tick drawing](#d051) |
@@ -563,3 +563,13 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Decision:** Remove `[config]` from `brick.toml`, `[bricks.<name>.config]` from `game.toml` and the launch values. A manifest that declares settings is rejected with `brick.invalid_manifest` and a hint that values belong in entities. Native bricks no longer receive `Settings`; the register closure takes only `&mut Brick`. Read controls are removed; write controls are unchanged and are how a launcher changes a setting.
 - **Why:** Settings were the last state outside entities, which broke the rule that all state lives in entities and would have needed saving for replay. A default inside a brick is content a game cannot tune without rebuilding the brick.
 - **Impact:** Corrects [D031](#d031), [D034](#d034) and [D038](#d038) (no config to declare, validate or merge), [D042](#d042) (a brick keeps nothing between ticks; no `&'static str` text settings), the settings comparison of [D044](#d044), the read half of [D045](#d045), the approval of both in [D043](#d043), the note in [D019](#d019) that systems may capture settings (fixed constants only), and the fixed tables of [D052](#d052), which move into entities. The `brick.invalid_config` code is retired. The testing suite's director entity shows the pattern.
+
+## D056
+
+- **Title:** Approve LLD 03 and settle inspection, rollout order, and pause/draw rules
+- **Recorded:** 2026-12-25
+- **Status:** Accepted
+- **Source:** Ben merged [PR 27](https://github.com/benforcapita/marrow-engine/pull/27) on 2026-12-25 and approved [LLD 03](../lld/03-control-api.md) with its recommendations for Q1–Q3.
+- **Decision:** Build step 03 with (Q1) a narrow host-only read snapshot hook on `Runtime`/`LinkedRuntime` fed by `Kind::inspect_with` without exposing entities to bricks, (Q2) a three-PR rollout (`eng-control` + CLI offline/run, then live session + JSON-RPC `eng serve`, then MCP + testing-suite parity), and (Q3) pause strictly between ticks with explicit read-only `draw` allowed while paused.
+- **Why:** Zero-tick non-mutating inspection is required for paused debugging (`pause -> ctl -> step -> inspect`) while preserving [D041](#d041) and [kernel.md](kernel.md); staged PRs keep each review focused while using `eng-control` as the single handler layer from PR 1; tick-boundary pausing preserves atomic ticks and [D051](#d051) makes paused `draw` read-only and idempotent.
+- **Impact:** Resolves the three step 03 open questions in [open decisions](../README.md#decisions-for-ben). Grants a narrow, strictly host-only read exception in `eng-core`/`eng-brick` (never reachable from `Brick`, `System`, `ReadSystem`, or `Me`). Guides [plan 03](../plans/03-control-api.md), which awaits Ben's approval before coding ([D046](#d046)).

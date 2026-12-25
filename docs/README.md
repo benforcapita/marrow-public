@@ -61,9 +61,6 @@ For timing questions, prefer responsiveness over throughput when they conflict (
 
 | Needed by | Decision | Current recommendation, not approval |
 | --- | --- | --- |
-| 03 | How `inspect` reads entity values without breaking [D041](wiki/decisions.md#d041) | Narrow host-only read snapshot on `Runtime`/`LinkedRuntime` for zero-tick paused inspection (alternative: event-driven query with zero kernel edits; see [LLD 03 Q1](lld/03-control-api.md#q1-how-does-inspect-read-an-entitys-values-without-breaking-d041)). |
-| 03 | Step 03 command landing order and first transport | `eng-control` + CLI offline commands and bounded `run` first, then live session + JSON-RPC `eng serve`, then MCP + parity suite (alternative: CLI + JSON-RPC together; see [LLD 03 Q2](lld/03-control-api.md#q2-what-order-do-the-commands-land-in-and-which-transport-comes-first)). |
-| 03 | `pause`/`step` boundary and `draw` while paused | Pause strictly between ticks (never mid-tick); explicit read-only `draw` allowed while paused ([D051](wiki/decisions.md#d051); see [LLD 03 Q3](lld/03-control-api.md#q3-what-does-pausestep-mean-exactly-and-is-draw-part-of-a-paused-session)). |
 | After work on bricks starts | Default bricks and their order | Deliberately left open until then. Each brick needs a recommended phase ([D020](wiki/decisions.md#d020)). |
 | 05 | Scene and prefab format | JSON with generated schemas; alternatives are RON and TOML. |
 | 05 | First sample | 2.5D side-scroller to exercise the camera, sprites and meshes together; alternatives are 2D or low-poly 3D. |

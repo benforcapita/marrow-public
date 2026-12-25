@@ -1,21 +1,21 @@
 # LLD 03: Control API and CLI
 
-**Proposed — awaiting Ben's approval.** Needs [00](00-architecture.md),
+**Approved by Ben on 25 December 2026** ([D056](../wiki/decisions.md#d056)). Needs [00](00-architecture.md),
 [01](01-kernel-runtime.md) and [02](02-brick-system.md). Follows
 [D002](../wiki/decisions.md#d002), [D032](../wiki/decisions.md#d032),
 [D041](../wiki/decisions.md#d041), [D045](../wiki/decisions.md#d045),
-[D046](../wiki/decisions.md#d046), [D051](../wiki/decisions.md#d051) and
-[D055](../wiki/decisions.md#d055).
+[D046](../wiki/decisions.md#d046), [D051](../wiki/decisions.md#d051),
+[D055](../wiki/decisions.md#d055) and [D056](../wiki/decisions.md#d056).
 
 | Part | State |
 | --- | --- |
-| [Open decisions for Ben](#open-decisions-for-ben) | Awaiting approval |
-| [Architecture and boundaries](#architecture-and-boundaries) | Proposed |
-| [Session states and command set](#command-set) | Proposed |
-| [Inspection without breaking D041](#inspection) | Proposed (depends on Q1) |
-| [Live edit flow, pause/step and disconnects](#live-edit-flow-and-ordering) | Proposed (depends on Q3) |
-| [Unified error model and transport mapping](#error-model-and-transport-mapping) | Proposed |
-| [Testing suite parity and invariant proofs](#verification-and-proof) | Proposed |
+| [Open decisions for Ben](#open-decisions-for-ben) | Approved ([D056](../wiki/decisions.md#d056)) |
+| [Architecture and boundaries](#architecture-and-boundaries) | Approved |
+| [Session states and command set](#command-set) | Approved |
+| [Inspection without breaking D041](#inspection) | Approved (Q1 Option B) |
+| [Live edit flow, pause/step and disconnects](#live-edit-flow-and-ordering) | Approved (Q3) |
+| [Unified error model and transport mapping](#error-model-and-transport-mapping) | Approved |
+| [Testing suite parity and invariant proofs](#verification-and-proof) | Approved |
 
 ## Boundary and scope
 
