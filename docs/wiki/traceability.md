@@ -488,4 +488,25 @@ decision is D055, not the D053 the plan reserved.
 **Evidence:** `bash checks/verify.sh` passed before each commit; the golden-frame
 diff is a pure two-tick shift with identical composition.
 
+**Next:** [control API and CLI design](#15-control-api-and-cli-design).
+
+---
+
+## 15 Control API and CLI (design)
+
+**24 December 2026 | branch `control/lld-03` | main at 0a553e8**
+
+**Question:** how does step 03 build the shared `eng-control` command set,
+entity inspection, unified error mapping and CLI / JSON-RPC / MCP adapters
+outside the finished kernel without weakening [D041](decisions.md#d041),
+[D045](decisions.md#d045) or [D055](decisions.md#d055)?
+
+| Ben asked or directed | Outcome |
+| --- | --- |
+| Open step 03 (Control API and CLI) before building anything else; keep the kernel and [kernel.md](kernel.md) untouched; `eng-control` owns the command set while CLI, JSON-RPC and MCP only translate | Revised [LLD 03](../lld/03-control-api.md) drafted (doc-only PR, no code changes). |
+| Ask before building: how does `inspect` read entity values without breaking D041 — host reads ECS directly in `eng-control`, or entity answers a query event? | Open in [LLD 03 Q1](../lld/03-control-api.md#q1-how-does-inspect-read-an-entitys-values-without-breaking-d041) and [open decisions](../README.md#decisions-for-ben). Recommended a narrow host-only snapshot hook on `Runtime`/`LinkedRuntime` (flagging the kernel-freeze exception), with event-driven query as the zero-kernel-edit alternative. |
+| Ask before building: what order do commands land in, and which transport comes first — CLI alone, or `serve` with JSON-RPC from the start? | Open in [LLD 03 Q2](../lld/03-control-api.md#q2-what-order-do-the-commands-land-in-and-which-transport-comes-first) and [open decisions](../README.md#decisions-for-ben). Recommended `eng-control` + CLI offline commands and `run` in PR 1, live session + JSON-RPC `eng serve` in PR 2, MCP + parity suite in PR 3. |
+| Ask before building: what does `pause`/`step` mean exactly — pause between ticks only, and is `draw` part of a paused session? | Open in [LLD 03 Q3](../lld/03-control-api.md#q3-what-does-pausestep-mean-exactly-and-is-draw-part-of-a-paused-session) and [open decisions](../README.md#decisions-for-ben). Recommended pausing strictly between ticks and allowing explicit read-only `draw` while paused ([D051](decisions.md#d051)). |
+| Follow [D046](decisions.md#d046): stop for LLD approval, then plan approval, and never merge without a yes | Waiting for Ben's answers and approval of [LLD 03](../lld/03-control-api.md). |
+
 **Next:** [where we left off](../TASKS.md#where-we-left-off).

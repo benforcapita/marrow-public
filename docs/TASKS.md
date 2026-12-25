@@ -22,7 +22,7 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#13-day
 
 **Pick up here:**
 
-**Step 03:** expand the [control API and CLI](lld/03-control-api.md) outline and get Ben's approval. It is the first step to follow the [build stages](../AGENTS.md#how-we-build) ([D046](wiki/decisions.md#d046)).
+**Step 03:** revised [LLD 03: Control API and CLI](lld/03-control-api.md) is drafted and awaiting Ben's approval (including [three open decisions](lld/03-control-api.md#open-decisions-for-ben)). Next after approval: write `docs/plans/03-control-api.md` and stop for plan approval ([D046](wiki/decisions.md#d046)).
 The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
 
 ## Before implementation
