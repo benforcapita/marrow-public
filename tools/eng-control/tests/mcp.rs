@@ -46,6 +46,15 @@ fn mcp_initialize_lists_tools_dispatches_calls_and_maps_errors()
     assert!(!tools.iter().any(|t| t["name"] == "eng_new"));
     assert!(!tools.iter().any(|t| t["name"] == "eng_brick_new"));
     assert!(!tools.iter().any(|t| t["name"] == "eng_serve"));
+    // Finding 03: live MCP advertises the 10000-frame cap on eng_run.frames.
+    let eng_run = tools
+        .iter()
+        .find(|t| t["name"] == "eng_run")
+        .ok_or("missing eng_run tool")?;
+    assert_eq!(
+        eng_run["inputSchema"]["properties"]["frames"]["maximum"],
+        eng_control::session::MAX_STEP_FRAMES
+    );
 
     assert_eq!(lines[4]["result"]["isError"], false);
     assert_eq!(lines[4]["result"]["structuredContent"]["state"], "paused");

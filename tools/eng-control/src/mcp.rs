@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::dispatch::{Request, dispatch_offline};
 use crate::error::EngineError;
-use crate::schema::{command_input_schema, command_specs};
+use crate::schema::{command_input_schema_for_mode, command_specs};
 use crate::session::SessionHandle;
 
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
@@ -40,7 +40,7 @@ fn tool_definitions(session: Option<&SessionHandle>) -> Vec<Value> {
             json!({
                 "name": mcp_tool_name(spec.name),
                 "description": spec.description,
-                "inputSchema": command_input_schema(spec.name),
+                "inputSchema": command_input_schema_for_mode(spec.name, session.is_some()),
             })
         })
         .collect()

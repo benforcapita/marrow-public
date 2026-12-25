@@ -221,3 +221,27 @@ fn scaffolded_brick_stub_compiles_against_eng_brick() -> Result<(), Box<dyn std:
     let _ = fs::remove_dir_all(&root);
     Ok(())
 }
+
+#[test]
+fn project_schema_includes_commands_field_types_and_controls()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = temp_dir("schema-project-contract");
+    let _ = project::new_project(&root, "fresh")?;
+    let payload = dispatch_offline(&Request::new(
+        "schema",
+        json!({ "target": "project", "path": root.display().to_string() }),
+    ))?;
+    assert_eq!(payload["target"], "project");
+    assert_eq!(
+        payload["field_types"],
+        json!(["bool", "i64", "u64", "f32", "string", "entity"])
+    );
+    assert!(
+        payload["commands"]
+            .as_array()
+            .is_some_and(|cmds| cmds.iter().any(|c| c["name"] == "schema"))
+    );
+    assert_eq!(payload["controls"], json!([]));
+    let _ = fs::remove_dir_all(&root);
+    Ok(())
+}

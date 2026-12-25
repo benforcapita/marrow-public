@@ -401,3 +401,42 @@ fn pause_happens_only_between_complete_ticks_and_failed_runtime_transitions_stat
     failing.shutdown()?;
     Ok(())
 }
+
+#[test]
+fn session_schema_includes_commands_and_field_types_and_step_rejects_null_frames()
+-> Result<(), Box<dyn std::error::Error>> {
+    let session = SessionHandle::start_empty()?;
+
+    // Finding 01: session schema includes commands, field_types, and controls.
+    let schema = session.dispatch(&Request::new("schema", json!({ "target": "session" })))?;
+    assert_eq!(schema["target"], "session");
+    assert_eq!(
+        schema["field_types"],
+        json!(["bool", "i64", "u64", "f32", "string", "entity"])
+    );
+    let commands = schema["commands"]
+        .as_array()
+        .ok_or("session schema missing commands")?;
+    let run_spec = commands
+        .iter()
+        .find(|c| c["name"] == "run")
+        .ok_or("session schema missing run command")?;
+    assert_eq!(
+        run_spec["input_schema"]["properties"]["frames"]["maximum"],
+        eng_control::session::MAX_STEP_FRAMES
+    );
+    assert_eq!(schema["controls"], json!([]));
+
+    // Finding 02: explicit `frames: null` is rejected with -32602 and leaves tick at 0.
+    let err = session
+        .dispatch(&Request::new("step", json!({ "frames": null })))
+        .err()
+        .ok_or("step with frames: null should fail")?;
+    assert_eq!(err.code, "step.invalid_frames");
+    assert_eq!(err.jsonrpc_code(), -32602);
+    let st = session.dispatch(&Request::new("status", json!({})))?;
+    assert_eq!(st["tick"], 0);
+
+    session.shutdown()?;
+    Ok(())
+}

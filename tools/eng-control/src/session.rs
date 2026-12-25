@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 
 use crate::codec;
 use crate::dispatch::{
-    Request, dispatch_offline, expect_object, optional_str, reject_unknown_keys, required_str,
+    Request, dispatch_offline, expect_object, missing_run_frames_error, optional_str,
+    reject_unknown_keys, required_str,
 };
 use crate::error::EngineError;
 use crate::schema::{self, ControlInfo, field_type_name};
@@ -361,7 +362,7 @@ fn handle_step(
     let obj = expect_object(params, "step.invalid_frames", hint)?;
     reject_unknown_keys(obj, &["frames"], "step.invalid_frames", hint)?;
     let frames = match obj.get("frames") {
-        None | Some(Value::Null) => 1,
+        None => 1,
         Some(v) => match v.as_u64() {
             Some(n) if (1..=MAX_STEP_FRAMES).contains(&n) => n,
             _ => {
@@ -396,11 +397,15 @@ fn handle_run(
             hint,
         ));
     }
-    let frames = obj
-        .get("frames")
-        .and_then(Value::as_u64)
-        .filter(|&n| n <= MAX_STEP_FRAMES)
-        .ok_or_else(|| EngineError::usage("run.invalid_frames", "Invalid frames value.", hint))?;
+    let frames = match obj.get("frames") {
+        None => return Err(missing_run_frames_error()),
+        Some(v) => v
+            .as_u64()
+            .filter(|&n| n <= MAX_STEP_FRAMES)
+            .ok_or_else(|| {
+                EngineError::usage("run.invalid_frames", "Invalid frames value.", hint)
+            })?,
+    };
     let (ran, tick) = run_bounded_ticks(runtime, state, last_error, frames, rx, deferred)?;
     Ok(json!({ "frames": ran, "tick": tick }))
 }

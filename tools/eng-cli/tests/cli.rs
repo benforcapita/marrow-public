@@ -194,3 +194,41 @@ fn eng_serve_listen_port_zero_prints_address_and_cli_connects_to_it()
     let _ = fs::remove_dir_all(&empty_dir);
     Ok(())
 }
+
+#[test]
+fn cli_missing_option_values_use_command_domain_codes_and_missing_frames_matches_jsonrpc()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Finding 05: missing option values use their command domain code, not project.invalid_args.
+    for (args, expected_code) in [
+        (&["serve", "--listen"][..], "serve.invalid_args"),
+        (&["step", "--frames"][..], "step.invalid_frames"),
+        (&["schema", "--target"][..], "schema.invalid_target"),
+    ] {
+        let out = eng(args)?;
+        assert_eq!(out.status.code(), Some(2), "args={args:?}");
+        assert!(out.stdout.is_empty(), "args={args:?}");
+        let err: Value = serde_json::from_slice(&out.stderr)?;
+        assert_eq!(err["code"], expected_code, "args={args:?}");
+    }
+
+    // Finding 06: missing headless frame count produces identical EngineError across CLI and live JSON-RPC.
+    let cli_out = eng(&["run", "--headless"])?;
+    assert_eq!(cli_out.status.code(), Some(2));
+    assert!(cli_out.stdout.is_empty());
+    let cli_err: Value = serde_json::from_slice(&cli_out.stderr)?;
+
+    let session = eng_control::SessionHandle::start_empty()?;
+    let rpc_input =
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"run\",\"params\":{\"headless\":true}}\n";
+    let mut rpc_output = Vec::new();
+    eng_control::jsonrpc::serve_reader_writer(
+        Some(&session),
+        std::io::Cursor::new(rpc_input),
+        &mut rpc_output,
+        true,
+    )?;
+    let rpc_resp: Value = serde_json::from_slice(&rpc_output)?;
+    assert_eq!(rpc_resp["error"]["code"], -32602);
+    assert_eq!(rpc_resp["error"]["data"], cli_err);
+    Ok(())
+}

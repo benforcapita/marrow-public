@@ -65,6 +65,19 @@ fn process_line(session: Option<&SessionHandle>, line: &str) -> (Option<Value>, 
         );
     };
     let id = obj.get("id").cloned();
+    if let Some(ref req_id) = id
+        && !(req_id.is_string() || req_id.is_number() || req_id.is_null())
+    {
+        let engine_err = EngineError::usage(
+            "rpc.invalid_request",
+            "JSON-RPC request \"id\" must be a string, number, or null.",
+            "Set \"id\" to a JSON string, number, or null, or omit it for a notification.",
+        );
+        return (
+            Some(error_response(Value::Null, -32600, &engine_err)),
+            false,
+        );
+    }
     if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
         let engine_err = EngineError::usage(
             "rpc.invalid_request",

@@ -165,3 +165,36 @@ fn tcp_client_disconnect_preserves_session_and_queued_controls()
     );
     Ok(())
 }
+
+#[test]
+fn jsonrpc_rejects_boolean_request_id_and_null_step_frames()
+-> Result<(), Box<dyn std::error::Error>> {
+    let session = SessionHandle::start_empty()?;
+    let input = concat!(
+        "{\"jsonrpc\":\"2.0\",\"id\":true,\"method\":\"status\",\"params\":{}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":\"str-1\",\"method\":\"status\",\"params\":{}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"step\",\"params\":{\"frames\":null}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"status\",\"params\":{}}\n",
+    );
+    let mut output = Vec::new();
+    jsonrpc::serve_reader_writer(Some(&session), Cursor::new(input), &mut output, true)?;
+    let lines: Vec<Value> = String::from_utf8(output)?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    assert_eq!(lines.len(), 4);
+
+    // Finding 04: boolean id returns -32600 with id: null; string id succeeds.
+    assert_eq!(lines[0]["id"], Value::Null);
+    assert_eq!(lines[0]["error"]["code"], -32600);
+    assert_eq!(lines[0]["error"]["data"]["code"], "rpc.invalid_request");
+    assert_eq!(lines[1]["id"], "str-1");
+    assert_eq!(lines[1]["result"]["tick"], 0);
+
+    // Finding 02: step with frames: null returns -32602 and leaves tick at 0.
+    assert_eq!(lines[2]["id"], 2);
+    assert_eq!(lines[2]["error"]["code"], -32602);
+    assert_eq!(lines[2]["error"]["data"]["code"], "step.invalid_frames");
+    assert_eq!(lines[3]["result"]["tick"], 0);
+    Ok(())
+}

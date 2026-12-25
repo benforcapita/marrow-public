@@ -161,6 +161,10 @@ pub fn command_specs() -> &'static [CommandSpec] {
 }
 
 pub fn command_input_schema(name: &str) -> Value {
+    command_input_schema_for_mode(name, false)
+}
+
+pub fn command_input_schema_for_mode(name: &str, live: bool) -> Value {
     match name {
         "new" => json!({
             "type": "object",
@@ -196,19 +200,31 @@ pub fn command_input_schema(name: &str) -> Value {
                 "path": { "type": "string" }
             }
         }),
-        "run" => json!({
-            "type": "object",
-            "required": ["headless", "frames"],
-            "additionalProperties": false,
-            "properties": {
-                "headless": { "const": true },
-                "frames": {
+        "run" => {
+            let frames = if live {
+                json!({
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": crate::session::MAX_STEP_FRAMES,
+                    "description": "Number of ticks to run (live sessions cap each call at 10000 frames)."
+                })
+            } else {
+                json!({
                     "type": "integer",
                     "minimum": 0,
                     "description": "Number of ticks to run (live sessions cap each call at 10000 frames)."
+                })
+            };
+            json!({
+                "type": "object",
+                "required": ["headless", "frames"],
+                "additionalProperties": false,
+                "properties": {
+                    "headless": { "const": true },
+                    "frames": frames
                 }
-            }
-        }),
+            })
+        }
         "step" => json!({
             "type": "object",
             "additionalProperties": false,
@@ -255,32 +271,35 @@ pub fn command_input_schema(name: &str) -> Value {
     }
 }
 
+const FIELD_TYPES: &[&str] = &["bool", "i64", "u64", "f32", "string", "entity"];
+
+fn commands_payload(live: bool) -> Vec<Value> {
+    COMMANDS
+        .iter()
+        .map(|spec| {
+            json!({
+                "name": spec.name,
+                "scope": spec.scope,
+                "valid_states": spec.valid_states,
+                "effect": spec.effect,
+                "description": spec.description,
+                "input_schema": command_input_schema_for_mode(spec.name, live),
+            })
+        })
+        .collect()
+}
+
 pub fn describe(
     target: &str,
     path: Option<&Path>,
     live_controls: Option<&[ControlInfo]>,
 ) -> Result<Value, EngineError> {
     match target {
-        "commands" => {
-            let commands: Vec<Value> = COMMANDS
-                .iter()
-                .map(|spec| {
-                    json!({
-                        "name": spec.name,
-                        "scope": spec.scope,
-                        "valid_states": spec.valid_states,
-                        "effect": spec.effect,
-                        "description": spec.description,
-                        "input_schema": command_input_schema(spec.name),
-                    })
-                })
-                .collect();
-            Ok(json!({
-                "target": "commands",
-                "field_types": ["bool", "i64", "u64", "f32", "string", "entity"],
-                "commands": commands,
-            }))
-        }
+        "commands" => Ok(json!({
+            "target": "commands",
+            "field_types": FIELD_TYPES,
+            "commands": commands_payload(live_controls.is_some()),
+        })),
         "project" => {
             let root = path.unwrap_or_else(|| Path::new("."));
             let game = project::load_game(root)?;
@@ -324,12 +343,16 @@ pub fn describe(
             controls.sort_by(|a, b| a.address.cmp(&b.address));
             Ok(json!({
                 "target": "project",
+                "field_types": FIELD_TYPES,
+                "commands": commands_payload(live_controls.is_some()),
                 "controls": controls,
             }))
         }
         "session" => match live_controls {
             Some(controls) => Ok(json!({
                 "target": "session",
+                "field_types": FIELD_TYPES,
+                "commands": commands_payload(true),
                 "controls": controls,
             })),
             None => Err(EngineError::session_state(

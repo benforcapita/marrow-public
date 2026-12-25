@@ -22,6 +22,14 @@ impl Request {
     }
 }
 
+pub(crate) fn missing_run_frames_error() -> EngineError {
+    EngineError::usage(
+        "run.invalid_frames",
+        "Missing frame count",
+        "Pass --frames with a non-negative integer.",
+    )
+}
+
 pub(crate) fn expect_object<'a>(
     params: &'a Value,
     code: &str,
@@ -187,13 +195,7 @@ pub fn dispatch_offline(request: &Request) -> Result<Value, EngineError> {
                         ),
                     ));
                 }
-                None => {
-                    return Err(EngineError::usage(
-                        "run.invalid_frames",
-                        "Missing frame count",
-                        "Pass --frames with a non-negative integer.",
-                    ));
-                }
+                None => return Err(missing_run_frames_error()),
             };
             let report = RuntimeBuilder::new()
                 .initialize()

@@ -38,12 +38,16 @@ fn parse_frames(value: Option<OsString>) -> Result<u64, EngineError> {
     ))
 }
 
-fn next_str(args: &mut impl Iterator<Item = OsString>, flag: &str) -> Result<String, EngineError> {
+fn next_str(
+    args: &mut impl Iterator<Item = OsString>,
+    code: &str,
+    flag: &str,
+) -> Result<String, EngineError> {
     args.next()
         .and_then(|v| v.into_string().ok())
         .ok_or_else(|| {
             EngineError::usage(
-                "project.invalid_args",
+                code,
                 format!("Missing value for {flag}."),
                 format!("Pass a valid UTF-8 value after {flag}."),
             )
@@ -79,17 +83,11 @@ fn parse_run(mut args: impl Iterator<Item = OsString>) -> Result<Request, Engine
     if !headless {
         return Err(run_usage());
     }
-    let frames = frames.ok_or_else(|| {
-        EngineError::usage(
-            "run.invalid_frames",
-            "Missing frame count",
-            "Pass --frames with a non-negative integer.",
-        )
-    })?;
-    Ok(Request::new(
-        "run",
-        json!({ "headless": true, "frames": frames }),
-    ))
+    let mut params = json!({ "headless": true });
+    if let Some(n) = frames {
+        params["frames"] = json!(n);
+    }
+    Ok(Request::new("run", params))
 }
 
 fn parse_new(mut args: impl Iterator<Item = OsString>) -> Result<Request, EngineError> {
@@ -97,7 +95,9 @@ fn parse_new(mut args: impl Iterator<Item = OsString>) -> Result<Request, Engine
     let mut name: Option<String> = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
-            Some("--name") if name.is_none() => name = Some(next_str(&mut args, "--name")?),
+            Some("--name") if name.is_none() => {
+                name = Some(next_str(&mut args, "project.invalid_args", "--name")?);
+            }
             Some(other) if !other.starts_with('-') && path.is_none() => path = Some(other.into()),
             _ => {
                 return Err(EngineError::usage(
@@ -132,8 +132,12 @@ fn parse_brick(mut args: impl Iterator<Item = OsString>) -> Result<Request, Engi
             let mut provides: Vec<String> = Vec::new();
             while let Some(arg) = args.next() {
                 match arg.to_str() {
-                    Some("--path") if path.is_none() => path = Some(next_str(&mut args, "--path")?),
-                    Some("--provides") => provides.push(next_str(&mut args, "--provides")?),
+                    Some("--path") if path.is_none() => {
+                        path = Some(next_str(&mut args, "project.invalid_args", "--path")?);
+                    }
+                    Some("--provides") => {
+                        provides.push(next_str(&mut args, "project.invalid_args", "--provides")?);
+                    }
                     Some(other) if !other.starts_with('-') && name.is_none() => {
                         name = Some(other.into());
                     }
@@ -175,7 +179,9 @@ fn parse_path_only(
     let mut path: Option<String> = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
-            Some("--path") if path.is_none() => path = Some(next_str(&mut args, "--path")?),
+            Some("--path") if path.is_none() => {
+                path = Some(next_str(&mut args, "project.invalid_args", "--path")?);
+            }
             _ => {
                 return Err(EngineError::usage(
                     "project.invalid_args",
@@ -199,11 +205,13 @@ fn parse_schema(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, E
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--target") if target.is_none() => {
-                target = Some(next_str(&mut args, "--target")?);
+                target = Some(next_str(&mut args, "schema.invalid_target", "--target")?);
             }
-            Some("--path") if path.is_none() => path = Some(next_str(&mut args, "--path")?),
+            Some("--path") if path.is_none() => {
+                path = Some(next_str(&mut args, "schema.invalid_target", "--path")?);
+            }
             Some("--connect") if connect.is_none() => {
-                connect = Some(next_str(&mut args, "--connect")?);
+                connect = Some(next_str(&mut args, "schema.invalid_target", "--connect")?);
             }
             _ => {
                 return Err(EngineError::usage(
@@ -236,11 +244,11 @@ fn parse_ctl(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, Engi
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--tick") if tick.is_none() => {
-                let raw = next_str(&mut args, "--tick")?;
+                let raw = next_str(&mut args, "control.invalid_params", "--tick")?;
                 tick = Some(parse_u64_flag(&raw, "control.invalid_params", "--tick")?);
             }
             Some("--params") if params_json.is_none() => {
-                let raw = next_str(&mut args, "--params")?;
+                let raw = next_str(&mut args, "control.invalid_params", "--params")?;
                 let parsed: Value = serde_json::from_str(&raw).map_err(|err| {
                     EngineError::usage(
                         "control.invalid_params",
@@ -251,7 +259,7 @@ fn parse_ctl(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, Engi
                 params_json = Some(parsed);
             }
             Some("--connect") if connect.is_none() => {
-                connect = Some(next_str(&mut args, "--connect")?);
+                connect = Some(next_str(&mut args, "control.invalid_params", "--connect")?);
             }
             Some(other) if !other.starts_with('-') && address.is_none() => {
                 address = Some(other.into());
@@ -288,13 +296,15 @@ fn parse_inspect(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, 
     let mut connect: Option<String> = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
-            Some("--kind") if kind.is_none() => kind = Some(next_str(&mut args, "--kind")?),
+            Some("--kind") if kind.is_none() => {
+                kind = Some(next_str(&mut args, "inspect.invalid_args", "--kind")?);
+            }
             Some("--entity") if entity.is_none() => {
-                let raw = next_str(&mut args, "--entity")?;
+                let raw = next_str(&mut args, "inspect.invalid_args", "--entity")?;
                 entity = Some(parse_u64_flag(&raw, "inspect.invalid_args", "--entity")?);
             }
             Some("--connect") if connect.is_none() => {
-                connect = Some(next_str(&mut args, "--connect")?);
+                connect = Some(next_str(&mut args, "inspect.invalid_args", "--connect")?);
             }
             _ => {
                 return Err(EngineError::usage(
@@ -325,11 +335,11 @@ fn parse_step(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, Eng
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--frames") if frames.is_none() => {
-                let raw = next_str(&mut args, "--frames")?;
+                let raw = next_str(&mut args, "step.invalid_frames", "--frames")?;
                 frames = Some(parse_u64_flag(&raw, "step.invalid_frames", "--frames")?);
             }
             Some("--connect") if connect.is_none() => {
-                connect = Some(next_str(&mut args, "--connect")?);
+                connect = Some(next_str(&mut args, "step.invalid_frames", "--connect")?);
             }
             _ => {
                 return Err(EngineError::usage(
@@ -359,7 +369,8 @@ fn parse_connect_only(
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--connect") if connect.is_none() => {
-                connect = Some(next_str(&mut args, "--connect")?);
+                let code = format!("{command}.invalid_args");
+                connect = Some(next_str(&mut args, &code, "--connect")?);
             }
             _ => {
                 return Err(EngineError::usage(
@@ -394,7 +405,7 @@ fn parse_serve(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, En
             Some("--stdio") if !stdio => stdio = true,
             Some("--mcp") if !mcp_mode => mcp_mode = true,
             Some("--listen") if listen.is_none() => {
-                listen = Some(next_str(&mut args, "--listen")?);
+                listen = Some(next_str(&mut args, "serve.invalid_args", "--listen")?);
             }
             _ => {
                 return Err(EngineError::usage(
