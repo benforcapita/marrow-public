@@ -137,7 +137,60 @@ fn eng_serve_stdio_works_and_rejects_brick_selecting_projects()
     let err: Value = serde_json::from_slice(&refused.stderr)?;
     assert_eq!(err["code"], "serve.unsupported_game");
 
+    let refused_mcp = Command::new(env!("CARGO_BIN_EXE_eng"))
+        .args(["serve", "--mcp"])
+        .current_dir(&project_dir)
+        .output()?;
+    assert_eq!(refused_mcp.status.code(), Some(1));
+    assert!(refused_mcp.stdout.is_empty());
+    let mcp_err: Value = serde_json::from_slice(&refused_mcp.stderr)?;
+    assert_eq!(mcp_err["code"], "serve.unsupported_game");
+
     let _ = fs::remove_dir_all(&empty_dir);
     let _ = fs::remove_dir_all(&project_dir);
+    Ok(())
+}
+
+#[test]
+fn eng_serve_listen_port_zero_prints_address_and_cli_connects_to_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::io::{BufRead, BufReader};
+
+    let empty_dir = temp_dir("serve-tcp-zero");
+    fs::create_dir_all(&empty_dir)?;
+
+    let mut server = Command::new(env!("CARGO_BIN_EXE_eng"))
+        .args(["serve", "--listen", "127.0.0.1:0"])
+        .current_dir(&empty_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+
+    let stderr = server.stderr.take().ok_or("missing stderr")?;
+    let mut err_reader = BufReader::new(stderr);
+    let mut line = String::new();
+    err_reader.read_line(&mut line)?;
+    let info: Value = serde_json::from_str(line.trim())?;
+    let addr = info["listening"]
+        .as_str()
+        .ok_or("missing listening address")?
+        .to_owned();
+    assert!(
+        !addr.ends_with(":0"),
+        "expected bound ephemeral port: {addr}"
+    );
+
+    let status = eng(&["status", "--connect", &addr])?;
+    assert!(status.status.success(), "{status:?}");
+    let status_json: Value = serde_json::from_slice(&status.stdout)?;
+    assert_eq!(status_json["state"], "paused");
+
+    let shutdown = eng(&["shutdown", "--connect", &addr])?;
+    assert!(shutdown.status.success(), "{shutdown:?}");
+    let exit = server.wait()?;
+    assert!(exit.success());
+
+    let _ = fs::remove_dir_all(&empty_dir);
     Ok(())
 }

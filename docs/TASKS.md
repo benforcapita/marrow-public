@@ -22,7 +22,7 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#13-day
 
 **Pick up here:**
 
-**Step 03:** [LLD 03: Control API and CLI](lld/03-control-api.md) is approved ([D056](wiki/decisions.md#d056)). The implementation plan ([Plan 03](plans/03-control-api.md)) is drafted and awaiting Ben's approval before implementation ([D046](wiki/decisions.md#d046)).
+**Step 03:** [LLD 03: Control API and CLI](lld/03-control-api.md) and [Plan 03](plans/03-control-api.md) are implemented across the 3-PR stack (`eng-control` + CLI, live session + host-only `inspect` + JSON-RPC `eng serve`, MCP + testing-suite parity) and awaiting Ben's review ([D046](wiki/decisions.md#d046), [D056](wiki/decisions.md#d056)).
 The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
 
 ## Before implementation
@@ -77,9 +77,9 @@ Needs: 01.
 
 Needs: 01, 02. Establish this interface before visual work.
 
-- [ ] Route `eng` and `eng serve` through one `eng-control` command set with JSON-RPC and MCP adapters.
-- [ ] Support project and brick scaffolding, listing, `schema`, `check`, `run`, `inspect`, `ctl`, live edits and single stepping.
-- [ ] Discover and call the test control through all three interfaces. Compare results and invalid-parameter diagnostics.
+- [x] Route `eng` and `eng serve` through one `eng-control` command set with JSON-RPC and MCP adapters.
+- [x] Support project and brick scaffolding, listing, `schema`, `check`, `run`, `inspect`, `ctl`, live edits and single stepping.
+- [x] Discover and call the test control through all three interfaces. Compare results and invalid-parameter diagnostics.
 
 ### 04. [System graph](lld/04-system-graph.md)
 

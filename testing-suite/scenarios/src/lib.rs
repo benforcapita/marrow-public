@@ -117,6 +117,12 @@ fn link_game(
     Ok((linked, environment))
 }
 
+/// Initializes the standard fight game as a `LinkedRuntime` for host control
+/// and inspection tests.
+pub fn linked_fight() -> Result<LinkedRuntime, String> {
+    Ok(game(GAME, Ok)?.runtime)
+}
+
 fn game(
     toml: &str,
     change: impl FnOnce(Vec<NativeBrick>) -> Result<Vec<NativeBrick>, String>,

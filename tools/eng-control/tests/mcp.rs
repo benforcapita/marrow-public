@@ -1,0 +1,72 @@
+use std::io::Cursor;
+
+use eng_control::{SessionHandle, mcp};
+use serde_json::Value;
+
+#[test]
+fn mcp_initialize_lists_tools_dispatches_calls_and_maps_errors()
+-> Result<(), Box<dyn std::error::Error>> {
+    let session = SessionHandle::start_empty()?;
+    let mut input: Vec<u8> = Vec::new();
+    input.extend_from_slice(b"\xff\xfe\n");
+    input.extend_from_slice(
+        concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"1.0\"}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":99}}\n",
+            "{\"jsonrpc\":\"1.0\",\"id\":99,\"method\":\"tools/call\",\"params\":{\"name\":\"eng_step\",\"arguments\":{\"frames\":1}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"eng_status\",\"arguments\":{}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"eng_step\",\"arguments\":{\"frames\":2}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"eng_ctl\",\"arguments\":{\"address\":\"missing/control\"}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"eng_no_such_tool\",\"arguments\":{}}}\n",
+        )
+        .as_bytes(),
+    );
+    let mut output = Vec::new();
+    mcp::serve_stdio(Some(&session), Cursor::new(input), &mut output)?;
+
+    let lines: Vec<Value> = String::from_utf8(output)?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    // Non-UTF8 yields -32700 and keeps serving; two notifications produce no response -> 8 responses total.
+    assert_eq!(lines.len(), 8);
+
+    assert_eq!(lines[0]["error"]["code"], -32700);
+    assert_eq!(lines[1]["result"]["protocolVersion"], "2024-11-05");
+    assert_eq!(lines[2]["error"]["code"], -32600);
+    let tools = lines[3]["result"]["tools"]
+        .as_array()
+        .ok_or("missing tools")?;
+    assert!(tools.iter().any(|t| t["name"] == "eng_ctl"));
+    assert!(tools.iter().any(|t| t["name"] == "eng_inspect"));
+    assert!(tools.iter().any(|t| t["name"] == "eng_schema"));
+    // Offline-only commands are excluded from a live MCP session's tool list.
+    assert!(!tools.iter().any(|t| t["name"] == "eng_new"));
+    assert!(!tools.iter().any(|t| t["name"] == "eng_brick_new"));
+    assert!(!tools.iter().any(|t| t["name"] == "eng_serve"));
+
+    assert_eq!(lines[4]["result"]["isError"], false);
+    assert_eq!(lines[4]["result"]["structuredContent"]["state"], "paused");
+    assert_eq!(lines[4]["result"]["structuredContent"]["tick"], 0);
+
+    assert_eq!(lines[5]["result"]["isError"], false);
+    assert_eq!(lines[5]["result"]["structuredContent"]["frames"], 2);
+
+    assert_eq!(lines[6]["result"]["isError"], true);
+    assert_eq!(
+        lines[6]["result"]["structuredContent"]["code"],
+        "control.unknown"
+    );
+    assert!(
+        lines[6]["result"]["structuredContent"]["hint"]
+            .as_str()
+            .is_some_and(|h| !h.is_empty())
+    );
+
+    // Unknown tool returns JSON-RPC Invalid Params (-32602).
+    assert_eq!(lines[7]["error"]["code"], -32602);
+    assert_eq!(lines[7]["error"]["data"]["code"], "command.unknown");
+    Ok(())
+}

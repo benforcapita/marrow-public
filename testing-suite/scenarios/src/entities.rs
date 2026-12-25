@@ -1,8 +1,10 @@
 //! The entities of the test game. Each holds its own values, subscribes to what
 //! the bricks announce and changes nothing but itself.
 
+use std::collections::BTreeMap;
+
 use eng_brick::LinkedGame;
-use eng_core::{Entity, Kind, Me, SystemError, event};
+use eng_core::{Entity, InspectValue, Kind, Me, SystemError, event};
 use testing_checker::{self as checker, Census, Counted, Here, Roll};
 use testing_collision::{self as collision, Body, Hit, Locate};
 use testing_environment::{Environment, Event as Label, What};
@@ -222,6 +224,12 @@ pub fn define(game: &mut LinkedGame, environment: &Environment) {
                 health: due.health,
                 log,
             })
+            .inspect_with(|enemy| {
+                BTreeMap::from([
+                    ("health".into(), InspectValue::I64(enemy.health)),
+                    ("place".into(), InspectValue::U64(enemy.place)),
+                ])
+            })
             .on(Enemy::locate)
             .on(Enemy::show)
             .on(Enemy::hit)
@@ -245,6 +253,7 @@ pub fn define(game: &mut LinkedGame, environment: &Environment) {
             score: 0,
             log: *environment,
         })
+        .inspect_with(|board| BTreeMap::from([("score".into(), InspectValue::U64(board.score))]))
         .on(Board::count);
     });
 }

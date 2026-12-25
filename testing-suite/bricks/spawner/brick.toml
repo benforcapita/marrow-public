@@ -1,5 +1,10 @@
 name = "spawner"
 version = "1.0.0"
+provides = ["spawning"]
+
+[capabilities.spawning]
+events = ["Due"]
+controls = ["spawn"]
 
 [events.Cast]
 
@@ -19,3 +24,8 @@ sends = ["spawner/Cast"]
 phase = "simulate"
 receives = ["spawner/Casted"]
 sends = ["spawner/Due"]
+
+[controls.spawn]
+effect = "write"
+event = "Due"
+params = { place = "u64", health = "i64" }

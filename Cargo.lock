@@ -839,7 +839,10 @@ name = "testing-suite"
 version = "0.1.0"
 dependencies = [
  "eng-brick",
+ "eng-cli",
+ "eng-control",
  "eng-core",
+ "serde_json",
  "testing-checker",
  "testing-collision",
  "testing-environment",

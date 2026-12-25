@@ -2,7 +2,7 @@ use std::fmt;
 
 use eng_brick::{ControlError, ManifestError};
 use eng_core::RuntimeError;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Transport-independent error category used to map [`EngineError`] onto CLI
 /// exit codes and JSON-RPC error codes without losing structured fields.
@@ -17,7 +17,7 @@ pub enum ErrorClass {
 
 /// Optional source/runtime context attached to an [`EngineError`], boxed so
 /// `Result<_, EngineError>` stays small on the happy path.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
@@ -96,6 +96,18 @@ impl EngineError {
 
     pub fn with_file(mut self, file: impl Into<String>) -> Self {
         self.detail_mut().file = Some(file.into());
+        self
+    }
+
+    pub fn with_line(mut self, line: u32) -> Self {
+        self.detail_mut().line = Some(line);
+        self
+    }
+
+    pub fn with_detail(mut self, detail: ErrorDetail) -> Self {
+        if detail != ErrorDetail::default() {
+            self.detail = Some(Box::new(detail));
+        }
         self
     }
 

@@ -15,5 +15,10 @@ testing-screen = { path = "../bricks/screen" }
 testing-spawner = { path = "../bricks/spawner" }
 testing-weapon = { path = "../bricks/weapon" }
 
+[dev-dependencies]
+eng-cli = { path = "../../tools/eng-cli" }
+eng-control = { path = "../../tools/eng-control" }
+serde_json = "1"
+
 [lints]
 workspace = true

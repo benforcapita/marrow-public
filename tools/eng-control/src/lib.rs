@@ -6,6 +6,7 @@ pub mod codec;
 pub mod dispatch;
 pub mod error;
 pub mod jsonrpc;
+pub mod mcp;
 pub mod project;
 pub mod schema;
 pub mod session;

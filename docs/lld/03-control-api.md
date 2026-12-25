@@ -10,12 +10,12 @@
 | Part | State |
 | --- | --- |
 | [Open decisions for Ben](#open-decisions-for-ben) | Approved ([D056](../wiki/decisions.md#d056)) |
-| [Architecture and boundaries](#architecture-and-boundaries) | Approved |
-| [Session states and command set](#command-set) | Approved |
-| [Inspection without breaking D041](#inspection) | Approved (Q1 Option B) |
-| [Live edit flow, pause/step and disconnects](#live-edit-flow-and-ordering) | Approved (Q3) |
-| [Unified error model and transport mapping](#error-model-and-transport-mapping) | Approved |
-| [Testing suite parity and invariant proofs](#verification-and-proof) | Approved |
+| [Architecture and boundaries](#architecture-and-boundaries) | Implemented |
+| [Session states and command set](#command-set) | Implemented |
+| [Inspection without breaking D041](#inspection) | Implemented (Q1 Option B) |
+| [Live edit flow, pause/step and disconnects](#live-edit-flow-and-ordering) | Implemented (Q3) |
+| [Unified error model and transport mapping](#error-model-and-transport-mapping) | Implemented |
+| [Testing suite parity and invariant proofs](#verification-and-proof) | Implemented |
 
 ## Boundary and scope
 

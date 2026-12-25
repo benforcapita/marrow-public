@@ -50,6 +50,7 @@ pub fn brick(environment: &Environment) -> Result<NativeBrick, ManifestError> {
         NativeBrick::new("spawner/brick.toml", include_str!("../brick.toml"), make)?
             .exports::<Cast>()
             .exports::<Casted>()
-            .exports::<Due>(),
+            .exports::<Due>()
+            .writes::<Due>("spawn"),
     )
 }
