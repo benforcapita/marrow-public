@@ -507,6 +507,27 @@ outside the finished kernel without weakening [D041](decisions.md#d041),
 | Ask before building: how does `inspect` read entity values without breaking D041 — host reads ECS directly in `eng-control`, or entity answers a query event? | Open in [LLD 03 Q1](../lld/03-control-api.md#q1-how-does-inspect-read-an-entitys-values-without-breaking-d041) and [open decisions](../README.md#decisions-for-ben). Recommended a narrow host-only snapshot hook on `Runtime`/`LinkedRuntime` (flagging the kernel-freeze exception), with event-driven query as the zero-kernel-edit alternative. |
 | Ask before building: what order do commands land in, and which transport comes first — CLI alone, or `serve` with JSON-RPC from the start? | Open in [LLD 03 Q2](../lld/03-control-api.md#q2-what-order-do-the-commands-land-in-and-which-transport-comes-first) and [open decisions](../README.md#decisions-for-ben). Recommended `eng-control` + CLI offline commands and `run` in PR 1, live session + JSON-RPC `eng serve` in PR 2, MCP + parity suite in PR 3. |
 | Ask before building: what does `pause`/`step` mean exactly — pause between ticks only, and is `draw` part of a paused session? | Open in [LLD 03 Q3](../lld/03-control-api.md#q3-what-does-pausestep-mean-exactly-and-is-draw-part-of-a-paused-session) and [open decisions](../README.md#decisions-for-ben). Recommended pausing strictly between ticks and allowing explicit read-only `draw` while paused ([D051](decisions.md#d051)). |
-| Follow [D046](decisions.md#d046): stop for LLD approval, then plan approval, and never merge without a yes | Ben merged [PR 27](https://github.com/benforcapita/marrow-engine/pull/27) on 2026-12-25, approving [LLD 03](../lld/03-control-api.md) with its Q1–Q3 recommendations ([D056](decisions.md#d056)), then merged [PR 28](https://github.com/benforcapita/marrow-engine/pull/28) approving [Plan 03](../plans/03-control-api.md) and directed implementing all three stacked PRs for review together (`eng-control` + CLI, live session + host-only `inspect` + JSON-RPC `eng serve`, MCP + testing-suite parity). [kernel.md](kernel.md) remains untouched. |
+| Follow [D046](decisions.md#d046): stop for LLD approval, then plan approval, and never merge without a yes | Ben merged [PR 27](https://github.com/benforcapita/marrow-engine/pull/27) on 2026-12-25, approving [LLD 03](../lld/03-control-api.md) with its Q1–Q3 recommendations ([D056](decisions.md#d056)), then merged [PR 28](https://github.com/benforcapita/marrow-engine/pull/28) approving [Plan 03](../plans/03-control-api.md) and merged the 3-PR stack ([PR 29](https://github.com/benforcapita/marrow-engine/pull/29), [PR 30](https://github.com/benforcapita/marrow-engine/pull/30), [PR 31](https://github.com/benforcapita/marrow-engine/pull/31)) after adversarial review fixes. [kernel.md](kernel.md) remains untouched. |
+
+**Next:** [system graph design](#16-system-graph-design).
+
+---
+
+## 16 System graph (design)
+
+**25 December 2026 | branch `docs/04-system-graph-lld` | main at 6de4f3f**
+
+**Question:** how does step 04 build a deterministic, read-only `eng graph`
+(`graph.json`, escaped `graph.html`, `graph.mmd`, and live `eng-control`
+queries) and track the seven planned MVP bricks without binaries, while
+enforcing zero `brick -> entity`, `brick -> brick`, or `brick -> control` edges
+and leaving [kernel.md](kernel.md) untouched?
+
+| Ben asked or directed | Outcome |
+| --- | --- |
+| Go ahead with step 04 following [D046](decisions.md#d046): draft revised LLD 04 (doc only, no code, no merging) and surface open decisions with recommendations | Drafted [LLD 04](../lld/04-system-graph.md), revised it to address QA Engineer's 8-point adversarial review (version-qualified event/control IDs, linked-fixture vs stock `eng serve` parity, normalized paths & live mismatch diagnostic, unified hyphenated `status` & `resolve()` guard, `Failed` state & error codes, SHA-256 & duplicate tie-break rules, declaration-only schedule provenance, and fixed `module:*` + default CLI `--out`), and updated [open decisions](../README.md#decisions-for-ben) and [TASKS.md](../TASKS.md#where-we-left-off); [kernel.md](kernel.md) untouched. |
+| Q1: Where does a brick's development `status` live (`planned`, `lld-written`, `in-progress`, `implemented`)? | Open in [LLD 04 Q1](../lld/04-system-graph.md#q1-where-does-a-bricks-development-status-live). Recommended an optional hyphenated `status` field in `brick.toml` (`BrickManifest`, defaulting to `"implemented"`) with `eng-brick::resolve()` rejecting selected `planned`/`lld-written` bricks (`brick.not_implemented`) when manifest-visible, and a sidecar status file as the zero-`eng-brick`-edit alternative. |
+| Q2: Where do the seven planned MVP brick manifests live? | Open in [LLD 04 Q2](../lld/04-system-graph.md#q2-where-do-the-seven-planned-mvp-brick-manifests-live). Recommended manifest-only `bricks/<name>/brick.toml` at repo root with no placeholder Cargo crates. |
+| Q3: How does `eng graph` read test evidence and detect staleness before step 12 (`eng test`)? | Open in [LLD 04 Q3](../lld/04-system-graph.md#q3-how-does-eng-graph-read-test-evidence-and-detect-staleness-before-step-12-eng-test). Recommended an optional deterministic JSON report (`.marrow/test-results.json` or `--test-results`) keyed by `(brick, version, manifest_sha256)`. |
 
 **Next:** [where we left off](../TASKS.md#where-we-left-off).

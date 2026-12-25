@@ -9,20 +9,22 @@ not claims about what works today.
 
 ## Where we left off
 
-**24 December 2026: step 02 is complete. A game starts from its `game.toml`, and the host can call controls without giving bricks access to entities or other bricks.**
-Update this section whenever work stops. The [trace](wiki/traceability.md#13-day-four-how-agents-build) has the reasoning and evidence.
+**25 December 2026: step 03 is complete and merged. `eng-control`, `eng` CLI, host-only `inspect`, JSON-RPC `eng serve`, and MCP share one command set with cross-adapter parity proofs.**
+Update this section whenever work stops. The [trace](wiki/traceability.md#16-system-graph-design) has the reasoning and evidence.
 
 | Part | State |
 | --- | --- |
 | Kernel (step 01) | Built: runtime, scheduler, ECS, events and errors. Bricks cannot reach entities or remember anything ([D041](wiki/decisions.md#d041), [D042](wiki/decisions.md#d042)) |
 | Brick system (step 02) | Built: manifests and resolution ([D038](wiki/decisions.md#d038)), native linking ([D044](wiki/decisions.md#d044)), and typed controls ([D045](wiki/decisions.md#d045)) |
-| Production bricks | None. Individual bricks are outside step 02 ([D033](wiki/decisions.md#d033)) |
-| [Testing suite](wiki/kernel.md#the-testing-suite) | Six test bricks, three kinds of entity and six scenarios, all passing. Run `cargo run -p testing-suite` |
-| Steps 03 to 15 | Not started. The kernel supports draw systems and host input for a tick, but there is no window, production renderer, device input or sound. |
+| Control API & CLI (step 03) | Built and merged ([D056](wiki/decisions.md#d056)): `eng-control`, `eng` CLI, host-only `inspect`, live session worker, JSON-RPC `eng serve`, MCP stdio adapter, and cross-adapter parity suite |
+| System graph (step 04) | [LLD 04](lld/04-system-graph.md) drafted and awaiting Ben's approval before writing Plan 04 ([D046](wiki/decisions.md#d046)) |
+| Production bricks | None. Seven planned MVP brick manifests land in step 04; individual bricks start in steps 07–11 ([D033](wiki/decisions.md#d033)) |
+| [Testing suite](wiki/kernel.md#the-testing-suite) | Six test bricks, three kinds of entity, six scenarios, and four-adapter control parity suite, all passing. Run `cargo run -p testing-suite` |
+| Steps 05 to 15 | Not started. The kernel supports draw systems and host input for a tick, but there is no window, production renderer, device input or sound. |
 
 **Pick up here:**
 
-**Step 03:** [LLD 03: Control API and CLI](lld/03-control-api.md) and [Plan 03](plans/03-control-api.md) are implemented across the 3-PR stack (`eng-control` + CLI, live session + host-only `inspect` + JSON-RPC `eng serve`, MCP + testing-suite parity) and awaiting Ben's review ([D046](wiki/decisions.md#d046), [D056](wiki/decisions.md#d056)).
+**Step 04:** Review and approve [LLD 04: System graph](lld/04-system-graph.md) and its three open decisions (Q1–Q3) in [open decisions](README.md#decisions-for-ben), then draft `docs/plans/04-system-graph.md` ([D046](wiki/decisions.md#d046)).
 The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
 
 ## Before implementation
@@ -86,7 +88,7 @@ Needs: 01, 02. Establish this interface before visual work.
 Needs: 02, 03.
 
 - [ ] Add planned manifests for the seven MVP bricks. Combine manifests, game selection and test status into nodes and edges.
-- [ ] Compare `eng graph` JSON with live output. Check read-only HTML and Mermaid show the same dependencies, capabilities, data access, controls, events and statuses.
+- [ ] Compare `eng graph` JSON with live output. Check read-only HTML and Mermaid show the same declared capabilities, ordering, controls, events and statuses.
 
 ## Second proof: see and reproduce a frame
 
