@@ -440,3 +440,59 @@ fn session_schema_includes_commands_and_field_types_and_step_rejects_null_frames
     session.shutdown()?;
     Ok(())
 }
+
+#[test]
+fn live_graph_works_in_paused_and_failed_states_and_rejects_out()
+-> Result<(), Box<dyn std::error::Error>> {
+    let empty_dir =
+        std::env::temp_dir().join(format!("marrow_session_graph_empty_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&empty_dir);
+    std::fs::create_dir_all(&empty_dir)?;
+
+    let session = SessionHandle::start(build_fixture_runtime(Some(1), false)?);
+
+    // Paused state: live graph returns runtime_only binding, entity:* nodes, and session.controls.
+    let paused_graph = session.dispatch(&Request::new(
+        "graph",
+        json!({ "path": empty_dir.display().to_string() }),
+    ))?;
+    assert_eq!(paused_graph["mode"], "live");
+    assert_eq!(paused_graph["session"]["state"], "paused");
+    assert_eq!(paused_graph["session"]["tick"], 0);
+    assert_eq!(paused_graph["session"]["binding"], "runtime_only");
+    let nodes = paused_graph["nodes"]
+        .as_array()
+        .ok_or("missing nodes array")?;
+    assert!(nodes.iter().any(|n| n["id"] == "entity:box"));
+    assert!(nodes.iter().any(|n| n["id"] == "entity:ghost"));
+    assert!(!nodes.iter().any(|n| n["kind"] == "control"));
+    let controls = paused_graph["session"]["controls"]
+        .as_array()
+        .ok_or("missing session.controls")?;
+    assert!(controls.iter().any(|c| c["address"] == "mover/push"));
+    assert!(controls.iter().any(|c| c["address"] == "cap:motion/push"));
+
+    // Live RPC strictly rejects `out`.
+    let out_err = session
+        .dispatch(&Request::new(
+            "graph",
+            json!({ "path": empty_dir.display().to_string(), "out": empty_dir.join("out").display().to_string() }),
+        ))
+        .err()
+        .ok_or("live graph with out must fail")?;
+    assert_eq!(out_err.code, "graph.invalid_args");
+    assert_eq!(out_err.jsonrpc_code(), -32602);
+
+    // Transition to Failed state on tick 1: `graph` MUST still succeed as a read-only query.
+    let _ = session.dispatch(&Request::new("step", json!({ "frames": 1 })));
+    let failed_graph = session.dispatch(&Request::new(
+        "graph",
+        json!({ "path": empty_dir.display().to_string() }),
+    ))?;
+    assert_eq!(failed_graph["mode"], "live");
+    assert_eq!(failed_graph["session"]["state"], "failed");
+
+    session.shutdown()?;
+    let _ = std::fs::remove_dir_all(&empty_dir);
+    Ok(())
+}

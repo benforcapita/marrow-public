@@ -9,7 +9,7 @@ not claims about what works today.
 
 ## Where we left off
 
-**25 December 2026: step 03 is complete and merged. `eng-control`, `eng` CLI, host-only `inspect`, JSON-RPC `eng serve`, and MCP share one command set with cross-adapter parity proofs.**
+**26 December 2026: step 04 is implemented across a 2-PR stack. `eng graph` builds deterministic `graph.json`, escaped read-only `graph.html`, and Mermaid `graph.mmd` offline or live across CLI, JSON-RPC `eng serve`, and MCP, with seven planned MVP brick manifests.**
 Update this section whenever work stops. The [trace](wiki/traceability.md#16-system-graph-design) has the reasoning and evidence.
 
 | Part | State |
@@ -17,14 +17,14 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#16-sys
 | Kernel (step 01) | Built: runtime, scheduler, ECS, events and errors. Bricks cannot reach entities or remember anything ([D041](wiki/decisions.md#d041), [D042](wiki/decisions.md#d042)) |
 | Brick system (step 02) | Built: manifests and resolution ([D038](wiki/decisions.md#d038)), native linking ([D044](wiki/decisions.md#d044)), and typed controls ([D045](wiki/decisions.md#d045)) |
 | Control API & CLI (step 03) | Built and merged ([D056](wiki/decisions.md#d056)): `eng-control`, `eng` CLI, host-only `inspect`, live session worker, JSON-RPC `eng serve`, MCP stdio adapter, and cross-adapter parity suite |
-| System graph (step 04) | [LLD 04](lld/04-system-graph.md) approved ([D057](wiki/decisions.md#d057)); [plan 04](plans/04-system-graph.md) drafted and awaiting Ben's approval before coding ([D046](wiki/decisions.md#d046)) |
-| Production bricks | None. Seven planned MVP brick manifests land in step 04; individual bricks start in steps 07–11 ([D033](wiki/decisions.md#d033)) |
-| [Testing suite](wiki/kernel.md#the-testing-suite) | Six test bricks, three kinds of entity, six scenarios, and four-adapter control parity suite, all passing. Run `cargo run -p testing-suite` |
+| System graph (step 04) | Built ([D057](wiki/decisions.md#d057)): `BrickStatus` + `resolve()` maturity guard, seven planned MVP brick manifests (`bricks/<name>/brick.toml`), pure-`std` SHA-256 + `test-results.json` staleness, `GraphModel`, JSON/HTML/Mermaid renderers, and `graph` command across CLI, JSON-RPC `eng serve`, and MCP with cross-adapter parity tests |
+| Production bricks | Seven manifest-only planned MVP bricks (`render-retro`, `input`, `audio`, `collision`, `hud`, `tween`, `debug`); individual brick implementations start in steps 07–11 ([D033](wiki/decisions.md#d033), [D057](wiki/decisions.md#d057)) |
+| [Testing suite](wiki/kernel.md#the-testing-suite) | Six test bricks, three kinds of entity, six scenarios, four-adapter control parity suite, and cross-adapter graph parity suite, all passing. Run `cargo run -p testing-suite` |
 | Steps 05 to 15 | Not started. The kernel supports draw systems and host input for a tick, but there is no window, production renderer, device input or sound. |
 
 **Pick up here:**
 
-**Step 04:** Review and approve [plan 04: System graph](plans/04-system-graph.md) ([D046](wiki/decisions.md#d046), [D057](wiki/decisions.md#d057)), then implement PR 1 (`eng-brick` status + seven planned manifests + `GraphModel` & renderers) and PR 2 (`graph` command across CLI, JSON-RPC, MCP + live parity).
+**Step 05:** Draft revised [LLD 05: Scenes, prefabs and reflection](lld/05-scenes.md) and settle the scene format and first sample decisions ([open decisions](README.md#decisions-for-ben)).
 The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
 
 ## Before implementation
@@ -87,8 +87,8 @@ Needs: 01, 02. Establish this interface before visual work.
 
 Needs: 02, 03.
 
-- [ ] Add planned manifests for the seven MVP bricks. Combine manifests, game selection and test status into nodes and edges.
-- [ ] Compare `eng graph` JSON with live output. Check read-only HTML and Mermaid show the same declared capabilities, ordering, controls, events and statuses.
+- [x] Add planned manifests for the seven MVP bricks. Combine manifests, game selection and test status into nodes and edges.
+- [x] Compare `eng graph` JSON with live output. Check read-only HTML and Mermaid show the same declared capabilities, ordering, controls, events and statuses.
 
 ## Second proof: see and reproduce a frame
 

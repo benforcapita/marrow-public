@@ -232,3 +232,215 @@ fn cli_missing_option_values_use_command_domain_codes_and_missing_frames_matches
     assert_eq!(rpc_resp["error"]["data"], cli_err);
     Ok(())
 }
+
+#[test]
+fn eng_graph_cli_offline_json_validation_and_connect_out() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::io::{BufRead, BufReader};
+
+    let dir = temp_dir("graph_cli");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir)?;
+    let project_dir = dir.join("proj");
+    fs::create_dir_all(project_dir.join("bricks/alpha"))?;
+    fs::write(
+        project_dir.join("bricks/alpha/brick.toml"),
+        "name = \"alpha\"\nversion = \"0.1.0\"\nstatus = \"planned\"\nprovides = [\"motion\"]\n[capabilities.motion]\nevents = [\"Tick\"]\n[events.Tick]\nfields = { n = \"u64\" }\n[systems.step]\nphase = \"simulate\"\nsends = [\"alpha/Tick\"]\n",
+    )?;
+    let proj_str = project_dir.display().to_string();
+
+    // 1. Offline --json prints GraphModel without writing files.
+    let json_out = eng(&["graph", "--path", &proj_str, "--json"])?;
+    assert!(json_out.status.success(), "{json_out:?}");
+    let model: Value = serde_json::from_slice(&json_out.stdout)?;
+    assert_eq!(model["mode"], "offline");
+    assert_eq!(model["schema_version"], 1);
+    assert!(!project_dir.join(".marrow/graph").exists());
+
+    // 2. Default offline writes graph.json, graph.html, graph.mmd to <path>/.marrow/graph.
+    let default_out = eng(&["graph", "--path", &proj_str])?;
+    assert!(default_out.status.success(), "{default_out:?}");
+    let summary: Value = serde_json::from_slice(&default_out.stdout)?;
+    assert_eq!(
+        summary["files"],
+        serde_json::json!(["graph.json", "graph.html", "graph.mmd"])
+    );
+    assert!(project_dir.join(".marrow/graph/graph.json").is_file());
+    assert!(project_dir.join(".marrow/graph/graph.html").is_file());
+    assert!(project_dir.join(".marrow/graph/graph.mmd").is_file());
+
+    // 3. Combining --json and --out fails with graph.invalid_args (exit 2, empty stdout).
+    let bad = eng(&[
+        "graph",
+        "--path",
+        &proj_str,
+        "--json",
+        "--out",
+        &dir.join("bad_out").display().to_string(),
+    ])?;
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(bad.stdout.is_empty());
+    let bad_err: Value = serde_json::from_slice(&bad.stderr)?;
+    assert_eq!(bad_err["code"], "graph.invalid_args");
+
+    // Missing-value flags must never swallow the next flag as a directory/path value.
+    for missing_val_args in [
+        &["graph", "--out", "--json"][..],
+        &["graph", "--path", "--json"][..],
+        &["graph", "--test-results", "--json"][..],
+        &["graph", "--connect", "--out"][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_eng"))
+            .args(missing_val_args)
+            .current_dir(&dir)
+            .output()?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {missing_val_args:?}: {out:?}"
+        );
+        assert!(
+            out.stdout.is_empty(),
+            "expected empty stdout for {missing_val_args:?}"
+        );
+        let err: Value = serde_json::from_slice(&out.stderr)?;
+        assert_eq!(err["code"], "graph.invalid_args");
+    }
+    assert!(
+        !dir.join("--json").exists(),
+        "missing-value flag must not create a `--json` directory"
+    );
+
+    // 4. --connect HOST:PORT --out DIR fetches live GraphModel and renders files client-locally.
+    let server_dir = dir.join("server_cwd");
+    fs::create_dir_all(&server_dir)?;
+    let mut server = Command::new(env!("CARGO_BIN_EXE_eng"))
+        .args(["serve", "--listen", "127.0.0.1:0"])
+        .current_dir(&server_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stderr = server.stderr.take().ok_or("missing stderr")?;
+    let mut err_reader = BufReader::new(stderr);
+    let mut line = String::new();
+    err_reader.read_line(&mut line)?;
+    let info: Value = serde_json::from_str(line.trim())?;
+    let addr = info["listening"]
+        .as_str()
+        .ok_or("missing listening address")?
+        .to_owned();
+
+    // Empty --out "" must fail with exit 2 graph.invalid_args (never write to cwd).
+    let empty_out = eng(&["graph", "--path", &proj_str, "--out", ""])?;
+    assert_eq!(empty_out.status.code(), Some(2));
+    assert!(empty_out.stdout.is_empty());
+    let empty_out_err: Value = serde_json::from_slice(&empty_out.stderr)?;
+    assert_eq!(empty_out_err["code"], "graph.invalid_args");
+
+    // Step the live session 3 frames, then verify stock `eng serve` `--connect --json`
+    // (without `--out`): mode, session.tick, binding, controls, and offline parity.
+    let step = eng(&["step", "--frames", "3", "--connect", &addr])?;
+    assert!(step.status.success(), "{step:?}");
+
+    let offline_json_out = eng(&["graph", "--path", &proj_str, "--json"])?;
+    assert!(offline_json_out.status.success(), "{offline_json_out:?}");
+    let offline_val: Value = serde_json::from_slice(&offline_json_out.stdout)?;
+
+    let live_json_out = eng(&["graph", "--path", &proj_str, "--connect", &addr, "--json"])?;
+    assert!(live_json_out.status.success(), "{live_json_out:?}");
+    let live_val: Value = serde_json::from_slice(&live_json_out.stdout)?;
+    assert_eq!(live_val["mode"], "live");
+    assert_eq!(live_val["session"]["state"], "paused");
+    assert_eq!(live_val["session"]["tick"], 3);
+    assert_eq!(live_val["session"]["binding"], "unverified");
+    assert_eq!(live_val["session"]["controls"], serde_json::json!([]));
+    assert_eq!(live_val["nodes"], offline_val["nodes"]);
+    assert_eq!(live_val["edges"], offline_val["edges"]);
+    assert_eq!(live_val["schedule"], offline_val["schedule"]);
+    assert_eq!(live_val["diagnostics"], offline_val["diagnostics"]);
+
+    let client_out = dir.join("client_out");
+    let remote_write = eng(&[
+        "graph",
+        "--connect",
+        &addr,
+        "--path",
+        &proj_str,
+        "--out",
+        &client_out.display().to_string(),
+    ])?;
+    assert!(remote_write.status.success(), "{remote_write:?}");
+    let remote_summary: Value = serde_json::from_slice(&remote_write.stdout)?;
+    assert_eq!(
+        remote_summary["files"],
+        serde_json::json!(["graph.json", "graph.html", "graph.mmd"])
+    );
+    let written_json: Value =
+        serde_json::from_str(&fs::read_to_string(client_out.join("graph.json"))?)?;
+    assert_eq!(written_json["mode"], "live");
+    assert_eq!(written_json["session"]["state"], "paused");
+    assert_eq!(written_json["session"]["tick"], 3);
+    assert!(client_out.join("graph.html").is_file());
+    assert!(client_out.join("graph.mmd").is_file());
+
+    let shutdown = eng(&["shutdown", "--connect", &addr])?;
+    assert!(shutdown.status.success(), "{shutdown:?}");
+    let exit = server.wait()?;
+    assert!(exit.success());
+
+    // Real subprocess transport test for `eng serve --mcp`:
+    // initialize -> tools/list -> tools/call eng_step -> tools/call eng_graph -> reject out.
+    let mut mcp_proc = Command::new(env!("CARGO_BIN_EXE_eng"))
+        .args(["serve", "--mcp"])
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    {
+        use std::io::Write;
+        let stdin = mcp_proc.stdin.as_mut().ok_or("missing mcp stdin")?;
+        let reqs = [
+            serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+            serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}),
+            serde_json::json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "eng_step", "arguments": {"frames": 2}}}),
+            serde_json::json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "eng_graph", "arguments": {"path": proj_str}}}),
+            serde_json::json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "eng_graph", "arguments": {"out": "/tmp/forbidden"}}}),
+        ];
+        for req in reqs {
+            writeln!(stdin, "{req}")?;
+        }
+        stdin.flush()?;
+    }
+    let mcp_out = mcp_proc.wait_with_output()?;
+    assert!(
+        mcp_out.status.success(),
+        "mcp stderr: {}",
+        String::from_utf8_lossy(&mcp_out.stderr)
+    );
+    let mcp_lines: Vec<Value> = String::from_utf8(mcp_out.stdout)?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    assert_eq!(mcp_lines.len(), 5);
+    assert!(
+        mcp_lines[1]["result"]["tools"]
+            .as_array()
+            .ok_or("tools array")?
+            .iter()
+            .any(|t| t["name"] == "eng_graph")
+    );
+    let mcp_graph = &mcp_lines[3]["result"]["structuredContent"];
+    assert_eq!(mcp_graph["mode"], "live");
+    assert_eq!(mcp_graph["session"]["state"], "paused");
+    assert_eq!(mcp_graph["session"]["tick"], 2);
+    assert_eq!(mcp_graph["nodes"], offline_val["nodes"]);
+    assert_eq!(mcp_lines[4]["result"]["isError"], true);
+    assert_eq!(
+        mcp_lines[4]["result"]["structuredContent"]["code"],
+        "graph.invalid_args"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

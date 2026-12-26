@@ -9,10 +9,11 @@ use serde_json::{Value, json};
 
 use crate::codec;
 use crate::dispatch::{
-    Request, dispatch_offline, expect_object, missing_run_frames_error, optional_str,
-    reject_unknown_keys, required_str,
+    Request, dispatch_offline, expect_object, missing_run_frames_error, optional_non_null_str,
+    optional_str, reject_unknown_keys, required_str,
 };
 use crate::error::EngineError;
+use crate::graph::{self, LiveSnapshot};
 use crate::schema::{self, ControlInfo, field_type_name};
 
 /// Lifecycle state of a live control session.
@@ -218,6 +219,7 @@ fn handle_message(
             false,
         ),
         "schema" => (handle_schema(runtime, &request.params), false),
+        "graph" => (handle_graph(runtime, *state, &request.params), false),
         "status" => (
             handle_status(runtime, *state, last_error.as_ref(), &request.params),
             false,
@@ -267,6 +269,35 @@ fn handle_schema(runtime: &LinkedRuntime, params: &Value) -> Result<Value, Engin
     let path = optional_str(obj, "path", "schema.invalid_target", hint)?.map(PathBuf::from);
     let live = descriptors_to_info(&runtime.controls().describe());
     schema::describe(target, path.as_deref(), Some(&live))
+}
+
+fn handle_graph(
+    runtime: &LinkedRuntime,
+    state: SessionState,
+    params: &Value,
+) -> Result<Value, EngineError> {
+    let hint = "Pass { \"path\"?: \"...\", \"test_results\"?: \"...\" } (live RPC `graph` is read-only and does not accept \"out\").";
+    let obj = expect_object(params, "graph.invalid_args", hint)?;
+    reject_unknown_keys(obj, &["path", "test_results"], "graph.invalid_args", hint)?;
+    let root = PathBuf::from(
+        optional_non_null_str(obj, "path", "graph.invalid_args", hint)?.unwrap_or("."),
+    );
+    let test_results =
+        optional_non_null_str(obj, "test_results", "graph.invalid_args", hint)?.map(PathBuf::from);
+    let snapshot = LiveSnapshot {
+        state: state.as_str().to_owned(),
+        tick: runtime.tick().0,
+        controls: runtime.controls().describe(),
+        entity_kinds: runtime.entity_kinds(),
+    };
+    let model = graph::build_graph(&root, test_results.as_deref(), Some(&snapshot))?;
+    serde_json::to_value(model).map_err(|err| {
+        EngineError::project(
+            "graph.serialize_failed",
+            format!("Failed to serialize GraphModel: {err}"),
+            "Report this internal serialization error.",
+        )
+    })
 }
 
 fn handle_status(

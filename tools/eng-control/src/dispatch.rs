@@ -4,7 +4,7 @@ use eng_core::{FrameCount, RuntimeBuilder};
 use serde_json::{Map, Value, json};
 
 use crate::error::EngineError;
-use crate::{project, schema};
+use crate::{graph, graph_render, project, schema};
 
 /// Canonical command invocation shared across CLI, JSON-RPC, and MCP adapters.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,6 +67,20 @@ pub(crate) fn required_str<'a>(
     obj.get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| EngineError::usage(code, format!("Missing string parameter {key:?}."), hint))
+}
+
+pub(crate) fn optional_non_null_str<'a>(
+    obj: &'a Map<String, Value>,
+    key: &str,
+    code: &str,
+    hint: &str,
+) -> Result<Option<&'a str>, EngineError> {
+    match obj.get(key) {
+        None => Ok(None),
+        Some(value) => value.as_str().map(Some).ok_or_else(|| {
+            EngineError::usage(code, format!("Parameter {key:?} must be a string."), hint)
+        }),
+    }
 }
 
 pub(crate) fn optional_str<'a>(
@@ -158,6 +172,44 @@ pub fn dispatch_offline(request: &Request) -> Result<Value, EngineError> {
                 optional_str(obj, "path", "project.invalid_args", hint)?.unwrap_or("."),
             );
             project::check_project(&root)
+        }
+        "graph" => {
+            let hint =
+                "Pass { \"path\"?: \"...\", \"test_results\"?: \"...\", \"out\"?: \"...\" }.";
+            let obj = expect_object(&request.params, "graph.invalid_args", hint)?;
+            reject_unknown_keys(
+                obj,
+                &["path", "test_results", "out"],
+                "graph.invalid_args",
+                hint,
+            )?;
+            let root = PathBuf::from(
+                optional_non_null_str(obj, "path", "graph.invalid_args", hint)?.unwrap_or("."),
+            );
+            let test_results =
+                optional_non_null_str(obj, "test_results", "graph.invalid_args", hint)?
+                    .map(PathBuf::from);
+            let out_dir =
+                optional_non_null_str(obj, "out", "graph.invalid_args", hint)?.map(PathBuf::from);
+            let model = graph::build_graph(&root, test_results.as_deref(), None)?;
+            if let Some(dir) = out_dir {
+                let summary = graph_render::write_graph_files(&model, &dir)?;
+                serde_json::to_value(summary).map_err(|err| {
+                    EngineError::project(
+                        "graph.serialize_failed",
+                        format!("Failed to serialize graph write summary: {err}"),
+                        "Report this internal serialization error.",
+                    )
+                })
+            } else {
+                serde_json::to_value(model).map_err(|err| {
+                    EngineError::project(
+                        "graph.serialize_failed",
+                        format!("Failed to serialize GraphModel: {err}"),
+                        "Report this internal serialization error.",
+                    )
+                })
+            }
         }
         "schema" => {
             let hint = "Pass { \"target\"?: \"commands\" | \"project\" | \"session\", \"path\"?: \"...\" }.";
@@ -259,6 +311,7 @@ mod tests {
             "brick.new",
             "brick.list",
             "check",
+            "graph",
             "schema",
             "run",
             "pause",
@@ -312,5 +365,77 @@ mod tests {
             unknown.as_ref().map(EngineError::jsonrpc_code),
             Some(-32601)
         );
+    }
+
+    #[test]
+    fn offline_graph_dispatches_json_and_out_and_rejects_unknown_args()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir =
+            std::env::temp_dir().join(format!("marrow_dispatch_graph_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bricks/alpha"))?;
+        std::fs::write(
+            dir.join("bricks/alpha/brick.toml"),
+            "name = \"alpha\"\nversion = \"0.1.0\"\nstatus = \"planned\"\nprovides = [\"motion\"]\n[capabilities.motion]\nevents = [\"Tick\"]\n[events.Tick]\nfields = { n = \"u64\" }\n[systems.step]\nphase = \"simulate\"\nsends = [\"alpha/Tick\"]\n",
+        )?;
+
+        let schema_val =
+            dispatch_offline(&Request::new("schema", json!({ "target": "commands" })))?;
+        let graph_spec = schema_val["commands"]
+            .as_array()
+            .and_then(|arr| arr.iter().find(|c| c["name"] == "graph"))
+            .ok_or("missing graph in schema")?;
+        assert_eq!(graph_spec["scope"], "hybrid");
+        assert_eq!(graph_spec["effect"], "read");
+        assert_eq!(
+            graph_spec["valid_states"],
+            json!(["offline", "paused", "running", "failed"])
+        );
+
+        let model_val = dispatch_offline(&Request::new(
+            "graph",
+            json!({ "path": dir.display().to_string() }),
+        ))?;
+        assert_eq!(model_val["mode"], "offline");
+        assert_eq!(model_val["schema_version"], 1);
+
+        let out_dir = dir.join("out");
+        let write_val = dispatch_offline(&Request::new(
+            "graph",
+            json!({ "path": dir.display().to_string(), "out": out_dir.display().to_string() }),
+        ))?;
+        assert_eq!(
+            write_val["files"],
+            json!(["graph.json", "graph.html", "graph.mmd"])
+        );
+        assert!(out_dir.join("graph.json").is_file());
+        assert!(out_dir.join("graph.html").is_file());
+        assert!(out_dir.join("graph.mmd").is_file());
+
+        let bad = dispatch_offline(&Request::new("graph", json!({ "bogus": true }))).err();
+        assert_eq!(
+            bad.as_ref().map(|e| e.code.as_str()),
+            Some("graph.invalid_args")
+        );
+        assert_eq!(bad.as_ref().map(EngineError::jsonrpc_code), Some(-32602));
+        assert_eq!(bad.as_ref().map(EngineError::cli_exit_code), Some(2));
+
+        for invalid_params in [
+            json!({ "path": null }),
+            json!({ "test_results": null }),
+            json!({ "out": null }),
+            json!({ "path": 123 }),
+            json!({ "test_results": false }),
+            json!({ "out": [] }),
+        ] {
+            let err = dispatch_offline(&Request::new("graph", invalid_params))
+                .err()
+                .ok_or("expected graph.invalid_args for null/non-string param")?;
+            assert_eq!(err.code, "graph.invalid_args");
+            assert_eq!(err.jsonrpc_code(), -32602);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

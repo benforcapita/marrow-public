@@ -20,6 +20,8 @@ fn mcp_initialize_lists_tools_dispatches_calls_and_maps_errors()
             "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"eng_step\",\"arguments\":{\"frames\":2}}}\n",
             "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"eng_ctl\",\"arguments\":{\"address\":\"missing/control\"}}}\n",
             "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"eng_no_such_tool\",\"arguments\":{}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"eng_graph\",\"arguments\":{}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"eng_graph\",\"arguments\":{\"out\":\"/tmp/should_fail\"}}}\n",
         )
         .as_bytes(),
     );
@@ -30,8 +32,8 @@ fn mcp_initialize_lists_tools_dispatches_calls_and_maps_errors()
         .lines()
         .map(serde_json::from_str)
         .collect::<Result<_, _>>()?;
-    // Non-UTF8 yields -32700 and keeps serving; two notifications produce no response -> 8 responses total.
-    assert_eq!(lines.len(), 8);
+    // Non-UTF8 yields -32700 and keeps serving; two notifications produce no response -> 10 responses total.
+    assert_eq!(lines.len(), 10);
 
     assert_eq!(lines[0]["error"]["code"], -32700);
     assert_eq!(lines[1]["result"]["protocolVersion"], "2024-11-05");
@@ -40,8 +42,14 @@ fn mcp_initialize_lists_tools_dispatches_calls_and_maps_errors()
         .as_array()
         .ok_or("missing tools")?;
     assert!(tools.iter().any(|t| t["name"] == "eng_ctl"));
+    assert!(tools.iter().any(|t| t["name"] == "eng_graph"));
     assert!(tools.iter().any(|t| t["name"] == "eng_inspect"));
     assert!(tools.iter().any(|t| t["name"] == "eng_schema"));
+    let eng_graph = tools
+        .iter()
+        .find(|t| t["name"] == "eng_graph")
+        .ok_or("missing eng_graph tool")?;
+    assert!(eng_graph["inputSchema"]["properties"].get("out").is_none());
     // Offline-only commands are excluded from a live MCP session's tool list.
     assert!(!tools.iter().any(|t| t["name"] == "eng_new"));
     assert!(!tools.iter().any(|t| t["name"] == "eng_brick_new"));
@@ -77,5 +85,20 @@ fn mcp_initialize_lists_tools_dispatches_calls_and_maps_errors()
     // Unknown tool returns JSON-RPC Invalid Params (-32602).
     assert_eq!(lines[7]["error"]["code"], -32602);
     assert_eq!(lines[7]["error"]["data"]["code"], "command.unknown");
+
+    // Live eng_graph succeeds and returns structured GraphModel JSON.
+    assert_eq!(lines[8]["result"]["isError"], false);
+    assert_eq!(lines[8]["result"]["structuredContent"]["mode"], "live");
+    assert_eq!(
+        lines[8]["result"]["structuredContent"]["session"]["state"],
+        "paused"
+    );
+
+    // Live eng_graph rejects `out` with graph.invalid_args.
+    assert_eq!(lines[9]["result"]["isError"], true);
+    assert_eq!(
+        lines[9]["result"]["structuredContent"]["code"],
+        "graph.invalid_args"
+    );
     Ok(())
 }

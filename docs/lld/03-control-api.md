@@ -151,7 +151,7 @@ specified below).
 ## Command set
 
 All commands share canonical names (`new`, `brick.new`, `brick.list`,
-`check`, `schema`, `run`, `pause`, `step`, `resume`, `draw`, `inspect`,
+`check`, `graph`, `schema`, `run`, `pause`, `step`, `resume`, `draw`, `inspect`,
 `ctl`, `status`, `shutdown`, `serve`). In `eng-cli`, dotted names map to
 subcommands (`eng brick new`, `eng brick list`); in JSON-RPC and MCP, they
 use the canonical name directly.
@@ -162,6 +162,7 @@ use the canonical name directly.
 | `brick.new` | Project | `Offline` | Write | `{ path?, name, provides?: [string] }` | `{ name, path, files: [...] }` | `project.invalid_args`, `brick.invalid_manifest`, `project.already_exists`, `io.failed` |
 | `brick.list` | Project | `Offline`, `Paused`, `Running`, `Failed` | Read | `{ path? }` | `{ bricks: [{ name, version, provides, events, controls, path }] }` | `project.not_found`, `brick.invalid_manifest`, `io.failed` |
 | `check` | Project | `Offline`, `Paused`, `Running`, `Failed` | Read | `{ path? }` | `{ ok: true, bricks: [...], systems: [{ slot, brick, system }] }` | `project.not_found`, `brick.invalid_manifest`, `brick.registration_mismatch`, `brick.competing_providers`, `schedule.*` |
+| `graph` | Hybrid | `Offline`, `Paused`, `Running`, `Failed` | Read | `{ path?, test_results? }` | Canonical `GraphModel` JSON (`schema_version`, `mode`, `project_root`, `nodes`, `edges`, `schedule`, `diagnostics`, `session?`) | `graph.invalid_args`, `graph.invalid_test_results`, `brick.invalid_manifest`, `io.failed` |
 | `schema` | Project / Session | Any | Read | `{ target?: "commands" \| "project" \| "session", path? }` | `{ commands: [...], field_types: [...], controls?: [...] }` | `project.not_found`, `brick.invalid_manifest`, `session.not_running` |
 | `run` | Session / One-shot | `Offline`, `Paused` | Mutates world | `{ headless: bool, frames: u64 }` | `{ frames: u64 }` | `run.invalid_args`, `run.invalid_frames`, `runtime.tick_overflow`, `runtime.system_failed`, `runtime.entity_failed`, `runtime.failed` |
 | `pause` | Session | `Running`, `Paused` | State transition | `{}` | `{ state: "paused", tick: u64 }` | `session.not_running`, `runtime.failed` |

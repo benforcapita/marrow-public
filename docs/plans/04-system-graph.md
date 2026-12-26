@@ -34,7 +34,7 @@
   - Create: `bricks/render-retro/brick.toml`, `bricks/input/brick.toml`, `bricks/audio/brick.toml`, `bricks/collision/brick.toml`, `bricks/hud/brick.toml`, `bricks/tween/brick.toml`, `bricks/debug/brick.toml`, `tools/eng-control/src/sha256.rs`, `tools/eng-control/src/graph.rs`, `tools/eng-control/src/graph_render.rs`, `tools/eng-control/tests/graph_model.rs`
 - **PR 2 (`graph` command across CLI/JSON-RPC/MCP, live parity, and doc closeout):**
   - Modify: `tools/eng-control/src/schema.rs`, `tools/eng-control/src/dispatch.rs`, `tools/eng-control/src/session.rs`, `tools/eng-control/src/jsonrpc.rs`, `tools/eng-control/src/mcp.rs`, `tools/eng-cli/src/lib.rs`, `tools/eng-cli/tests/cli.rs`, `docs/lld/04-system-graph.md`, `docs/TASKS.md`, `docs/wiki/traceability.md`
-  - Create: `tools/eng-control/tests/graph.rs`, `testing-suite/scenarios/tests/graph_parity.rs`
+  - Create: `testing-suite/scenarios/tests/graph_parity.rs` (plus unit/integration tests in `tools/eng-control/tests/graph_model.rs` and `tools/eng-cli/tests/cli.rs`)
 
 ---
 
@@ -205,17 +205,17 @@ Expected: PASS with every PR 1 behavior covered by committed tests/guardrails, z
 
 **Files:**
 - Modify: `tools/eng-control/src/schema.rs`, `tools/eng-control/src/dispatch.rs`
-- Test: `tools/eng-control/tests/graph.rs`
+- Test: `testing-suite/scenarios/tests/graph_parity.rs` and `tools/eng-control/tests/graph_model.rs`
 
 **Interfaces:**
-- Adds `"graph"` to `COMMANDS` (`scope: "project"`, `valid_states: ALL_STATES` = `["offline", "paused", "running", "failed"]`, `effect: "read"`).
+- Adds `"graph"` to `COMMANDS` (`scope: "hybrid"`, `valid_states: ALL_STATES` = `["offline", "paused", "running", "failed"]`, `effect: "read"`).
 - Adds input schema `{ path?: string, test_results?: string }` (`additionalProperties: false`).
 - Rejects unknown params (including `out`) with `graph.invalid_args` (`Usage`, CLI exit `2`, JSON-RPC `-32602`).
 - Wires `dispatch_offline("graph", params)` to `graph::build_graph(..., None)`.
 
 - [ ] **Step 1: Write failing schema and offline dispatch tests**
 
-In `tools/eng-control/tests/graph.rs`, add tests verifying `schema` lists `"graph"` with `ALL_STATES` and `effect == "read"`, offline `dispatch_offline("graph", ...)` returns the canonical `GraphModel` JSON, and passing `{"out": "/tmp/x"}` or non-string `path` fails with `graph.invalid_args`.
+In `testing-suite/scenarios/tests/graph_parity.rs`, add tests verifying `schema` lists `"graph"` with `ALL_STATES` and `effect == "read"`, offline `dispatch_offline("graph", ...)` returns the canonical `GraphModel` JSON, and passing `{"out": "/tmp/x"}` or non-string `path` fails with `graph.invalid_args`.
 
 - [ ] **Step 2: Run tests to verify they fail**
 
@@ -237,7 +237,7 @@ Expected: PASS.
 
 **Files:**
 - Modify: `tools/eng-control/src/session.rs`, `tools/eng-control/src/jsonrpc.rs`, `tools/eng-control/src/mcp.rs`
-- Test: `tools/eng-control/tests/graph.rs`, `tools/eng-control/tests/jsonrpc.rs`, `tools/eng-control/tests/mcp.rs`
+- Test: `testing-suite/scenarios/tests/graph_parity.rs`, `tools/eng-control/tests/jsonrpc.rs`, `tools/eng-control/tests/mcp.rs`
 
 **Interfaces:**
 - `SessionHandle::dispatch("graph", params)` works in `Paused`, `Running`, and `Failed` states:

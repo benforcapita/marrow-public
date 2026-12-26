@@ -85,6 +85,13 @@ const COMMANDS: &[CommandSpec] = &[
         description: "Invoke the read-only draw slot for the latest completed tick without advancing simulation.",
     },
     CommandSpec {
+        name: "graph",
+        scope: "hybrid",
+        valid_states: ALL_STATES,
+        effect: "read",
+        description: "Inspect the deterministic system graph offline or enriched with live session data.",
+    },
+    CommandSpec {
         name: "inspect",
         scope: "session",
         valid_states: PAUSED_ONLY,
@@ -192,6 +199,28 @@ pub fn command_input_schema_for_mode(name: &str, live: bool) -> Value {
                 "path": { "type": "string" }
             }
         }),
+        "graph" => {
+            if live {
+                json!({
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "path": { "type": "string" },
+                        "test_results": { "type": "string" }
+                    }
+                })
+            } else {
+                json!({
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "path": { "type": "string" },
+                        "test_results": { "type": "string" },
+                        "out": { "type": "string" }
+                    }
+                })
+            }
+        }
         "schema" => json!({
             "type": "object",
             "additionalProperties": false,

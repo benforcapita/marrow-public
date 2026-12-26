@@ -24,9 +24,10 @@ The runtime creates and removes entities. [See it in code](wiki/kernel.md#bricks
 
 **Works now:** the five-part kernel, entities that react to events, a [testing suite](wiki/kernel.md#the-testing-suite)
 of bricks, games that [start from a `game.toml`](wiki/kernel.md#brick-and-game-manifests),
-the host-side [control bus](lld/02-brick-system.md#control-bus), and the shared
-[control API and CLI](lld/03-control-api.md) (`eng`, JSON-RPC `eng serve`, MCP, `inspect`, `ctl`).
-**Next:** approve [LLD 04: System graph](lld/04-system-graph.md) and its open decisions before writing Plan 04.
+the host-side [control bus](lld/02-brick-system.md#control-bus), the shared
+[control API and CLI](lld/03-control-api.md) (`eng`, JSON-RPC `eng serve`, MCP, `inspect`, `ctl`),
+and the deterministic [system graph](lld/04-system-graph.md) (`eng graph`, JSON/HTML/Mermaid, seven planned MVP manifests).
+**Next:** draft revised [LLD 05: Scenes, prefabs and reflection](lld/05-scenes.md) once Ben gives the go.
 See [where we left off](TASKS.md#where-we-left-off). The other commands in the design
 documents describe targets, not necessarily installed features.
 
@@ -39,7 +40,7 @@ documents describe targets, not necessarily installed features.
 - Build pipeline: [Narrow front end](lld/09-narrow-interpreter.md), [asset compilation](lld/10a-asset-compilation.md), [Rust generation](lld/13-narrow-rust.md) and [build orchestration](lld/15a-build-orchestration.md).
 - [LLD 02: Brick system](lld/02-brick-system.md): manifests, resolution, native linking and the host control bus are implemented.
 - [LLD 03: Control API and CLI](lld/03-control-api.md): `eng-control`, `eng` CLI, host-only `inspect`, JSON-RPC `eng serve` and MCP are implemented ([D056](wiki/decisions.md#d056)).
-- [LLD 04: System graph](lld/04-system-graph.md): draft awaiting Ben's approval before writing Plan 04.
+- [LLD 04: System graph](lld/04-system-graph.md): `BrickStatus`, seven planned MVP manifests, `GraphModel`, JSON/HTML/Mermaid renderers, and `eng graph` across CLI, JSON-RPC and MCP are implemented ([D057](wiki/decisions.md#d057)).
 - [LLD index and tasks](TASKS.md): each numbered heading links to a design. Steps 03-15 include outlines and separate [gameplay brick designs](lld/11-gameplay.md).
 - [Project rules](../AGENTS.md): authoritative boundaries and definition of done.
 - [Rust development and failure prevention](rust-guardrails.md): what to do after a failure, how to select a guardrail and how to prove it works.

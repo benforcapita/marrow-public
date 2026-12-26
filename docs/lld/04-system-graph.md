@@ -1,6 +1,6 @@
 # LLD 04: System graph
 
-**Approved ([D057](../wiki/decisions.md#d057)); plan in [plan 04](../plans/04-system-graph.md).** Needs [00](00-architecture.md),
+**Implemented ([D057](../wiki/decisions.md#d057)); plan in [plan 04](../plans/04-system-graph.md).** Needs [00](00-architecture.md),
 [02](02-brick-system.md) and [03](03-control-api.md). Follows
 [D002](../wiki/decisions.md#d002), [D036](../wiki/decisions.md#d036) to
 [D042](../wiki/decisions.md#d042), [D043](../wiki/decisions.md#d043),
@@ -11,13 +11,13 @@
 | Part | State |
 | --- | --- |
 | [Open decisions for Ben](#open-decisions-for-ben) | Settled ([D057](../wiki/decisions.md#d057)) |
-| [Boundary and scope](#boundary-and-scope) | Approved |
-| [Graph model, node IDs and edges](#graph-model-node-ids-and-edges) | Approved |
-| [Status and test evidence](#status-and-test-evidence) | Approved |
-| [Deterministic outputs](#deterministic-outputs) | Approved |
-| [Command surface and live parity](#command-surface-and-live-parity) | Approved |
-| [Seven planned MVP brick manifests](#seven-planned-mvp-brick-manifests) | Approved |
-| [Failure cases and verification](#failure-cases-and-verification) | Approved |
+| [Boundary and scope](#boundary-and-scope) | Built |
+| [Graph model, node IDs and edges](#graph-model-node-ids-and-edges) | Built |
+| [Status and test evidence](#status-and-test-evidence) | Built |
+| [Deterministic outputs](#deterministic-outputs) | Built |
+| [Command surface and live parity](#command-surface-and-live-parity) | Built |
+| [Seven planned MVP brick manifests](#seven-planned-mvp-brick-manifests) | Built |
+| [Failure cases and verification](#failure-cases-and-verification) | Built |
 
 ## Boundary and scope
 

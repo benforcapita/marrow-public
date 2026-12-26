@@ -1,9 +1,11 @@
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::TcpStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use eng_control::graph::GraphModel;
+use eng_control::graph_render::write_graph_files;
 use eng_control::{
     EngineError, ErrorClass, Request, SessionHandle, dispatch_offline, jsonrpc, mcp,
 };
@@ -390,10 +392,118 @@ fn parse_connect_only(
 
 enum CliAction {
     Command(Request),
-    Remote { addr: String, request: Request },
+    Remote {
+        addr: String,
+        request: Request,
+    },
+    RemoteGraphOut {
+        addr: String,
+        request: Request,
+        out: PathBuf,
+    },
     ServeStdio,
     ServeTcp(String),
     ServeMcp,
+}
+
+fn next_graph_value(
+    args: &mut impl Iterator<Item = OsString>,
+    flag: &str,
+) -> Result<String, EngineError> {
+    let val = next_str(args, "graph.invalid_args", flag)?;
+    if val.is_empty() {
+        return Err(EngineError::usage(
+            "graph.invalid_args",
+            format!("Empty value for {flag}."),
+            format!("Pass a non-empty value after {flag}."),
+        ));
+    }
+    if val.starts_with('-') {
+        return Err(EngineError::usage(
+            "graph.invalid_args",
+            format!("Missing value for {flag} (found flag {val:?})."),
+            format!("Pass a value after {flag}."),
+        ));
+    }
+    Ok(val)
+}
+
+fn parse_graph(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, EngineError> {
+    let mut path: Option<String> = None;
+    let mut test_results: Option<String> = None;
+    let mut out: Option<String> = None;
+    let mut json_flag = false;
+    let mut connect: Option<String> = None;
+
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--path") if path.is_none() => {
+                path = Some(next_graph_value(&mut args, "--path")?);
+            }
+            Some("--test-results") if test_results.is_none() => {
+                test_results = Some(next_graph_value(&mut args, "--test-results")?);
+            }
+            Some("--out") if out.is_none() => {
+                out = Some(next_graph_value(&mut args, "--out")?);
+            }
+            Some("--json") if !json_flag => json_flag = true,
+            Some("--connect") if connect.is_none() => {
+                connect = Some(next_graph_value(&mut args, "--connect")?);
+            }
+            _ => {
+                return Err(EngineError::usage(
+                    "graph.invalid_args",
+                    "Invalid arguments for `eng graph`.",
+                    "Use `eng graph [--path DIR] [--test-results FILE] [--out DIR] [--json] [--connect HOST:PORT]`.",
+                ));
+            }
+        }
+    }
+
+    if json_flag && out.is_some() {
+        return Err(EngineError::usage(
+            "graph.invalid_args",
+            "Cannot combine `--json` and `--out`.",
+            "Pass `--json` to print GraphModel JSON to stdout, or `--out DIR` to write graph files.",
+        ));
+    }
+
+    let mut params = json!({});
+    if let Some(p) = &path {
+        params["path"] = Value::String(p.clone());
+    }
+    if let Some(tr) = &test_results {
+        params["test_results"] = Value::String(tr.clone());
+    }
+
+    if let Some(addr) = connect {
+        let req = Request::new("graph", params);
+        if let Some(out_dir) = out {
+            Ok(CliAction::RemoteGraphOut {
+                addr,
+                request: req,
+                out: PathBuf::from(out_dir),
+            })
+        } else {
+            Ok(CliAction::Remote { addr, request: req })
+        }
+    } else if json_flag {
+        Ok(CliAction::Command(Request::new("graph", params)))
+    } else {
+        let resolved_out = match out {
+            Some(dir) => dir,
+            None => {
+                let base = path.as_deref().unwrap_or(".");
+                Path::new(base)
+                    .join(".marrow")
+                    .join("graph")
+                    .display()
+                    .to_string()
+            }
+        };
+        params["out"] = Value::String(resolved_out);
+        Ok(CliAction::Command(Request::new("graph", params)))
+    }
 }
 
 fn parse_serve(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, EngineError> {
@@ -448,6 +558,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, EngineEr
         Some("new") => parse_new(args).map(CliAction::Command),
         Some("brick") => parse_brick(args).map(CliAction::Command),
         Some("check") => parse_path_only("check", args).map(CliAction::Command),
+        Some("graph") => parse_graph(args),
         Some("schema") => parse_schema(args),
         Some("serve") => parse_serve(args),
         Some("ctl") => parse_ctl(args),
@@ -579,6 +690,25 @@ fn run_action(action: CliAction, stdout: &mut impl Write) -> Result<(), EngineEr
         CliAction::Remote { addr, request } => {
             let val = send_rpc(&addr, &request)?;
             write_result(Ok(val), stdout)
+        }
+        CliAction::RemoteGraphOut { addr, request, out } => {
+            let val = send_rpc(&addr, &request)?;
+            let model: GraphModel = serde_json::from_value(val).map_err(|err| {
+                EngineError::io(
+                    "io.failed",
+                    format!("Invalid GraphModel JSON from {addr}: {err}"),
+                    "Ensure --connect points to a compatible `eng serve --listen` endpoint.",
+                )
+            })?;
+            let summary = write_graph_files(&model, &out)?;
+            let summary_val = serde_json::to_value(summary).map_err(|err| {
+                EngineError::project(
+                    "graph.serialize_failed",
+                    format!("Failed to serialize graph write summary: {err}"),
+                    "Report this internal serialization error.",
+                )
+            })?;
+            write_result(Ok(summary_val), stdout)
         }
         CliAction::ServeStdio => {
             eng_control::project::ensure_serve_supported(Path::new("."))?;
