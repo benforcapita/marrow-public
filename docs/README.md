@@ -64,9 +64,6 @@ For timing questions, prefer responsiveness over throughput when they conflict (
 
 | Needed by | Decision | Current recommendation, not approval |
 | --- | --- | --- |
-| 04 | Where brick development `status` lives ([LLD 04 Q1](lld/04-system-graph.md#q1-where-does-a-bricks-development-status-live)) | Optional hyphenated `status` field (`planned`, `lld-written`, `in-progress`, `implemented`, defaulting to `"implemented"`) in `brick.toml` (`BrickManifest` in `eng-brick`), with `eng-brick::resolve()` rejecting selected `planned`/`lld-written` bricks (`brick.not_implemented`) when their manifest is visible; alternative is a sidecar status file outside `brick.toml`. |
-| 04 | Where the seven planned MVP brick manifests live ([LLD 04 Q2](lld/04-system-graph.md#q2-where-do-the-seven-planned-mvp-brick-manifests-live)) | Manifest-only `bricks/<name>/brick.toml` at repo root with no placeholder Cargo crates; alternative is `docs/planned-bricks/` or `testing-suite/fixtures/`. |
-| 04 | Test-evidence input format and staleness rule ([LLD 04 Q3](lld/04-system-graph.md#q3-how-does-eng-graph-read-test-evidence-and-detect-staleness-before-step-12-eng-test)) | Optional deterministic JSON report (`.marrow/test-results.json` or `--test-results`) keyed by `(brick, version, manifest_sha256)` so `missing`, `stale` and `failing` are distinct without running binaries or wall-clock checks. |
 | After work on bricks starts | Default bricks and their order | Deliberately left open until then. Each brick needs a recommended phase ([D020](wiki/decisions.md#d020)). |
 | 05 | Scene and prefab format | JSON with generated schemas; alternatives are RON and TOML. |
 | 05 | First sample | 2.5D side-scroller to exercise the camera, sprites and meshes together; alternatives are 2D or low-poly 3D. |

@@ -17,14 +17,14 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#16-sys
 | Kernel (step 01) | Built: runtime, scheduler, ECS, events and errors. Bricks cannot reach entities or remember anything ([D041](wiki/decisions.md#d041), [D042](wiki/decisions.md#d042)) |
 | Brick system (step 02) | Built: manifests and resolution ([D038](wiki/decisions.md#d038)), native linking ([D044](wiki/decisions.md#d044)), and typed controls ([D045](wiki/decisions.md#d045)) |
 | Control API & CLI (step 03) | Built and merged ([D056](wiki/decisions.md#d056)): `eng-control`, `eng` CLI, host-only `inspect`, live session worker, JSON-RPC `eng serve`, MCP stdio adapter, and cross-adapter parity suite |
-| System graph (step 04) | [LLD 04](lld/04-system-graph.md) drafted and awaiting Ben's approval before writing Plan 04 ([D046](wiki/decisions.md#d046)) |
+| System graph (step 04) | [LLD 04](lld/04-system-graph.md) approved ([D057](wiki/decisions.md#d057)); [plan 04](plans/04-system-graph.md) drafted and awaiting Ben's approval before coding ([D046](wiki/decisions.md#d046)) |
 | Production bricks | None. Seven planned MVP brick manifests land in step 04; individual bricks start in steps 07–11 ([D033](wiki/decisions.md#d033)) |
 | [Testing suite](wiki/kernel.md#the-testing-suite) | Six test bricks, three kinds of entity, six scenarios, and four-adapter control parity suite, all passing. Run `cargo run -p testing-suite` |
 | Steps 05 to 15 | Not started. The kernel supports draw systems and host input for a tick, but there is no window, production renderer, device input or sound. |
 
 **Pick up here:**
 
-**Step 04:** Review and approve [LLD 04: System graph](lld/04-system-graph.md) and its three open decisions (Q1–Q3) in [open decisions](README.md#decisions-for-ben), then draft `docs/plans/04-system-graph.md` ([D046](wiki/decisions.md#d046)).
+**Step 04:** Review and approve [plan 04: System graph](plans/04-system-graph.md) ([D046](wiki/decisions.md#d046), [D057](wiki/decisions.md#d057)), then implement PR 1 (`eng-brick` status + seven planned manifests + `GraphModel` & renderers) and PR 2 (`graph` command across CLI, JSON-RPC, MCP + live parity).
 The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
 
 ## Before implementation

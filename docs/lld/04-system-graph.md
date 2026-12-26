@@ -1,22 +1,23 @@
 # LLD 04: System graph
 
-**Draft for Ben's approval.** Needs [00](00-architecture.md),
+**Approved ([D057](../wiki/decisions.md#d057)); plan in [plan 04](../plans/04-system-graph.md).** Needs [00](00-architecture.md),
 [02](02-brick-system.md) and [03](03-control-api.md). Follows
 [D002](../wiki/decisions.md#d002), [D036](../wiki/decisions.md#d036) to
 [D042](../wiki/decisions.md#d042), [D043](../wiki/decisions.md#d043),
 [D045](../wiki/decisions.md#d045), [D046](../wiki/decisions.md#d046),
-[D055](../wiki/decisions.md#d055) and [D056](../wiki/decisions.md#d056).
+[D055](../wiki/decisions.md#d055), [D056](../wiki/decisions.md#d056) and
+[D057](../wiki/decisions.md#d057).
 
 | Part | State |
 | --- | --- |
-| [Open decisions for Ben](#open-decisions-for-ben) | Awaiting Ben's approval |
-| [Boundary and scope](#boundary-and-scope) | Draft |
-| [Graph model, node IDs and edges](#graph-model-node-ids-and-edges) | Draft |
-| [Status and test evidence](#status-and-test-evidence) | Draft |
-| [Deterministic outputs](#deterministic-outputs) | Draft |
-| [Command surface and live parity](#command-surface-and-live-parity) | Draft |
-| [Seven planned MVP brick manifests](#seven-planned-mvp-brick-manifests) | Draft |
-| [Failure cases and verification](#failure-cases-and-verification) | Draft |
+| [Open decisions for Ben](#open-decisions-for-ben) | Settled ([D057](../wiki/decisions.md#d057)) |
+| [Boundary and scope](#boundary-and-scope) | Approved |
+| [Graph model, node IDs and edges](#graph-model-node-ids-and-edges) | Approved |
+| [Status and test evidence](#status-and-test-evidence) | Approved |
+| [Deterministic outputs](#deterministic-outputs) | Approved |
+| [Command surface and live parity](#command-surface-and-live-parity) | Approved |
+| [Seven planned MVP brick manifests](#seven-planned-mvp-brick-manifests) | Approved |
+| [Failure cases and verification](#failure-cases-and-verification) | Approved |
 
 ## Boundary and scope
 
@@ -57,8 +58,8 @@ for live JSON-RPC and MCP queries ([D002](../wiki/decisions.md#d002)).
 
 ## Open decisions for Ben
 
-Three questions need Ben's approval before writing the step 04 implementation
-plan ([D046](../wiki/decisions.md#d046)):
+Settled by Ben on 2026-12-25 in [D057](../wiki/decisions.md#d057) (Q1=A, Q2=A,
+Q3=A); implementation tasks live in [plan 04](../plans/04-system-graph.md).
 
 ### Q1. Where does a brick's development `status` live?
 
