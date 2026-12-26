@@ -27,7 +27,7 @@ of bricks, games that [start from a `game.toml`](wiki/kernel.md#brick-and-game-m
 the host-side [control bus](lld/02-brick-system.md#control-bus), the shared
 [control API and CLI](lld/03-control-api.md) (`eng`, JSON-RPC `eng serve`, MCP, `inspect`, `ctl`),
 and the deterministic [system graph](lld/04-system-graph.md) (`eng graph`, JSON/HTML/Mermaid, seven planned MVP manifests).
-**Next:** draft revised [LLD 05: Scenes, prefabs and reflection](lld/05-scenes.md) once Ben gives the go.
+**Next:** review and approve draft [LLD 05: Scenes, prefabs and reflection](lld/05-scenes.md) and its Q1–Q4 open decisions before drafting Plan 05.
 See [where we left off](TASKS.md#where-we-left-off). The other commands in the design
 documents describe targets, not necessarily installed features.
 
