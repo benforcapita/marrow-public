@@ -1,0 +1,20 @@
+name = "audio"
+version = "0.1.0"
+status = "planned"
+provides = ["audio"]
+
+[capabilities.audio]
+events = ["PlayClip"]
+controls = ["play-clip"]
+
+[events.PlayClip]
+fields = { clip = "string", volume = "f32" }
+
+[controls.play-clip]
+effect = "write"
+event = "PlayClip"
+params = { clip = "string", volume = "f32" }
+
+[systems.mix]
+phase = "react"
+receives = ["audio/PlayClip"]

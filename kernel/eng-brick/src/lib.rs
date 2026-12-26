@@ -18,8 +18,8 @@ pub use control::{
 };
 pub use link::{Field, NativeBrick, Published, link};
 pub use manifest::{
-    BrickManifest, Capability, ContractRef, Control, FieldType, GameBrick, GameManifest, Schema,
-    System, SystemOverride, Version,
+    BrickManifest, BrickStatus, Capability, ContractRef, Control, FieldType, GameBrick,
+    GameManifest, Schema, System, SystemOverride, Version,
 };
 pub use resolve::{Plan, PlannedSystem, resolve};
 

@@ -1,0 +1,23 @@
+name = "debug"
+version = "0.1.0"
+status = "planned"
+provides = ["debug"]
+
+[capabilities.debug]
+events = ["DrawLine", "SetOverlay"]
+controls = ["set-overlay"]
+
+[events.DrawLine]
+fields = { x1 = "f32", y1 = "f32", x2 = "f32", y2 = "f32" }
+
+[events.SetOverlay]
+fields = { enabled = "bool" }
+
+[controls.set-overlay]
+effect = "write"
+event = "SetOverlay"
+params = { enabled = "bool" }
+
+[systems.overlay]
+phase = "draw"
+receives = ["debug/DrawLine", "debug/SetOverlay"]

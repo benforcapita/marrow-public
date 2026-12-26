@@ -1,4 +1,4 @@
-use eng_brick::{BrickManifest, ContractRef, FieldType, GameManifest};
+use eng_brick::{BrickManifest, BrickStatus, ContractRef, FieldType, GameManifest};
 use eng_core::{Phase, Slot};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -434,6 +434,37 @@ fn rejects_duplicate_brick_declaration_list_entries() -> Test {
         assert_eq!(error.code, "brick.invalid_manifest");
         assert!(error.message.contains(path), "{error}");
         assert!(error.message.contains("duplicate entry"), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn parses_and_validates_brick_status_metadata() -> Test {
+    let default_brick = BrickManifest::parse("brick.toml", MINIMAL)?;
+    assert_eq!(default_brick.status(), BrickStatus::Implemented);
+    assert_eq!(default_brick.status().as_str(), "implemented");
+
+    for (raw, expected) in [
+        ("planned", BrickStatus::Planned),
+        ("lld-written", BrickStatus::LldWritten),
+        ("in-progress", BrickStatus::InProgress),
+        ("implemented", BrickStatus::Implemented),
+    ] {
+        let source = format!("{MINIMAL}status = '{raw}'\n");
+        let parsed = BrickManifest::parse("brick.toml", &source)?;
+        assert_eq!(parsed.status(), expected);
+        assert_eq!(parsed.status().as_str(), raw);
+    }
+
+    for invalid in ["lld_written", "in_progress", "wip", "Planned", ""] {
+        let source = format!("{MINIMAL}status = '{invalid}'\n");
+        let error = BrickManifest::parse("bricks/bad/brick.toml", &source)
+            .err()
+            .ok_or_else(|| format!("accepted invalid status {invalid:?}"))?;
+        assert_eq!(error.code, "brick.invalid_manifest");
+        assert_eq!(error.file.as_deref(), Some("bricks/bad/brick.toml"));
+        assert_eq!(error.line, Some(3));
+        assert!(!error.hint.is_empty());
     }
     Ok(())
 }

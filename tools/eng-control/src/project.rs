@@ -121,7 +121,8 @@ pub fn new_brick(root: &Path, name: &str, provides: &[String]) -> Result<Value, 
     let src_dir = brick_dir.join("src");
     fs::create_dir_all(&src_dir).map_err(|err| io_err(&src_dir, &err))?;
 
-    let mut manifest = format!("name = \"{name}\"\nversion = \"0.1.0\"\n");
+    let mut manifest =
+        format!("name = \"{name}\"\nversion = \"0.1.0\"\nstatus = \"in-progress\"\n");
     if !provides.is_empty() {
         let caps: Vec<String> = provides.iter().map(|c| format!("\"{c}\"")).collect();
         manifest.push_str(&format!("provides = [{}]\n", caps.join(", ")));

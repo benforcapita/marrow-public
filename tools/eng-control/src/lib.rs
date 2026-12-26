@@ -5,11 +5,14 @@
 pub mod codec;
 pub mod dispatch;
 pub mod error;
+pub mod graph;
+pub mod graph_render;
 pub mod jsonrpc;
 pub mod mcp;
 pub mod project;
 pub mod schema;
 pub mod session;
+pub mod sha256;
 
 pub use dispatch::{Request, dispatch_offline};
 pub use error::{EngineError, ErrorClass};

@@ -1,0 +1,23 @@
+name = "render-retro"
+version = "0.1.0"
+status = "planned"
+provides = ["renderer"]
+
+[capabilities.renderer]
+events = ["DrawSprite", "SetCamera"]
+controls = ["set-camera"]
+
+[events.DrawSprite]
+fields = { sprite = "string", x = "f32", y = "f32", layer = "i64" }
+
+[events.SetCamera]
+fields = { x = "f32", y = "f32", zoom = "f32" }
+
+[controls.set-camera]
+effect = "write"
+event = "SetCamera"
+params = { x = "f32", y = "f32", zoom = "f32" }
+
+[systems.present]
+phase = "draw"
+receives = ["render-retro/DrawSprite", "render-retro/SetCamera"]

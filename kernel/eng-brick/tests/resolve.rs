@@ -293,3 +293,39 @@ fn the_kernel_runs_the_plan_in_the_order_it_shows() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn rejects_selected_planned_or_lld_written_bricks_and_ignores_unselected_ones() -> Test {
+    let planned = brick("render-retro", "status = 'planned'\n")?;
+    let lld_written = brick("audio", "status = 'lld-written'\n")?;
+    let in_progress = brick("input", "status = 'in-progress'\n")?;
+    let implemented = brick("collision", "status = 'implemented'\n")?;
+
+    rejected(
+        plan(&select(&["render-retro"], "")?, &[planned]),
+        "brick.not_implemented",
+        Some("game.toml"),
+        &["render-retro", "1.0.0", "planned"],
+        "in-progress",
+    )?;
+
+    rejected(
+        plan(&select(&["audio"], "")?, &[lld_written]),
+        "brick.not_implemented",
+        Some("game.toml"),
+        &["audio", "1.0.0", "lld-written"],
+        "in-progress",
+    )?;
+
+    let available = [
+        brick("render-retro", "status = 'planned'\n")?,
+        brick("audio", "status = 'lld-written'\n")?,
+        in_progress,
+        implemented,
+    ];
+    let resolved = plan(&select(&["input", "collision"], "")?, &available)?;
+    assert_eq!(resolved.bricks().len(), 2);
+    assert!(resolved.bricks().contains_key("input"));
+    assert!(resolved.bricks().contains_key("collision"));
+    Ok(())
+}

@@ -1,0 +1,19 @@
+name = "collision"
+version = "0.1.0"
+status = "planned"
+provides = ["collision"]
+
+[capabilities.collision]
+events = ["BodyPose", "Contact"]
+controls = []
+
+[events.BodyPose]
+fields = { body = "entity", x = "f32", y = "f32", width = "f32", height = "f32" }
+
+[events.Contact]
+fields = { first = "entity", second = "entity", normal_x = "f32", normal_y = "f32" }
+
+[systems.detect]
+phase = "simulate"
+receives = ["collision/BodyPose"]
+sends = ["collision/Contact"]

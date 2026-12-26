@@ -1,0 +1,20 @@
+name = "input"
+version = "0.1.0"
+status = "planned"
+provides = ["input"]
+
+[capabilities.input]
+events = ["ActionState"]
+controls = ["press-action"]
+
+[events.ActionState]
+fields = { action = "string", pressed = "bool" }
+
+[controls.press-action]
+effect = "write"
+event = "ActionState"
+params = { action = "string", pressed = "bool" }
+
+[systems.poll]
+phase = "prepare"
+sends = ["input/ActionState"]

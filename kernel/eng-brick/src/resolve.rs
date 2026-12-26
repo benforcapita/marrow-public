@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use eng_core::{Placement, RuntimeError, Slot, order};
 
-use crate::{BrickManifest, GameManifest, ManifestError, SystemOverride, Version};
+use crate::{BrickManifest, BrickStatus, GameManifest, ManifestError, SystemOverride, Version};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlannedSystem {
@@ -87,7 +87,24 @@ fn select<'a>(
         };
         let mut exact = named().filter(|brick| brick.version() == wanted.version);
         match (exact.next(), exact.next()) {
-            (Some(brick), None) => Ok(brick),
+            (Some(brick), None) => {
+                if matches!(
+                    brick.status(),
+                    BrickStatus::Planned | BrickStatus::LldWritten
+                ) {
+                    return Err(mismatch(
+                        game,
+                        "brick.not_implemented",
+                        format!(
+                            "{name} {} has status '{}' and cannot be selected yet",
+                            wanted.version,
+                            brick.status().as_str()
+                        ),
+                        "Implement the brick (status 'in-progress' or 'implemented') or remove it from game.toml.",
+                    ));
+                }
+                Ok(brick)
+            }
             (Some(first), Some(second)) => Err(mismatch(
                 game,
                 "brick.registration_mismatch",

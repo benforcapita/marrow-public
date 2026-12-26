@@ -1,0 +1,24 @@
+name = "tween"
+version = "0.1.0"
+status = "planned"
+provides = ["tween"]
+
+[capabilities.tween]
+events = ["TweenSample", "TweenProgress"]
+controls = ["evaluate-tween"]
+
+[events.TweenSample]
+fields = { target = "entity", key = "string", start = "f32", end = "f32", elapsed_ticks = "u64", duration_ticks = "u64" }
+
+[events.TweenProgress]
+fields = { target = "entity", key = "string", value = "f32", progress = "f32", finished = "bool" }
+
+[controls.evaluate-tween]
+effect = "write"
+event = "TweenSample"
+params = { target = "entity", key = "string", start = "f32", end = "f32", elapsed_ticks = "u64", duration_ticks = "u64" }
+
+[systems.evaluate]
+phase = "simulate"
+receives = ["tween/TweenSample"]
+sends = ["tween/TweenProgress"]

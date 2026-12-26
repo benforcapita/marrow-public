@@ -147,11 +147,37 @@ enum ControlData {
     },
 }
 
+/// Development maturity recorded in a brick's `brick.toml` (`D057`).
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, serde::Serialize,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum BrickStatus {
+    Planned,
+    LldWritten,
+    InProgress,
+    #[default]
+    Implemented,
+}
+
+impl BrickStatus {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Planned => "planned",
+            Self::LldWritten => "lld-written",
+            Self::InProgress => "in-progress",
+            Self::Implemented => "implemented",
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BrickData {
     name: String,
     version: Version,
+    #[serde(default)]
+    status: BrickStatus,
     #[serde(default)]
     provides: Vec<String>,
     #[serde(default)]
@@ -174,6 +200,7 @@ pub struct BrickManifest {
     file: String,
     name: String,
     version: Version,
+    status: BrickStatus,
     provides: Vec<String>,
     capabilities: BTreeMap<String, Capability>,
     events: BTreeMap<String, Schema>,
@@ -218,6 +245,7 @@ impl BrickManifest {
             file: file.into(),
             name: data.name,
             version: data.version,
+            status: data.status,
             provides: data.provides,
             capabilities: data.capabilities,
             events: data.events,
@@ -236,6 +264,10 @@ impl BrickManifest {
 
     pub fn version(&self) -> Version {
         self.version
+    }
+
+    pub fn status(&self) -> BrickStatus {
+        self.status
     }
 
     pub fn provides(&self) -> &[String] {
