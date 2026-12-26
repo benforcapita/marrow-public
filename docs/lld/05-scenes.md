@@ -1,25 +1,26 @@
 # LLD 05: Scenes, prefabs and reflection
 
-**Draft — awaiting Ben's approval ([D046](../wiki/decisions.md#d046)).** Needs
+**Approved ([D058](../wiki/decisions.md#d058)) — [Plan 05](../plans/05-scenes.md) awaits Ben's approval before coding ([D046](../wiki/decisions.md#d046)).** Needs
 [00](00-architecture.md), [01](01-kernel-runtime.md),
 [01a](01a-ecs-adapter.md), [02](02-brick-system.md) and
 [03](03-control-api.md). Follows [D002](../wiki/decisions.md#d002),
 [D017](../wiki/decisions.md#d017), [D036](../wiki/decisions.md#d036) to
 [D042](../wiki/decisions.md#d042), [D045](../wiki/decisions.md#d045),
 [D046](../wiki/decisions.md#d046), [D055](../wiki/decisions.md#d055),
-[D056](../wiki/decisions.md#d056) and [D057](../wiki/decisions.md#d057).
+[D056](../wiki/decisions.md#d056), [D057](../wiki/decisions.md#d057) and
+[D058](../wiki/decisions.md#d058).
 
 | Part | State |
 | --- | --- |
-| [Open decisions for Ben](#open-decisions-for-ben) | Awaiting Ben's decisions (Q1–Q4) |
-| [Boundary and scope](#boundary-and-scope) | Draft |
-| [Reflected type registry and JSON schemas](#reflected-type-registry-and-json-schemas) | Draft |
-| [Scene and prefab file formats](#scene-and-prefab-file-formats) | Draft |
-| [Prefab expansion, references and overrides](#prefab-expansion-references-and-overrides) | Draft |
-| [Validation, two-phase spawning and cleanup](#validation-two-phase-spawning-and-cleanup) | Draft |
-| [Deterministic saving and round-trip](#deterministic-saving-and-round-trip) | Draft |
-| [Control API and CLI integration](#control-api-and-cli-integration) | Draft |
-| [Failure cases and verification](#failure-cases-and-verification) | Draft |
+| [Open decisions for Ben](#open-decisions-for-ben) | Settled — Q1–Q4 Option A ([D058](../wiki/decisions.md#d058)) |
+| [Boundary and scope](#boundary-and-scope) | Approved |
+| [Reflected type registry and JSON schemas](#reflected-type-registry-and-json-schemas) | Approved |
+| [Scene and prefab file formats](#scene-and-prefab-file-formats) | Approved |
+| [Prefab expansion, references and overrides](#prefab-expansion-references-and-overrides) | Approved |
+| [Validation, two-phase spawning and cleanup](#validation-two-phase-spawning-and-cleanup) | Approved |
+| [Deterministic saving and round-trip](#deterministic-saving-and-round-trip) | Approved |
+| [Control API and CLI integration](#control-api-and-cli-integration) | Approved |
+| [Failure cases and verification](#failure-cases-and-verification) | Approved |
 
 ## Boundary and scope
 

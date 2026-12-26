@@ -136,8 +136,6 @@ checks pass locally and in CI:
 
 ## Open decisions (ask Ben)
 
-- Scene file format: JSON with generated schemas, RON or TOML.
-- First sample game: 2.5D side-scroller is the leaning choice.
 - Collision: our own light AABB and capsule, Rapier later.
 - Brick library location: a git repo is the leaning choice.
 

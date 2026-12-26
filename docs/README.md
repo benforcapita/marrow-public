@@ -27,7 +27,7 @@ of bricks, games that [start from a `game.toml`](wiki/kernel.md#brick-and-game-m
 the host-side [control bus](lld/02-brick-system.md#control-bus), the shared
 [control API and CLI](lld/03-control-api.md) (`eng`, JSON-RPC `eng serve`, MCP, `inspect`, `ctl`),
 and the deterministic [system graph](lld/04-system-graph.md) (`eng graph`, JSON/HTML/Mermaid, seven planned MVP manifests).
-**Next:** review and approve draft [LLD 05: Scenes, prefabs and reflection](lld/05-scenes.md) and its Q1–Q4 open decisions before drafting Plan 05.
+**Next:** review and approve [Plan 05: Scenes, prefabs and reflection](plans/05-scenes.md) ([LLD 05](lld/05-scenes.md), [D058](wiki/decisions.md#d058)) before coding step 05.
 See [where we left off](TASKS.md#where-we-left-off). The other commands in the design
 documents describe targets, not necessarily installed features.
 
@@ -41,6 +41,7 @@ documents describe targets, not necessarily installed features.
 - [LLD 02: Brick system](lld/02-brick-system.md): manifests, resolution, native linking and the host control bus are implemented.
 - [LLD 03: Control API and CLI](lld/03-control-api.md): `eng-control`, `eng` CLI, host-only `inspect`, JSON-RPC `eng serve` and MCP are implemented ([D056](wiki/decisions.md#d056)).
 - [LLD 04: System graph](lld/04-system-graph.md): `BrickStatus`, seven planned MVP manifests, `GraphModel`, JSON/HTML/Mermaid renderers, and `eng graph` across CLI, JSON-RPC and MCP are implemented ([D057](wiki/decisions.md#d057)).
+- [LLD 05: Scenes, prefabs and reflection](lld/05-scenes.md): approved ([D058](wiki/decisions.md#d058)); [Plan 05](plans/05-scenes.md) awaits Ben's approval before coding.
 - [LLD index and tasks](TASKS.md): each numbered heading links to a design. Steps 03-15 include outlines and separate [gameplay brick designs](lld/11-gameplay.md).
 - [Project rules](../AGENTS.md): authoritative boundaries and definition of done.
 - [Rust development and failure prevention](rust-guardrails.md): what to do after a failure, how to select a guardrail and how to prove it works.
@@ -55,7 +56,7 @@ failure cases, tests and a runnable exit check. Record Ben's approval of it and 
 - The module list names **seven** MVP bricks, despite the diagram caption saying eight. `eng-cli` is the shell, not a brick.
 - The HLD both includes and defers Rust generation. The repository build order explicitly includes Narrow-to-Rust in step 13. Steps 09 and 13 belong in `narrow-lang`; Marrow owns the `eng-script` host and integration tests. Start with native Rust bricks.
 - The project rules settle the name (Marrow) and agent transports (JSON-RPC and MCP over one command set). There is no editor. The graph is read-only.
-- The HLD mentions both a 2D proof and a side-scroller. Use neutral fixtures until Ben chooses the sample. No sample mechanics belong in the kernel.
+- The HLD mentions both a 2D proof and a side-scroller. The first sample is a 2.5D side-scroller ([D058](wiki/decisions.md#d058)); keep using neutral fixtures until sample gameplay arrives in step 11. No sample mechanics belong in the kernel.
 
 ## Decisions for Ben
 
@@ -66,7 +67,5 @@ For timing questions, prefer responsiveness over throughput when they conflict (
 | Needed by | Decision | Current recommendation, not approval |
 | --- | --- | --- |
 | After work on bricks starts | Default bricks and their order | Deliberately left open until then. Each brick needs a recommended phase ([D020](wiki/decisions.md#d020)). |
-| 05 | Scene and prefab format | JSON with generated schemas; alternatives are RON and TOML. |
-| 05 | First sample | 2.5D side-scroller to exercise the camera, sprites and meshes together; alternatives are 2D or low-poly 3D. |
 | 11 | Collision implementation | Lightweight AABB and capsule tests first; defer Rapier. |
 | 14 | Shared brick library | Git repository rather than a local folder or registry. |

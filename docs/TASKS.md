@@ -10,7 +10,7 @@ not claims about what works today.
 ## Where we left off
 
 **26 December 2026: step 04 is implemented across a 2-PR stack. `eng graph` builds deterministic `graph.json`, escaped read-only `graph.html`, and Mermaid `graph.mmd` offline or live across CLI, JSON-RPC `eng serve`, and MCP, with seven planned MVP brick manifests.**
-Update this section whenever work stops. The [trace](wiki/traceability.md#16-system-graph-design) has the reasoning and evidence.
+Update this section whenever work stops. The [trace](wiki/traceability.md#17-scenes-prefabs-and-reflection-design) has the reasoning and evidence.
 
 | Part | State |
 | --- | --- |
@@ -24,7 +24,7 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#16-sys
 
 **Pick up here:**
 
-**Step 05:** Draft revised [LLD 05: Scenes, prefabs and reflection](lld/05-scenes.md) and settle the scene format and first sample decisions ([open decisions](README.md#decisions-for-ben)).
+**Step 05:** [LLD 05: Scenes, prefabs and reflection](lld/05-scenes.md) is approved ([D058](wiki/decisions.md#d058)). Review and approve [Plan 05](plans/05-scenes.md) before coding `eng-scene` ([D046](wiki/decisions.md#d046)).
 The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
 
 ## Before implementation

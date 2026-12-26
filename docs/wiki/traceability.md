@@ -532,4 +532,23 @@ and leaving [kernel.md](kernel.md) untouched?
 | Ben merged PR 33 and gave the go for plan 04 using LLD 04 recommendations for Q1–Q3 | Recorded [D057](decisions.md#d057), cleared the three resolved step 04 rows from [open decisions](../README.md#decisions-for-ben), drafted two-PR [plan 04](../plans/04-system-graph.md) awaiting Ben's approval before coding ([D046](decisions.md#d046)), and updated [TASKS.md](../TASKS.md#where-we-left-off); [kernel.md](kernel.md) untouched. |
 | Ben gave the go to implement step 04 per [plan 04](../plans/04-system-graph.md) with committed regression tests for every behavior | Implemented the 2-PR stack: PR 1 ([PR 36](https://github.com/benforcapita/marrow-engine/pull/36)) adds `BrickStatus` and `resolve()` maturity guard in `eng-brick`, seven planned MVP manifests at `bricks/<name>/brick.toml`, pure-`std` SHA-256 + `test-results.json` staleness, canonical `GraphModel`, and JSON/HTML/Mermaid renderers; PR 2 registers `graph` across `eng-control`, JSON-RPC `eng serve`, MCP `eng_graph`, and `eng graph` CLI (including client-local `--connect --out`) with `graph_parity` end-to-end tests. [kernel.md](kernel.md) remains untouched. |
 
+**Next:** [scenes, prefabs and reflection design](#17-scenes-prefabs-and-reflection-design).
+
+---
+
+## 17 Scenes, prefabs and reflection (design)
+
+**26 December 2026 | branch `docs/05-scenes-plan` | main at ddedfa0**
+
+**Question:** how does step 05 map text scenes and prefabs to registered entity
+kinds, generate JSON Schemas from one registry, resolve forward/mutual entity
+references atomically at startup, and save live worlds deterministically without
+leaking ephemeral runtime entity IDs or altering [kernel.md](kernel.md)?
+
+| Ben asked or directed | Outcome |
+| --- | --- |
+| Go ahead with step 05 following [D046](decisions.md#d046): draft revised LLD 05 (doc only, no code, no merging) and surface open decisions with recommendations | Drafted [LLD 05](../lld/05-scenes.md) on [PR 39](https://github.com/benforcapita/marrow-engine/pull/39), revised it through four adversarial QA Engineer reviews (deferred `TypeRegistry::validate()`, structural vs. registry-backed `eng check`, standalone `.prefab.json` partial-schema and root-ref deferral rules, slash-separated saved scene IDs, canonical file identity cycle detection, `SceneStartupHandle` error preservation across `RuntimeBuilder`/`LinkedGame`, and `inspect.non_finite_float` transport error contracts); [kernel.md](kernel.md) untouched. |
+| Q1–Q4 (scene format, first sample, reflection registry, two-phase startup hook & `InspectValue::Null`) | Settled in [D058](decisions.md#d058) (all Option A): JSON with Draft 2020-12 JSON Schemas (`.scene.json`/`.prefab.json`), 2.5D side-scroller first sample (neutral fixtures in step 05), explicit `TypeRegistry` in `engine/eng-scene`, and host-only `StartupPlan` hook + `InspectValue::Null`. |
+| Ben merged PR 39 and gave the go for plan 05 using LLD 05 recommendations for Q1–Q4 | Recorded [D058](decisions.md#d058), cleared the two resolved step 05 rows from [open decisions](../README.md#decisions-for-ben), drafted two-PR [plan 05](../plans/05-scenes.md) awaiting Ben's approval before coding ([D046](decisions.md#d046)), and updated [TASKS.md](../TASKS.md#where-we-left-off); [kernel.md](kernel.md) untouched. |
+
 **Next:** [where we left off](../TASKS.md#where-we-left-off).
