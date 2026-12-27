@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use eng_brick::FieldType;
+use eng_scene::TypeRegistry;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -68,7 +69,7 @@ const COMMANDS: &[CommandSpec] = &[
         scope: "project",
         valid_states: ALL_STATES,
         effect: "read",
-        description: "Validate game.toml and brick manifests and resolve the system plan.",
+        description: "Validate game.toml, brick manifests and scene files and resolve the system plan.",
     },
     CommandSpec {
         name: "ctl",
@@ -316,6 +317,19 @@ fn commands_payload(live: bool) -> Vec<Value> {
             })
         })
         .collect()
+}
+
+/// The `project` schema, plus the scene and prefab JSON Schema under
+/// `scene_schema` when the game supplies its registry.
+pub fn project_schema_with_registry(
+    root: &Path,
+    registry: Option<&TypeRegistry>,
+) -> Result<Value, EngineError> {
+    let mut payload = describe("project", Some(root), None)?;
+    if let Some(registry) = registry {
+        payload["scene_schema"] = registry.to_json_schema()?;
+    }
+    Ok(payload)
 }
 
 pub fn describe(

@@ -343,6 +343,7 @@ version = "0.1.0"
 dependencies = [
  "eng-brick",
  "eng-core",
+ "eng-scene",
  "serde",
  "serde_json",
 ]
@@ -850,6 +851,7 @@ dependencies = [
  "eng-cli",
  "eng-control",
  "eng-core",
+ "eng-scene",
  "serde_json",
  "testing-checker",
  "testing-collision",

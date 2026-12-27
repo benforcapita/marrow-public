@@ -4,9 +4,12 @@ use crate::SceneError;
 use crate::registry::{FieldSpec, SceneFieldType, TypeRegistry};
 
 const DRAFT: &str = "https://json-schema.org/draft/2020-12/schema";
-const ENTITY_PATTERN: &str = "^(self|/?[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*)*)$";
-const SEGMENT_PATTERN: &str = "^[a-z][a-z0-9-]*$";
-const EXPANDED_PATTERN: &str = "^[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*)*$";
+// Each lookahead rejects the loader's reserved token "self" as a whole
+// segment while keeping names like "selfish" or "myself" legal.
+const ENTITY_PATTERN: &str =
+    "^(self|/?(?!self(?:/|$))[a-z][a-z0-9-]*(/(?!self(?:/|$))[a-z][a-z0-9-]*)*)$";
+const SEGMENT_PATTERN: &str = "^(?!self$)[a-z][a-z0-9-]*$";
+const EXPANDED_PATTERN: &str = "^(?!self(?:/|$))[a-z][a-z0-9-]*(/(?!self(?:/|$))[a-z][a-z0-9-]*)*$";
 
 fn object(entries: impl IntoIterator<Item = (String, Value)>) -> Value {
     Value::Object(entries.into_iter().collect::<Map<String, Value>>())

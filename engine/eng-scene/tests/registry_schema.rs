@@ -427,7 +427,7 @@ fn json_schema_is_deterministic_and_kind_dispatched() -> Test {
     );
     assert_eq!(
         fighter["properties"]["target"]["pattern"],
-        "^(self|/?[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*)*)$"
+        "^(self|/?(?!self(?:/|$))[a-z][a-z0-9-]*(/(?!self(?:/|$))[a-z][a-z0-9-]*)*)$"
     );
     assert_eq!(
         fighter["properties"]["target"]["x-marrow-target-kind"],
@@ -503,5 +503,119 @@ fn json_schema_is_deterministic_and_kind_dispatched() -> Test {
         .as_array()
         .ok_or("missing overrides anyOf")?;
     assert_eq!(any_of.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn schema_patterns_reject_self_segments_exactly_like_the_loader() -> Test {
+    let mut registry = TypeRegistry::new();
+    register_fighter(&mut registry, None)?;
+    let schema = registry.to_json_schema()?;
+    // Segment grammar in ECMA-262 form: a kebab-case segment that is never
+    // exactly "self", the loader's reserved token.
+    let segment = "^(?!self$)[a-z][a-z0-9-]*$";
+    let expanded = "^(?!self(?:/|$))[a-z][a-z0-9-]*(/(?!self(?:/|$))[a-z][a-z0-9-]*)*$";
+
+    let scene_branch = &schema["scene"]["properties"]["entities"]["items"]["oneOf"][0];
+    assert_eq!(scene_branch["properties"]["id"]["pattern"], expanded);
+    let prefab_branch = &schema["prefab"]["properties"]["entities"]["items"]["oneOf"][0];
+    assert_eq!(prefab_branch["properties"]["id"]["pattern"], segment);
+    let instance = &schema["scene"]["properties"]["prefabs"]["items"]["properties"]["id"];
+    assert_eq!(instance["pattern"], segment);
+    Ok(())
+}
+
+#[test]
+fn a_registered_kind_constructs_and_inspects_its_values() -> Test {
+    let mut registry = TypeRegistry::new();
+    register_fighter(&mut registry, None)?;
+    let values = BTreeMap::from([("health".into(), ResolvedValue::I64(4))]);
+    let fighter = registry.construct("fighter", &values)?;
+    assert_eq!(
+        registry.inspect("fighter", fighter.as_ref())?,
+        BTreeMap::from([
+            ("health".into(), InspectValue::I64(4)),
+            ("target".into(), InspectValue::Null),
+        ])
+    );
+    let error = registry
+        .inspect("ghost", fighter.as_ref())
+        .err()
+        .ok_or("inspected an unregistered kind")?;
+    assert_eq!(error.code, "scene.unknown_kind");
+    Ok(())
+}
+
+#[test]
+fn an_optional_field_may_default_to_null() -> Test {
+    let mut registry = TypeRegistry::new();
+    let null = Some(SceneValue::Null);
+    registry.register::<Alpha>(
+        schema(
+            "alpha",
+            vec![field("speed", SceneFieldType::F32, true, null, None)],
+        ),
+        |_| Ok(Alpha { link: None }),
+        inspect_alpha,
+    )?;
+    registry.validate()?;
+    Ok(())
+}
+
+#[test]
+fn a_mismatched_default_names_the_field_type() -> Test {
+    let error = TypeRegistry::new()
+        .register::<Alpha>(
+            schema(
+                "alpha",
+                vec![field(
+                    "count",
+                    SceneFieldType::U64,
+                    false,
+                    Some(SceneValue::Bool(true)),
+                    None,
+                )],
+            ),
+            |_| Ok(Alpha { link: None }),
+            inspect_alpha,
+        )
+        .err()
+        .ok_or("accepted a mismatched default")?;
+    assert!(error.message.contains("not u64"), "{}", error.message);
+    Ok(())
+}
+
+#[test]
+fn the_schema_bounds_integers_and_requires_values_only_when_needed() -> Test {
+    let mut registry = TypeRegistry::new();
+    registry.register::<Alpha>(
+        schema(
+            "alpha",
+            vec![
+                field("signed", SceneFieldType::I64, true, None, None),
+                field(
+                    "unsigned",
+                    SceneFieldType::U64,
+                    false,
+                    Some(SceneValue::U64(1)),
+                    None,
+                ),
+            ],
+        ),
+        |_| Ok(Alpha { link: None }),
+        inspect_alpha,
+    )?;
+    let schema = registry.to_json_schema()?;
+    let properties = &schema["scene"]["$defs"]["alpha"]["properties"];
+    assert_eq!(properties["signed"]["minimum"], i64::MIN);
+    assert_eq!(properties["signed"]["maximum"], i64::MAX);
+    assert_eq!(properties["unsigned"]["minimum"], 0);
+    assert_eq!(properties["unsigned"]["maximum"], u64::MAX);
+    // One field is optional and the other has a default, so an entity may
+    // leave out "values".
+    assert_eq!(
+        schema["scene"]["properties"]["entities"]["items"]["oneOf"][0]["required"],
+        serde_json::json!(["id", "kind"])
+    );
     Ok(())
 }

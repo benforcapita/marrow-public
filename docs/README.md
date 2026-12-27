@@ -26,8 +26,9 @@ The runtime creates and removes entities. [See it in code](wiki/kernel.md#bricks
 of bricks, games that [start from a `game.toml`](wiki/kernel.md#brick-and-game-manifests),
 the host-side [control bus](lld/02-brick-system.md#control-bus), the shared
 [control API and CLI](lld/03-control-api.md) (`eng`, JSON-RPC `eng serve`, MCP, `inspect`, `ctl`),
-and the deterministic [system graph](lld/04-system-graph.md) (`eng graph`, JSON/HTML/Mermaid, seven planned MVP manifests).
-**Next:** review and approve [Plan 05: Scenes, prefabs and reflection](plans/05-scenes.md) ([LLD 05](lld/05-scenes.md), [D058](wiki/decisions.md#d058)) before coding step 05.
+the deterministic [system graph](lld/04-system-graph.md) (`eng graph`, JSON/HTML/Mermaid, seven planned MVP manifests),
+and text [scenes and prefabs](lld/05-scenes.md) (`eng-scene`, checked by `eng check`).
+**Next:** write [LLD 06: Platform and GPU](lld/06-platform.md) for Ben's approval.
 See [where we left off](TASKS.md#where-we-left-off). The other commands in the design
 documents describe targets, not necessarily installed features.
 
@@ -41,7 +42,7 @@ documents describe targets, not necessarily installed features.
 - [LLD 02: Brick system](lld/02-brick-system.md): manifests, resolution, native linking and the host control bus are implemented.
 - [LLD 03: Control API and CLI](lld/03-control-api.md): `eng-control`, `eng` CLI, host-only `inspect`, JSON-RPC `eng serve` and MCP are implemented ([D056](wiki/decisions.md#d056)).
 - [LLD 04: System graph](lld/04-system-graph.md): `BrickStatus`, seven planned MVP manifests, `GraphModel`, JSON/HTML/Mermaid renderers, and `eng graph` across CLI, JSON-RPC and MCP are implemented ([D057](wiki/decisions.md#d057)).
-- [LLD 05: Scenes, prefabs and reflection](lld/05-scenes.md): approved ([D058](wiki/decisions.md#d058)); [Plan 05](plans/05-scenes.md) awaits Ben's approval before coding.
+- [LLD 05: Scenes, prefabs and reflection](lld/05-scenes.md): `TypeRegistry`, scene and prefab files, prefab overrides, startup spawning, saving and JSON Schema export are implemented ([D058](wiki/decisions.md#d058)).
 - [LLD index and tasks](TASKS.md): each numbered heading links to a design. Steps 03-15 include outlines and separate [gameplay brick designs](lld/11-gameplay.md).
 - [Project rules](../AGENTS.md): authoritative boundaries and definition of done.
 - [Rust development and failure prevention](rust-guardrails.md): what to do after a failure, how to select a guardrail and how to prove it works.

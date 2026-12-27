@@ -694,3 +694,21 @@ fn save_scene_file_is_atomic_and_never_clobbers_on_failure() -> Test {
     assert!(written.contains("\"id\": \"fighter-0001\""));
     Ok(())
 }
+
+#[test]
+fn saving_skips_a_leftover_temp_file_and_reports_a_missing_folder() -> Test {
+    let root = project("temp-files")?;
+    let registry = registry()?;
+    let leftover = root.join(format!(".a.scene.json.tmp-{}-1", std::process::id()));
+    std::fs::write(&leftover, "leftover")?;
+    save_scene_file(&root.join("a.scene.json"), &[], &registry, None, None)?;
+    assert_eq!(std::fs::read_to_string(&leftover)?, "leftover");
+    assert!(root.join("a.scene.json").is_file());
+
+    let error = save_scene_file(&root.join("gone/a.scene.json"), &[], &registry, None, None)
+        .err()
+        .ok_or("saved into a missing folder")?;
+    assert_eq!(error.code, "scene.invalid_format");
+    assert!(error.message.contains("Cannot create a temp file"));
+    Ok(())
+}

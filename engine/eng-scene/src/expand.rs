@@ -100,7 +100,7 @@ impl Expander {
                 "Check the file's permissions.",
             )
         })?;
-        let document = parse_document(&bytes, display)?;
+        let document = parse_document(&bytes, display, false)?;
         self.expand_document(&document, display, prefix, false)
     }
 
@@ -203,7 +203,17 @@ impl Expander {
                     .iter()
                     .map(|(_, display)| display.clone())
                     .collect();
-                chain.push(child_display.clone());
+                let real = child_canonical
+                    .strip_prefix(&self.root)
+                    .unwrap_or(&child_canonical)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                // A symlink can close the cycle under another name.
+                chain.push(if child_display == real {
+                    child_display
+                } else {
+                    format!("{child_display} ({real})")
+                });
                 return Err(error(
                     "scene.prefab_cycle",
                     format!("Prefab cycle: {}.", chain.join(" -> ")),
@@ -296,6 +306,12 @@ enum Mode {
     StandalonePrefab,
 }
 
+/// JSON integers beyond 64 bits are parsed as floats, so only their size shows
+/// that the file did not write a decimal.
+fn exceeds_integers(value: f32) -> bool {
+    value >= u64::MAX as f32 || value <= i64::MIN as f32
+}
+
 fn check_value(
     field_type: SceneFieldType,
     optional: bool,
@@ -341,6 +357,10 @@ fn check_value(
                 format!("Field {path} expects i64 but {written} is out of range."),
                 "Use an integer within i64::MIN..=i64::MAX.",
             )),
+            SceneValue::F32(value) if exceeds_integers(value) => Err(mismatch(
+                format!("Field {path} expects i64 but {written} is out of range."),
+                "Use an integer within i64::MIN..=i64::MAX.",
+            )),
             _ => Err(mismatch(
                 format!(
                     "Field {path} expects i64 but the file wrote {} {written}.",
@@ -351,9 +371,12 @@ fn check_value(
         },
         SceneFieldType::U64 => match pending.value {
             SceneValue::U64(value) => Ok(SceneValue::U64(value)),
-            SceneValue::I64(value) if value >= 0 => Ok(SceneValue::U64(value as u64)),
             SceneValue::I64(_) => Err(mismatch(
                 format!("Field {path} expects u64 but {written} is negative."),
+                "Use a non-negative integer within 0..=u64::MAX.",
+            )),
+            SceneValue::F32(value) if exceeds_integers(value) => Err(mismatch(
+                format!("Field {path} expects u64 but {written} is out of range."),
                 "Use a non-negative integer within 0..=u64::MAX.",
             )),
             _ => Err(mismatch(
@@ -628,7 +651,7 @@ fn expand_root(
             "Check the file's permissions.",
         )
     })?;
-    let document = parse_document(&bytes, &display)?;
+    let document = parse_document(&bytes, &display, is_scene)?;
     let name = document.name.clone();
     let mut expander = Expander {
         root,
@@ -837,7 +860,11 @@ fn collect_project_files(
     })?;
     let mut scenes = discover(&root, "scenes", ".scene.json")?;
     if let Some(start) = start_scene {
-        let (_, display) = resolve_project_path(project_root, start)?;
+        let (_, display) =
+            resolve_project_path(project_root, start).map_err(|error| SceneError {
+                file: error.file.or_else(|| Some("game.toml".into())),
+                ..error
+            })?;
         if !scenes.contains(&display) {
             scenes.push(display);
         }

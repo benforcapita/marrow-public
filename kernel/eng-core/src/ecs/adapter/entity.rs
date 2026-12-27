@@ -376,10 +376,10 @@ impl<V: Send + Sync + 'static> AnyKind for Kind<V> {
     }
 
     fn attach_prepared(&mut self, world: &mut World, id: BevyEntity, values: Box<dyn Any>) {
-        // spawn_prepared matches this kind by TypeId, so the downcast holds.
-        if let Ok(values) = values.downcast::<V>() {
-            self.attach(world, id, *values);
-        }
+        let Ok(values) = values.downcast::<V>() else {
+            unreachable!("spawn_prepared matches kinds by TypeId, so the box always matches");
+        };
+        self.attach(world, id, *values);
     }
 
     fn inspect(&self, world: &World, out: &mut Vec<EntitySnapshot>) {

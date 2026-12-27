@@ -260,8 +260,13 @@ fn scalar_map(
 }
 
 /// Parses one scene or prefab envelope, failing closed on invalid UTF-8,
-/// malformed JSON, wrong `schema_version` and unknown fields.
-pub(crate) fn parse_document(bytes: &[u8], display: &str) -> Result<Document, SceneError> {
+/// malformed JSON, wrong `schema_version` and unknown fields. Only scenes may
+/// carry `name`; a prefab with one is invalid.
+pub(crate) fn parse_document(
+    bytes: &[u8],
+    display: &str,
+    is_scene: bool,
+) -> Result<Document, SceneError> {
     let text = std::str::from_utf8(bytes).map_err(|_| {
         invalid(
             "File is not valid UTF-8.".into(),
@@ -301,6 +306,13 @@ pub(crate) fn parse_document(bytes: &[u8], display: &str) -> Result<Document, Sc
         }
     }
     let name = match envelope.get("name") {
+        Some(_) if !is_scene => {
+            return Err(invalid(
+                "Prefab files do not carry \"name\"; only scenes name themselves.".into(),
+                Some(display.into()),
+                "Delete \"name\" from the prefab.",
+            ));
+        }
         Some(serde_json::Value::String(text)) => Some(text.clone()),
         Some(_) => {
             return Err(invalid(

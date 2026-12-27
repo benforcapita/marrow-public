@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use eng_brick::{BrickManifest, GameManifest, resolve};
+use eng_scene::TypeRegistry;
 use serde_json::{Value, json};
 
 use crate::error::EngineError;
@@ -231,12 +232,31 @@ pub fn list_bricks(root: &Path) -> Result<Value, EngineError> {
     Ok(json!({ "bricks": items }))
 }
 
-/// Validates `game.toml` and all brick manifests and runs `eng_brick::resolve`.
+/// Validates `game.toml`, all brick manifests and the structure of every scene
+/// and prefab. Entity kinds and fields need [`check_project_with_registry`].
 pub fn check_project(root: &Path) -> Result<Value, EngineError> {
     let game = load_game(root)?;
+    let plan = check_bricks(root, &game)?;
+    eng_scene::validate_project_structural(root, game.start_scene())?;
+    Ok(plan)
+}
+
+/// Runs every [`check_project`] check and also validates each scene and prefab
+/// against the kinds and fields the game registered.
+pub fn check_project_with_registry(
+    root: &Path,
+    registry: &TypeRegistry,
+) -> Result<Value, EngineError> {
+    let game = load_game(root)?;
+    let plan = check_bricks(root, &game)?;
+    eng_scene::validate_project(root, game.start_scene(), registry)?;
+    Ok(plan)
+}
+
+fn check_bricks(root: &Path, game: &GameManifest) -> Result<Value, EngineError> {
     let bricks = load_bricks(root)?;
     let available: Vec<&BrickManifest> = bricks.iter().map(|(_, m)| m).collect();
-    let plan = resolve(&game, &available)?;
+    let plan = resolve(game, &available)?;
 
     let selected: Vec<Value> = plan
         .bricks()

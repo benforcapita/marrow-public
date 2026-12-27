@@ -444,3 +444,126 @@ fn eng_graph_cli_offline_json_validation_and_connect_out() -> Result<(), Box<dyn
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+fn check_failure(root: &std::path::Path) -> Result<Value, Box<dyn std::error::Error>> {
+    let out = eng(&["check", "--path", &root.display().to_string()])?;
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty());
+    assert_eq!(out.stderr.iter().filter(|&&b| b == b'\n').count(), 1);
+    let error: Value = serde_json::from_slice(&out.stderr)?;
+    assert!(error["hint"].as_str().is_some_and(|hint| !hint.is_empty()));
+    Ok(error)
+}
+
+#[test]
+fn check_reports_structural_scene_failures() -> Result<(), Box<dyn std::error::Error>> {
+    const SCENE: &str = "scenes/a.scene.json";
+    const CHILD: &str = r#"{ "schema_version": 1, "entities": [ { "id": "b", "kind": "unit" } ] }"#;
+    // Each case: label, files to write, code, file, and text the message names.
+    type Case<'a> = (&'a str, Vec<(&'a str, &'a [u8])>, &'a str, &'a str, &'a str);
+    let cases: Vec<Case> = vec![
+        ("json", vec![(SCENE, b"{")], "scene.invalid_format", SCENE, ""),
+        ("utf8", vec![(SCENE, b"\xff\xfe")], "scene.invalid_format", SCENE, "UTF-8"),
+        (
+            "version",
+            vec![(SCENE, br#"{ "schema_version": 2 }"#)],
+            "scene.unsupported_version",
+            SCENE,
+            "schema_version",
+        ),
+        (
+            "envelope",
+            vec![(SCENE, br#"{ "schema_version": 1, "extra": 1 }"#)],
+            "scene.invalid_format",
+            SCENE,
+            "extra",
+        ),
+        (
+            "missing-prefab",
+            vec![(SCENE, br#"{ "schema_version": 1, "prefabs": [ { "id": "p", "prefab": "prefabs/gone.prefab.json" } ] }"#)],
+            "scene.prefab_not_found",
+            SCENE,
+            "prefabs/gone.prefab.json",
+        ),
+        (
+            "cycle",
+            vec![
+                ("prefabs/a.prefab.json", br#"{ "schema_version": 1, "prefabs": [ { "id": "x", "prefab": "prefabs/b.prefab.json" } ] }"#),
+                ("prefabs/b.prefab.json", br#"{ "schema_version": 1, "prefabs": [ { "id": "x", "prefab": "prefabs/c.prefab.json" } ] }"#),
+                ("prefabs/c.prefab.json", br#"{ "schema_version": 1, "prefabs": [ { "id": "x", "prefab": "prefabs/a.prefab.json" } ] }"#),
+            ],
+            "scene.prefab_cycle",
+            "prefabs/c.prefab.json",
+            "prefabs/a.prefab.json -> prefabs/b.prefab.json -> prefabs/c.prefab.json -> prefabs/a.prefab.json",
+        ),
+        (
+            "duplicate",
+            vec![
+                ("prefabs/child.prefab.json", CHILD.as_bytes()),
+                (SCENE, br#"{ "schema_version": 1, "entities": [ { "id": "p/b", "kind": "unit" } ], "prefabs": [ { "id": "p", "prefab": "prefabs/child.prefab.json" } ] }"#),
+            ],
+            "scene.duplicate_entity",
+            "prefabs/child.prefab.json",
+            "p/b",
+        ),
+        (
+            "override",
+            vec![
+                ("prefabs/child.prefab.json", CHILD.as_bytes()),
+                (SCENE, br#"{ "schema_version": 1, "prefabs": [ { "id": "p", "prefab": "prefabs/child.prefab.json", "overrides": { "c": {} } } ] }"#),
+            ],
+            "scene.invalid_override",
+            SCENE,
+            "c",
+        ),
+        (
+            "parent-path",
+            vec![(SCENE, br#"{ "schema_version": 1, "prefabs": [ { "id": "p", "prefab": "../out.prefab.json" } ] }"#)],
+            "scene.invalid_format",
+            SCENE,
+            "../out.prefab.json",
+        ),
+    ];
+    for (label, files, code, file, text) in cases {
+        let root = temp_dir(&format!("scene-{label}"));
+        for (path, body) in [("game.toml", b"[bricks]\n".as_slice())]
+            .iter()
+            .chain(&files)
+        {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().ok_or("no parent")?)?;
+            fs::write(path, body)?;
+        }
+        let error = check_failure(&root)?;
+        assert_eq!(error["code"], code, "{label}: {error}");
+        assert_eq!(error["file"], file, "{label}: {error}");
+        assert!(
+            error["message"].as_str().is_some_and(|m| m.contains(text)),
+            "{label}: {error}"
+        );
+        fs::remove_dir_all(&root)?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn check_rejects_a_scene_symlink_that_leaves_the_project() -> Result<(), Box<dyn std::error::Error>>
+{
+    let root = temp_dir("scene-symlink");
+    let outside = temp_dir("scene-symlink-outside");
+    fs::create_dir_all(root.join("scenes"))?;
+    fs::create_dir_all(&outside)?;
+    fs::write(root.join("game.toml"), "[bricks]\n")?;
+    fs::write(outside.join("a.scene.json"), r#"{ "schema_version": 1 }"#)?;
+    std::os::unix::fs::symlink(
+        outside.join("a.scene.json"),
+        root.join("scenes/a.scene.json"),
+    )?;
+    let error = check_failure(&root)?;
+    assert_eq!(error["code"], "scene.invalid_format");
+    assert_eq!(error["file"], "scenes/a.scene.json");
+    fs::remove_dir_all(&root)?;
+    fs::remove_dir_all(&outside)?;
+    Ok(())
+}

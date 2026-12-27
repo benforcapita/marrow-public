@@ -2,6 +2,7 @@ use std::fmt;
 
 use eng_brick::{ControlError, ManifestError};
 use eng_core::RuntimeError;
+use eng_scene::SceneError;
 use serde::{Deserialize, Serialize};
 
 /// Transport-independent error category used to map [`EngineError`] onto CLI
@@ -202,6 +203,20 @@ impl From<ManifestError> for EngineError {
                 })
             }),
             class: ErrorClass::Project,
+        }
+    }
+}
+
+impl From<SceneError> for EngineError {
+    fn from(error: SceneError) -> Self {
+        let message = match error.path {
+            Some(path) => format!("{path}: {}", error.message),
+            None => error.message,
+        };
+        let mapped = Self::project(error.code, message, error.hint);
+        match error.file {
+            Some(file) => mapped.with_file(file),
+            None => mapped,
         }
     }
 }

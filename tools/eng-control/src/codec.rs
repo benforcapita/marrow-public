@@ -4,7 +4,7 @@ use eng_brick::{ControlArgs, ControlValue, FieldType};
 use eng_core::{Entity, EntitySnapshot, InspectValue, Tick};
 use serde_json::{Map, Value, json};
 
-use crate::error::EngineError;
+use crate::error::{EngineError, ErrorClass};
 
 /// Decodes raw JSON parameters strictly against a control's declared schema.
 /// Rejects coercion (`"1"` for `i64`, `1.5` for `u64`, `1` for `bool`, invalid
@@ -133,29 +133,42 @@ fn decode_value(
     }
 }
 
-fn encode_inspect_value(value: &InspectValue) -> Value {
-    match value {
+/// Encodes one inspected field. JSON has no `NaN` or infinity and would write
+/// them as `null`, which already means an empty optional field.
+fn encode_inspect_value(
+    entity: Entity,
+    field: &str,
+    value: &InspectValue,
+) -> Result<Value, EngineError> {
+    Ok(match value {
         InspectValue::Bool(v) => json!(v),
         InspectValue::I64(v) => json!(v),
         InspectValue::U64(v) => json!(v),
+        InspectValue::F32(v) if !v.is_finite() => {
+            return Err(EngineError::new(
+                ErrorClass::Runtime,
+                "inspect.non_finite_float",
+                format!("Entity {} field {field:?} holds {v}.", entity.to_bits()),
+                "Keep NaN and infinity out of entity values.",
+            ));
+        }
         InspectValue::F32(v) => json!(v),
         InspectValue::String(v) => json!(v),
         InspectValue::Entity(v) => json!(v.to_bits()),
-        // PR 1 keeps the wire green; Task 5 adds the non-finite F32 guard.
         InspectValue::Null => Value::Null,
-    }
+    })
 }
 
-fn encode_one(snapshot: &EntitySnapshot) -> Value {
+fn encode_one(snapshot: &EntitySnapshot) -> Result<Value, EngineError> {
     let mut values = Map::new();
     for (k, v) in &snapshot.values {
-        values.insert(k.clone(), encode_inspect_value(v));
+        values.insert(k.clone(), encode_inspect_value(snapshot.id, k, v)?);
     }
-    json!({
+    Ok(json!({
         "id": snapshot.id.to_bits(),
         "kind": snapshot.kind,
         "values": Value::Object(values),
-    })
+    }))
 }
 
 /// Filters and encodes host-only entity snapshots for `inspect`.
@@ -192,7 +205,10 @@ pub fn encode_snapshots(
         ));
     }
 
-    let entities: Vec<Value> = filtered.into_iter().map(encode_one).collect();
+    let entities = filtered
+        .into_iter()
+        .map(encode_one)
+        .collect::<Result<Vec<Value>, _>>()?;
     Ok(json!({
         "tick": tick.0,
         "entities": entities,

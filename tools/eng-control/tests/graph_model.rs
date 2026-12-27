@@ -773,7 +773,48 @@ fn invalid_utf8_test_results_returns_graph_invalid_test_results() -> TestResult 
     Ok(())
 }
 
+// Runs on macOS too: escaping is pure byte work and never touches the disk.
 #[cfg(unix)]
+#[test]
+fn non_utf8_directory_names_escape_into_distinct_graph_paths() -> TestResult {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let fe = eng_control::graph::escape_path_segment(OsStr::from_bytes(&[0xfe]));
+    let ff = eng_control::graph::escape_path_segment(OsStr::from_bytes(&[0xff]));
+    assert_ne!(fe, ff, "distinct directory names collapsed into one path");
+    assert_eq!(
+        eng_control::graph::escape_path_segment(OsStr::from_bytes(b"alpha")),
+        "alpha"
+    );
+    assert_eq!(
+        eng_control::graph::escape_path_segment(OsStr::from_bytes(b"a%b")),
+        "a%25b",
+        "a literal percent must escape, or escapes stop being injective"
+    );
+    assert_eq!(
+        eng_control::graph::escape_path_segment(OsStr::from_bytes(&[b'a', 0xfe, b'b'])),
+        "a%FEb"
+    );
+    assert_eq!(
+        eng_control::graph::escape_path_segment(OsStr::from_bytes("a-b".as_bytes())),
+        "a-b"
+    );
+    // A name ending mid-sequence escapes the dangling bytes too.
+    assert_eq!(
+        eng_control::graph::escape_path_segment(OsStr::from_bytes(&[0xc3])),
+        "%C3"
+    );
+    assert_eq!(
+        eng_control::graph::escape_path_segment(OsStr::from_bytes(&[b'a', 0xc3])),
+        "a%C3"
+    );
+    Ok(())
+}
+
+// macOS refuses non-UTF-8 directory names at the filesystem layer, so the
+// end-to-end fixture can only exist on other unixes.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn distinct_non_utf8_brick_directories_do_not_collapse() -> TestResult {
     use std::ffi::OsStr;
@@ -796,6 +837,13 @@ fn distinct_non_utf8_brick_directories_do_not_collapse() -> TestResult {
     let model = build_graph(&dir, None, None)?;
     assert!(model.nodes.iter().any(|n| n.id == "brick:alpha@0.1.0"));
     assert!(model.nodes.iter().any(|n| n.id == "brick:beta@0.1.0"));
+    let paths: Vec<&str> = model
+        .nodes
+        .iter()
+        .filter_map(|n| n.manifest_path.as_deref())
+        .collect();
+    assert_eq!(paths.len(), 2, "{paths:?}");
+    assert_ne!(paths[0], paths[1], "both bricks claim the same file");
 
     let _ = fs::remove_dir_all(&dir);
     Ok(())

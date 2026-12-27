@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Breaks the kernel lines this branch changed, and fails when no test notices a
-# break. Run before opening a kernel PR. On main itself the diff is empty, so
-# there is nothing to check.
+# Breaks the kernel, eng-scene and eng-control lines this branch changed, and
+# fails when no test notices a break. Run before opening a PR that changes
+# them. On main itself the diff is empty, so there is nothing to check.
+
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source checks/env.sh
@@ -21,4 +22,4 @@ fi
 mkdir -p target
 diff_file="$PWD/target/branch.diff"
 git diff "$base" > "$diff_file"
-cargo mutants --in-diff "$diff_file" -p eng-core -p eng-brick --output target/mutants -- --locked
+cargo mutants --in-diff "$diff_file" -p eng-core -p eng-brick -p eng-scene -p eng-control --output target/mutants -- --locked

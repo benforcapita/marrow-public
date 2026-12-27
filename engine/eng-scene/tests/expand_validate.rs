@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use eng_core::{Entity, InspectValue};
 use eng_scene::{
     ExpandedScene, FieldSpec, KindSchema, ResolvedValue, SceneError, SceneFieldType, SceneValue,
-    TypeRegistry, expand_and_validate_scene, expand_scene_structural, validate_prefab_typed,
-    validate_project, validate_project_structural,
+    TypeRegistry, expand_and_validate_scene, expand_scene_structural, validate_prefab_structural,
+    validate_prefab_typed, validate_project, validate_project_structural,
 };
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -671,7 +671,13 @@ fn symlink_alias_cycle_is_caught_on_first_revisit() -> Test {
         .err()
         .ok_or("accepted a symlink alias cycle")?;
     assert_eq!(error.code, "scene.prefab_cycle");
-    assert!(error.message.contains("prefabs/real.prefab.json"));
+    assert!(
+        error.message.contains(
+            "prefabs/real.prefab.json -> prefabs/alias.prefab.json (prefabs/real.prefab.json)"
+        ),
+        "{}",
+        error.message
+    );
     Ok(())
 }
 
@@ -1063,5 +1069,230 @@ fn discovery_rejects_symlinks_escaping_the_project_root() -> Test {
         .ok_or("accepted a discovered symlink escaping the root")?;
     assert_eq!(error.code, "scene.invalid_format");
     assert!(!error.hint.is_empty());
+    Ok(())
+}
+
+struct Sampler;
+
+fn sampler_registry() -> Result<TypeRegistry, SceneError> {
+    let mut registry = TypeRegistry::new();
+    let fields = [
+        ("flag", SceneFieldType::Bool),
+        ("signed", SceneFieldType::I64),
+        ("unsigned", SceneFieldType::U64),
+        ("ratio", SceneFieldType::F32),
+        ("text", SceneFieldType::String),
+        ("link", SceneFieldType::Entity),
+    ];
+    registry.register::<Sampler>(
+        schema(
+            "sampler",
+            fields
+                .into_iter()
+                .map(|(name, field_type)| field(name, field_type, true, None, None))
+                .collect(),
+        ),
+        |_| Ok(Sampler),
+        |_| BTreeMap::new(),
+    )?;
+    Ok(registry)
+}
+
+fn sample(
+    root: &Path,
+    name: &str,
+    json: &str,
+) -> Result<ExpandedScene, Box<dyn std::error::Error>> {
+    write(
+        root,
+        "scenes/s.scene.json",
+        &format!(
+            r#"{{ "schema_version": 1, "entities": [ {{ "id": "e", "kind": "sampler", "values": {{ "{name}": {json} }} }} ] }}"#
+        ),
+    )?;
+    Ok(expand_and_validate_scene(
+        root,
+        "scenes/s.scene.json",
+        &sampler_registry()?,
+    )?)
+}
+
+#[test]
+fn every_field_type_accepts_its_own_values_at_the_limits() -> Test {
+    let root = project("accepted-values")?;
+    for (name, json, expected) in [
+        ("flag", "true", SceneValue::Bool(true)),
+        ("signed", "7", SceneValue::I64(7)),
+        ("signed", "-9223372036854775808", SceneValue::I64(i64::MIN)),
+        ("signed", "9223372036854775807", SceneValue::I64(i64::MAX)),
+        ("unsigned", "0", SceneValue::U64(0)),
+        (
+            "unsigned",
+            "18446744073709551615",
+            SceneValue::U64(u64::MAX),
+        ),
+        ("ratio", "0.5", SceneValue::F32(0.5)),
+        ("ratio", "2", SceneValue::F32(2.0)),
+        ("ratio", "-2", SceneValue::F32(-2.0)),
+        ("text", r#""hi""#, SceneValue::String("hi".into())),
+        ("link", "null", SceneValue::Null),
+    ] {
+        let scene = sample(&root, name, json).map_err(|error| format!("{name} {json}: {error}"))?;
+        assert_eq!(
+            entity(&scene, "e")?.get(name),
+            Some(&expected),
+            "{name} {json}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn rejected_values_say_what_was_expected_and_what_is_wrong() -> Test {
+    let root = project("rejected-values")?;
+    for (name, json, message) in [
+        ("flag", "1", "expects bool but the file wrote integer 1"),
+        (
+            "signed",
+            "0.5",
+            "expects i64 but the file wrote decimal 0.5",
+        ),
+        (
+            "signed",
+            "9223372036854775808",
+            "expects i64 but 9223372036854775808 is out of range",
+        ),
+        (
+            "signed",
+            "18446744073709551616",
+            "expects i64 but 1.8446744073709552e+19 is out of range",
+        ),
+        (
+            "unsigned",
+            "18446744073709551616",
+            "expects u64 but 1.8446744073709552e+19 is out of range",
+        ),
+        (
+            "signed",
+            "-9223372036854775809",
+            "expects i64 but -9.223372036854776e+18 is out of range",
+        ),
+        (
+            "unsigned",
+            "0.5",
+            "expects u64 but the file wrote decimal 0.5",
+        ),
+        (
+            "unsigned",
+            "true",
+            "expects u64 but the file wrote bool true",
+        ),
+        ("unsigned", "-1", "expects u64 but -1 is negative"),
+        ("ratio", r#""x""#, "expects f32 but the file wrote string x"),
+        ("ratio", "1e39", "overflows to infinity"),
+        ("text", "1", "expects string but the file wrote integer 1"),
+        ("link", "1", "expects entity but the file wrote integer 1"),
+        ("link", r#""Not An ID""#, "violates the reference grammar"),
+        ("link", r#""a//b""#, "violates the reference grammar"),
+    ] {
+        let error = sample(&root, name, json)
+            .err()
+            .ok_or_else(|| format!("accepted {name} {json}"))?
+            .to_string();
+        assert!(error.contains(message), "{name} {json}: {error}");
+        assert!(error.contains("scenes/s.scene.json"), "{error}");
+        assert!(error.contains(&format!("e.{name}")), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_prefab_no_scene_uses_is_still_checked() -> Test {
+    let root = project("unused-prefab")?;
+    write(&root, "prefabs/broken.prefab.json", "{")?;
+    let error = validate_project_structural(&root, None)
+        .err()
+        .ok_or("skipped an unused prefab")?;
+    assert_eq!(error.code, "scene.invalid_format");
+    assert_eq!(error.file.as_deref(), Some("prefabs/broken.prefab.json"));
+    Ok(())
+}
+
+#[test]
+fn a_missing_start_scene_points_at_the_game_manifest() -> Test {
+    let root = project("missing-start")?;
+    let error = validate_project_structural(&root, Some("scenes/gone.scene.json"))
+        .err()
+        .ok_or("accepted a missing start_scene")?;
+    assert_eq!(error.code, "scene.invalid_format");
+    assert_eq!(error.file.as_deref(), Some("game.toml"));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn discovery_rejects_a_folder_symlink_that_leaves_the_project() -> Test {
+    let root = project("folder-escape")?;
+    let outside = project("folder-escape-outside")?;
+    std::fs::create_dir_all(root.join("scenes"))?;
+    // The folder holds no scenes, so only the folder itself can be rejected.
+    std::os::unix::fs::symlink(&outside, root.join("scenes/shared"))?;
+    let error = validate_project_structural(&root, None)
+        .err()
+        .ok_or("followed a folder out of the project")?;
+    assert_eq!(error.code, "scene.invalid_format");
+    assert_eq!(error.file.as_deref(), Some("scenes/shared"));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_cycle_entered_through_an_alias_still_names_the_real_file() -> Test {
+    let root = project("cycle-from-alias")?;
+    write(
+        &root,
+        "prefabs/real.prefab.json",
+        r#"{ "schema_version": 1, "prefabs": [ { "id": "next", "prefab": "prefabs/alias.prefab.json" } ] }"#,
+    )?;
+    std::os::unix::fs::symlink(
+        root.join("prefabs/real.prefab.json"),
+        root.join("prefabs/alias.prefab.json"),
+    )?;
+    let error = validate_prefab_typed(&root, "prefabs/alias.prefab.json", &registry()?)
+        .err()
+        .ok_or("accepted a cycle through an alias")?;
+    assert_eq!(error.code, "scene.prefab_cycle");
+    assert!(
+        error.message.contains(
+            "prefabs/alias.prefab.json -> prefabs/alias.prefab.json (prefabs/real.prefab.json)"
+        ),
+        "{}",
+        error.message
+    );
+    Ok(())
+}
+
+#[test]
+fn prefab_files_do_not_carry_a_scene_name() -> Test {
+    let root = project("prefab-name")?;
+    write(
+        &root,
+        "prefabs/named.prefab.json",
+        r#"{ "schema_version": 1, "name": "squad", "entities": [] }"#,
+    )?;
+    let error = validate_prefab_structural(&root, "prefabs/named.prefab.json")
+        .err()
+        .ok_or("accepted a prefab with a name")?;
+    assert_eq!(error.code, "scene.invalid_format");
+    assert!(error.message.contains("\"name\""), "{}", error.message);
+    assert!(!error.hint.is_empty());
+
+    // Scenes keep their name.
+    write(
+        &root,
+        "scenes/s.scene.json",
+        r#"{ "schema_version": 1, "name": "arena", "entities": [] }"#,
+    )?;
+    expand_scene_structural(&root, "scenes/s.scene.json")?;
     Ok(())
 }

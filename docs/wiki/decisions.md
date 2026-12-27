@@ -9,11 +9,11 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 
 | Area | Decisions |
 | --- | --- |
-| Product | [Kernel and bricks](#d001), [Five-part kernel](#d017), [Default bricks and order](#d020), [Responsiveness first](#d024), [Agent interface](#d002), [LLD 03 approved](#d056), [LLD 04 approved](#d057), [LLD 05 approved](#d058), [Narrow](#d003), [Renderer](#d004), [MIT license](#d054) |
+| Product | [Kernel and bricks](#d001), [Five-part kernel](#d017), [Default bricks and order](#d020), [Responsiveness first](#d024), [Agent interface](#d002), [LLD 03 approved](#d056), [LLD 04 approved](#d057), [LLD 05 approved](#d058), [Schema, loader and prefab grammar agree](#d060), [Narrow](#d003), [Renderer](#d004), [MIT license](#d054) |
 | ECS | [Backend](#d005), [Option B](#d006), [System parameters](#d019) |
 | Bricks | [Independent systems](#d036), [Entity creation](#d037), [Entities change themselves](#d039), [One step per tick](#d040), [Built into the API](#d041), [No memory in bricks](#d042), [LLD 02 approved](#d043), [Linking](#d044), [Host controls](#d045), [Resolver](#d038), [Same-phase order](#d030), [Manifest and resolution](#d031), [Typed control bus](#d032), [Shared infrastructure only](#d033), [Manifest parsing](#d034), [No self-send](#d049), [Known targets, no brick names](#d050), [Settings are entities](#d055) |
-| Runtime | [Time](#d007), [Randomness](#d018) (replaces [D008](#d008)), [Phases](#d021), [Separate ticks](#d027) (replaces [D022](#d022), [D023](#d023), [D025](#d025)), [Events](#d009), [Event timing](#d028) (replaces [D026](#d026)), [Scheduling](#d010), [Failures](#d011), [CLI](#d012), [Plain-value events](#d048), [Latest-tick drawing](#d051) |
-| Development | [Testing suite](#d029), [Guardrails](#d013), [Toolchains](#d014), [Dependency checks](#d015), [Wiki](#d016), [Conversation record](#d035), [Build workflow](#d046), [Tight gates](#d047), [Real test bricks](#d052), [Lint overrides and aliases](#d053) |
+| Runtime | [Host errors](#d059), [Time](#d007), [Randomness](#d018) (replaces [D008](#d008)), [Phases](#d021), [Separate ticks](#d027) (replaces [D022](#d022), [D023](#d023), [D025](#d025)), [Events](#d009), [Event timing](#d028) (replaces [D026](#d026)), [Scheduling](#d010), [Failures](#d011), [CLI](#d012), [Plain-value events](#d048), [Latest-tick drawing](#d051) |
+| Development | [Testing suite](#d029), [Guardrails](#d013), [Toolchains](#d014), [Dependency checks](#d015), [Wiki](#d016), [Conversation record](#d035), [Build workflow](#d046), [Tight gates](#d047), [Real test bricks](#d052), [Lint overrides and aliases](#d053), [Non-UTF-8 directory escaping](#d061) |
 
 ## D001
 
@@ -593,3 +593,33 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Decision:** Build step 05 with (Q1) UTF-8 JSON scene and prefab files (`.scene.json`, `.prefab.json`, `schema_version = 1`) validated against generated Draft 2020-12 JSON Schemas, (Q2) a 2.5D side-scroller as the first sample game (using neutral fixtures in step 05; sample gameplay arrives in step 11), (Q3) an explicit Marrow `TypeRegistry` in `engine/eng-scene` over the six canonical scalar/entity field types with zero `bevy_reflect` or third-party schema dependencies, and (Q4) a narrow host-only two-phase `StartupPlan` hook in `RuntimeBuilder::initialize()` (with a thin `LinkedGame` passthrough in `eng-brick`) plus `InspectValue::Null` (with non-finite `InspectValue::F32` guarded as `inspect.non_finite_float` in `eng-control`).
 - **Why:** JSON with generated Draft 2020-12 schemas adds zero external dependencies, supports explicit `null` clearing in overrides, and matches `eng-control`'s wire format; a 2.5D side-scroller exercises every MVP brick in one vertical slice; an explicit `TypeRegistry` preserves Option B ECS isolation ([D006](#d006), [LLD 01a](../lld/01a-ecs-adapter.md)) and guarantees one source of truth for validation, spawning, saving, and schema export; a host-only two-phase startup hook keeps initial spawning before tick 0 with atomic zero-leak rollback while leaving [kernel.md](kernel.md) untouched.
 - **Impact:** Resolves the step 05 open questions (scene format and first sample) in [open decisions](../README.md#decisions-for-ben). Grants a narrow, strictly host-only two-phase startup hook in `eng-core`/`eng-brick` (never reachable from `Brick`, `System`, `ReadSystem`, or `Me`) and adds `engine/eng-scene` outside `kernel/` with `ALLOWED_LOCAL["eng-scene"] = {"eng-core"}`. Guides [plan 05](../plans/05-scenes.md), which awaits Ben's approval before coding ([D046](#d046)).
+
+## D059
+
+- **Title:** Let hosts create a `RuntimeError`
+- **Recorded:** 2026-12-27
+- **Status:** Accepted
+- **Source:** Ben approved it in chat on 2026-12-27, after [PR 41](https://github.com/benforcapita/marrow-engine/pull/41) listed it as a change to the kernel's public API.
+- **Decision:** `RuntimeError::new` in `eng-core` is public. A host's `StartupPlan` returns the error to stop `initialize()`.
+- **Why:** A `StartupPlan` must return a `RuntimeError` to fail, and [plan 05](../plans/05-scenes.md) assumed hosts could create one. Every field was already public, so only the constructor was missing.
+- **Impact:** A host can create an error with any code, including one the kernel uses. `eng-scene` keeps its own `SceneError` and returns it through `SceneStartupHandle`, so a caller never has to recognize a scene failure by its kernel code.
+
+## D060
+
+- **Title:** Make the scene schema, loader and prefab grammar agree
+- **Recorded:** 2026-12-27
+- **Status:** Accepted
+- **Source:** Ben ruled in chat on 2026-12-27 that the design wins every disagreement: "i need the design to win in this argument, i need to keep the design so the kernel would be as lean as possible." The design is [LLD 05](../lld/05-scenes.md).
+- **Decision:** The exported JSON Schema rejects exactly the IDs the loader rejects: segments literally named `self` fail every pattern, enforced with ECMA-262 negative lookahead while names like `selfish` stay legal. Prefab files may not carry `name`; the parser rejects it with `scene.invalid_format`. `attach_prepared` treats its impossible downcast as an `unreachable!` invariant instead of silently dropping the entity.
+- **Why:** Two validators that disagree push the cost onto users: a file passes schema validation and then fails to load. Input the design gives no meaning must fail closed. An impossible state must never pass silently.
+- **Impact:** Schema and loader accept the same strings. Prefabs carrying `name` fail fast with a hint. The kernel gains no API and no error path; the invariant is a panic that cannot fire.
+
+## D061
+
+- **Title:** Escape non-UTF-8 brick directory names in the graph
+- **Recorded:** 2026-12-27
+- **Status:** Accepted
+- **Source:** Ben ruled in chat on 2026-12-27: "rewrite it, i need it to work on mac", about `distinct_non_utf8_brick_directories_do_not_collapse` in [graph_model.rs](../../tools/eng-control/tests/graph_model.rs).
+- **Decision:** `eng-control` renders brick path segments losslessly: valid UTF-8 passes through, `%` becomes `%25`, and non-UTF-8 bytes become `%XX` escapes, so distinct directory names never collapse into one displayed path. An in-memory injectivity test runs on every platform, including macOS. The end-to-end fixture test runs only on unixes that allow such directory names, strengthened to assert the two bricks get distinct paths.
+- **Why:** `to_string_lossy` collapsed distinct non-UTF-8 directories into one `manifest_path`, and the old test never noticed because node IDs come from manifest names. macOS refuses to create such directories at the filesystem layer, so the fixture test could never run there.
+- **Impact:** `bash checks/verify.sh` is fully green on macOS for the first time. Graph paths for hostile directory names are ugly but truthful.

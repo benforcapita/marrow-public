@@ -12,6 +12,43 @@ use crate::error::EngineError;
 use crate::schema::field_type_name;
 use crate::sha256;
 
+/// Renders one path segment losslessly for manifests and diagnostics: valid
+/// UTF-8 passes through, while `%` and non-UTF-8 bytes become `%XX` escapes,
+/// so distinct directory names never collapse into one displayed path.
+pub fn escape_path_segment(raw: &std::ffi::OsStr) -> String {
+    fn push_valid(out: &mut String, valid: &str) {
+        for ch in valid.chars() {
+            if ch == '%' {
+                out.push_str("%25");
+            } else {
+                out.push(ch);
+            }
+        }
+    }
+
+    let mut out = String::new();
+    let mut rest = raw.as_encoded_bytes();
+    while !rest.is_empty() {
+        match std::str::from_utf8(rest) {
+            Ok(valid) => {
+                push_valid(&mut out, valid);
+                break;
+            }
+            Err(error) => {
+                let good = error.valid_up_to();
+                // valid_up_to bytes are valid UTF-8, so lossy conversion loses nothing.
+                push_valid(&mut out, &String::from_utf8_lossy(&rest[..good]));
+                let bad_len = error.error_len().unwrap_or(rest.len() - good);
+                for byte in &rest[good..good + bad_len] {
+                    out.push_str(&format!("%{byte:02X}"));
+                }
+                rest = &rest[good + bad_len..];
+            }
+        }
+    }
+    out
+}
+
 /// System summary attached to a `brick:*` node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BrickSystemInfo {
@@ -375,7 +412,7 @@ fn discover_bricks(project_root: &Path) -> Result<(bool, Vec<DiscoveredBrick>), 
     let mut bricks = Vec::new();
     let mut seen: BTreeMap<(String, Version), String> = BTreeMap::new();
     for (raw_name, dir_path) in dirs {
-        let dir_name = raw_name.to_string_lossy();
+        let dir_name = escape_path_segment(&raw_name);
         let manifest_file = dir_path.join("brick.toml");
         if !manifest_file.is_file() {
             continue;

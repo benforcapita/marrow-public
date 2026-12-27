@@ -301,25 +301,6 @@ impl TypeRegistry {
         Ok((registered.inspect)(value))
     }
 
-    /// Attaches a constructed value to a pre-allocated entity through the
-    /// kind's monomorphized spawn adapter.
-    pub fn spawn(
-        &self,
-        kind: &str,
-        ctx: &mut StartupContext,
-        entity: Entity,
-        boxed: Box<dyn Any>,
-    ) -> Result<(), RuntimeError> {
-        let registered = self.kinds.get(kind).ok_or_else(|| {
-            RuntimeError::new(
-                "startup.unknown_kind",
-                format!("Kind {kind:?} is not registered in the game's TypeRegistry."),
-                "Register the kind in the game's TypeRegistry.",
-            )
-        })?;
-        (registered.spawn)(ctx, entity, boxed)
-    }
-
     /// The construct and spawn adapters for one kind, for moving into a
     /// startup plan's `'static` closure.
     pub(crate) fn adapters(&self, kind: &str) -> Result<(Arc<Construct>, Arc<Spawn>), SceneError> {

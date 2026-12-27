@@ -1,6 +1,6 @@
 # LLD 05: Scenes, prefabs and reflection
 
-**Approved ([D058](../wiki/decisions.md#d058)) — [Plan 05](../plans/05-scenes.md) awaits Ben's approval before coding ([D046](../wiki/decisions.md#d046)).** Needs
+**Implemented ([D058](../wiki/decisions.md#d058), [D059](../wiki/decisions.md#d059)); plan in [plan 05](../plans/05-scenes.md).** Needs
 [00](00-architecture.md), [01](01-kernel-runtime.md),
 [01a](01a-ecs-adapter.md), [02](02-brick-system.md) and
 [03](03-control-api.md). Follows [D002](../wiki/decisions.md#d002),
@@ -13,14 +13,14 @@
 | Part | State |
 | --- | --- |
 | [Open decisions for Ben](#open-decisions-for-ben) | Settled — Q1–Q4 Option A ([D058](../wiki/decisions.md#d058)) |
-| [Boundary and scope](#boundary-and-scope) | Approved |
-| [Reflected type registry and JSON schemas](#reflected-type-registry-and-json-schemas) | Approved |
-| [Scene and prefab file formats](#scene-and-prefab-file-formats) | Approved |
-| [Prefab expansion, references and overrides](#prefab-expansion-references-and-overrides) | Approved |
-| [Validation, two-phase spawning and cleanup](#validation-two-phase-spawning-and-cleanup) | Approved |
-| [Deterministic saving and round-trip](#deterministic-saving-and-round-trip) | Approved |
-| [Control API and CLI integration](#control-api-and-cli-integration) | Approved |
-| [Failure cases and verification](#failure-cases-and-verification) | Approved |
+| [Boundary and scope](#boundary-and-scope) | Implemented |
+| [Reflected type registry and JSON schemas](#reflected-type-registry-and-json-schemas) | Implemented |
+| [Scene and prefab file formats](#scene-and-prefab-file-formats) | Implemented |
+| [Prefab expansion, references and overrides](#prefab-expansion-references-and-overrides) | Implemented |
+| [Validation, two-phase spawning and cleanup](#validation-two-phase-spawning-and-cleanup) | Implemented |
+| [Deterministic saving and round-trip](#deterministic-saving-and-round-trip) | Implemented |
+| [Control API and CLI integration](#control-api-and-cli-integration) | Implemented |
+| [Failure cases and verification](#failure-cases-and-verification) | Implemented |
 
 ## Boundary and scope
 

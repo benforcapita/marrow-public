@@ -16,5 +16,8 @@ pub mod sha256;
 
 pub use dispatch::{Request, dispatch_offline};
 pub use error::{EngineError, ErrorClass};
-pub use schema::{CommandSpec, ControlInfo, command_input_schema, command_specs};
+pub use project::{check_project, check_project_with_registry};
+pub use schema::{
+    CommandSpec, ControlInfo, command_input_schema, command_specs, project_schema_with_registry,
+};
 pub use session::{SessionHandle, SessionState};
