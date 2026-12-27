@@ -438,12 +438,15 @@ pub struct GameBrick {
 struct GameData {
     #[serde(default)]
     bricks: BTreeMap<String, GameBrick>,
+    #[serde(default)]
+    start_scene: Option<String>,
 }
 
 #[derive(Debug)]
 pub struct GameManifest {
     bricks: BTreeMap<String, GameBrick>,
     file: String,
+    start_scene: Option<String>,
 }
 
 impl GameManifest {
@@ -474,6 +477,7 @@ impl GameManifest {
         Ok(Self {
             bricks: game.bricks,
             file: file.into(),
+            start_scene: game.start_scene,
         })
     }
 
@@ -483,6 +487,13 @@ impl GameManifest {
 
     pub fn bricks(&self) -> &BTreeMap<String, GameBrick> {
         &self.bricks
+    }
+
+    /// The scene the game loads at startup, exactly as written in game.toml,
+    /// or `None` when the game declares none. eng-scene normalizes and
+    /// validates the path when the scene loads.
+    pub fn start_scene(&self) -> Option<&str> {
+        self.start_scene.as_deref()
     }
 }
 

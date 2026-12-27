@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::ecs::adapter::entity::AnyKind;
+use crate::ecs::adapter::startup::StartupPlan;
 use crate::ecs::adapter::{Runner, system};
 use crate::schedule::plan;
 use crate::{
@@ -23,6 +24,7 @@ pub struct RuntimeBuilder {
     systems: Vec<Registration>,
     kinds: Vec<Box<dyn AnyKind>>,
     exports: Option<BTreeSet<EventType>>,
+    startup_plan: Option<StartupPlan>,
 }
 
 impl RuntimeBuilder {
@@ -68,6 +70,45 @@ impl RuntimeBuilder {
         self.exports
             .get_or_insert_with(BTreeSet::new)
             .extend(events);
+    }
+
+    /// Attaches a host-only startup plan (scene loading) that runs once inside
+    /// `initialize`, after brick startup systems and `at_start` entities,
+    /// strictly before tick 0. Attaching a second plan fails `initialize`:
+    ///
+    /// ```
+    /// use eng_core::{RuntimeBuilder, StartupPlan};
+    /// let mut game = RuntimeBuilder::new();
+    /// game.with_startup_plan(StartupPlan::new(|_| Ok(())));
+    /// game.with_startup_plan(StartupPlan::new(|_| Ok(())));
+    /// let error = match game.initialize() {
+    ///     Err(error) => error,
+    ///     Ok(_) => panic!("accepted two startup plans"),
+    /// };
+    /// assert_eq!(error.code, "runtime.duplicate_startup_plan");
+    /// ```
+    ///
+    /// It is host-only. A brick can never reach it:
+    ///
+    /// ```compile_fail,E0277
+    /// use eng_core::{RuntimeBuilder, StartupPlan};
+    /// RuntimeBuilder::new().import("bad", |brick| {
+    ///     brick.simulate("peek", |_: StartupPlan| Ok(()));
+    /// });
+    /// ```
+    pub fn with_startup_plan(&mut self, plan: StartupPlan) -> &mut Self {
+        if self.startup_plan.is_some() {
+            self.problem.get_or_insert_with(|| {
+                RuntimeError::new(
+                    "runtime.duplicate_startup_plan",
+                    "Two startup plans are attached.",
+                    "Attach one startup plan.",
+                )
+            });
+        } else {
+            self.startup_plan = Some(plan);
+        }
+        self
     }
 
     /// Every system imported so far.
@@ -124,7 +165,12 @@ impl RuntimeBuilder {
         }
         let kinds = check(self.kinds, &self.bricks, self.exports.as_ref())?;
         Ok(Runtime {
-            runner: Runner::start(plan(self.systems, &self.bricks)?, kinds, self.exports)?,
+            runner: Runner::start(
+                plan(self.systems, &self.bricks)?,
+                kinds,
+                self.exports,
+                self.startup_plan,
+            )?,
             report: RunReport {
                 frames: FrameCount(0),
             },

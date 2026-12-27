@@ -1,10 +1,11 @@
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use eng_brick::{
     ControlArgs, ControlValue, GameManifest, LinkedRuntime, ManifestError, NativeBrick, link,
     publish,
 };
-use eng_core::{Entity, FrameCount, SystemError, Tick};
+use eng_core::{Entity, FrameCount, InspectValue, StartupPlan, SystemError, Tick};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 type Trace = &'static Mutex<Vec<(Tick, i64)>>;
@@ -108,6 +109,46 @@ fn play(runtime: &mut LinkedRuntime) -> Test {
     runtime.enqueue("cap:counter/change", Tick(2), &amount(2))?;
     runtime.step()?;
     runtime.run(FrameCount(3))?;
+    Ok(())
+}
+
+#[test]
+fn linked_game_spawns_prepared_entities_before_tick_zero() -> Test {
+    let mut game = link(&selection("first", "")?, &[first::brick()?])?;
+    game.entity("counter", |kind| {
+        kind.inspect_with(|total: &i64| {
+            BTreeMap::from([("total".into(), InspectValue::I64(*total))])
+        });
+    });
+    game.with_startup_plan(StartupPlan::new(|ctx| {
+        let one = ctx.allocate("one")?;
+        let two = ctx.allocate("two")?;
+        ctx.spawn_prepared(one, 1_i64)?;
+        ctx.spawn_prepared(two, 2_i64)?;
+        Ok(())
+    }));
+    let runtime = game.initialize()?;
+    assert_eq!(runtime.tick(), Tick(0));
+    let snapshots = runtime.inspect()?;
+    assert_eq!(snapshots.len(), 2);
+    assert_eq!(snapshots[0].values["total"], InspectValue::I64(1));
+    assert_eq!(snapshots[1].values["total"], InspectValue::I64(2));
+    Ok(())
+}
+
+#[test]
+fn linked_game_aborts_atomically_when_the_startup_plan_fails() -> Test {
+    let mut game = link(&selection("first", "")?, &[first::brick()?])?;
+    game.with_startup_plan(StartupPlan::new(|ctx| {
+        let lone = ctx.allocate("lone")?;
+        ctx.spawn_prepared(lone, 1_i64)?;
+        Ok(())
+    }));
+    let error = game
+        .initialize()
+        .err()
+        .ok_or("initialized despite a failed startup plan")?;
+    assert_eq!(error.code, "startup.unknown_kind");
     Ok(())
 }
 

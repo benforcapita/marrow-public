@@ -3,7 +3,7 @@ use std::fmt;
 
 use eng_core::{
     Entity, EntitySnapshot, FrameCount, Kind, RunReport, Runtime, RuntimeBuilder, RuntimeError,
-    Tick, TickInput,
+    StartupPlan, Tick, TickInput,
 };
 
 use crate::FieldType;
@@ -225,6 +225,13 @@ impl LinkedGame {
         define: impl FnOnce(&mut Kind<V>),
     ) {
         self.builder.entity(name, define);
+    }
+
+    /// Attaches a host-only startup plan (scene loading) before the game
+    /// starts. Thin passthrough to the inner `RuntimeBuilder`.
+    pub fn with_startup_plan(&mut self, plan: StartupPlan) -> &mut Self {
+        self.builder.with_startup_plan(plan);
+        self
     }
 
     pub fn initialize(self) -> Result<LinkedRuntime, RuntimeError> {

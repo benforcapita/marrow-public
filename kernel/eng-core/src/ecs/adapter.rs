@@ -1,4 +1,5 @@
 pub(crate) mod entity;
+pub(crate) mod startup;
 pub(crate) mod system;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -137,14 +138,22 @@ impl Runner {
         plans: [Plan; 5],
         kinds: Vec<Box<dyn AnyKind>>,
         exports: Option<BTreeSet<EventType>>,
+        startup_plan: Option<startup::StartupPlan>,
     ) -> Result<Self, RuntimeError> {
-        Self::build(plans, kinds, exports, ScheduleBuildSettings::default())
+        Self::build(
+            plans,
+            kinds,
+            exports,
+            startup_plan,
+            ScheduleBuildSettings::default(),
+        )
     }
 
     fn build(
         plans: [Plan; 5],
         mut kinds: Vec<Box<dyn AnyKind>>,
         exports: Option<BTreeSet<EventType>>,
+        startup_plan: Option<startup::StartupPlan>,
         settings: ScheduleBuildSettings,
     ) -> Result<Self, RuntimeError> {
         let mut world = World::new();
@@ -165,6 +174,10 @@ impl Runner {
         let draw = build(Slot::Draw, draw)?;
         execute(&mut world, &mut startup)?;
         kinds.iter_mut().for_each(|kind| kind.start(&mut world));
+        // On error the unstarted world drops with the failed build.
+        if let Some(plan) = startup_plan {
+            plan.execute(&mut world, &mut kinds)?;
+        }
         Ok(Self {
             world,
             tick,
@@ -269,7 +282,7 @@ mod tests {
             ..Default::default()
         };
         let plans = plan(systems, &BTreeSet::default())?;
-        let mut runner = Runner::build(plans, vec![Box::new(adder)], None, settings)?;
+        let mut runner = Runner::build(plans, vec![Box::new(adder)], None, None, settings)?;
         for tick in 1..=60 {
             runner.step(Tick(tick))?;
         }
@@ -285,7 +298,7 @@ mod tests {
                 Ok(())
             });
             let plans = plan(vec![send], &BTreeSet::default())?;
-            let mut runner = Runner::start(plans, Vec::new(), None)?;
+            let mut runner = Runner::start(plans, Vec::new(), None, None)?;
             for tick in 1..=100 {
                 runner.step(Tick(tick))?;
                 if draws && tick % 3 == 0 {
@@ -310,7 +323,7 @@ mod tests {
             Ok(())
         });
         let plans = plan(vec![send], &BTreeSet::default())?;
-        let mut runner = Runner::start(plans, vec![Box::new(brief)], None)?;
+        let mut runner = Runner::start(plans, vec![Box::new(brief)], None, None)?;
         for tick in 1..=50 {
             runner.step(Tick(tick))?;
         }

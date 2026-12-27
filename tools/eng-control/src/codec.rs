@@ -141,6 +141,8 @@ fn encode_inspect_value(value: &InspectValue) -> Value {
         InspectValue::F32(v) => json!(v),
         InspectValue::String(v) => json!(v),
         InspectValue::Entity(v) => json!(v.to_bits()),
+        // PR 1 keeps the wire green; Task 5 adds the non-finite F32 guard.
+        InspectValue::Null => Value::Null,
     }
 }
 

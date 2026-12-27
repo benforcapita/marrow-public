@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "engine/eng-scene",
     "kernel/eng-brick",
     "kernel/eng-core",
     "testing-suite/bricks/*",

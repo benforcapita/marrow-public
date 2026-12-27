@@ -1,0 +1,12 @@
+[package]
+name = "eng-scene"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+eng-core = { path = "../../kernel/eng-core" }
+serde_json = "1"

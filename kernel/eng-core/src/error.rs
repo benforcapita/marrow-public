@@ -68,7 +68,9 @@ pub struct RuntimeError {
 }
 
 impl RuntimeError {
-    pub(crate) fn new(code: &'static str, message: impl Into<String>, hint: &'static str) -> Self {
+    /// Builds a kernel-shaped failure. Public so hosts attaching a
+    /// `StartupPlan` (scene loading) can fail startup with a structured error.
+    pub fn new(code: &'static str, message: impl Into<String>, hint: &'static str) -> Self {
         Self {
             code,
             message: message.into(),

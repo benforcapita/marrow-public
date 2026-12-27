@@ -220,6 +220,46 @@ class Boundaries(unittest.TestCase):
         self.assertIn("[profile.bench]", diagnostics)
         self.assertIn("[profile.measure.package.eng-core]", diagnostics)
 
+    def test_eng_scene_depends_only_on_eng_core(self):
+        accepted = list(violations(graph(
+            ("eng-scene", "eng-core", None),
+            members=("eng-scene", "eng-core"),
+        )))
+        self.assertEqual(accepted, [])
+        for forbidden in ("bevy_ecs", "eng-brick", "eng-control"):
+            with self.subTest(forbidden=forbidden):
+                errors = list(violations(graph(
+                    ("eng-scene", forbidden, None),
+                    members=("eng-scene",),
+                )))
+                self.assertTrue(any(f"eng-scene -> {forbidden}" in error for error in errors))
+        reverse = list(violations(graph(
+            ("eng-core", "eng-scene", None),
+            members=("eng-core",),
+        )))
+        self.assertTrue(any("eng-core -> eng-scene" in error for error in reverse))
+
+    def test_eng_cli_reaches_scenes_only_through_eng_control(self):
+        routed = list(violations(graph(
+            ("eng-cli", "eng-control", None),
+            ("eng-control", "eng-scene", None),
+            ("eng-scene", "eng-core", None),
+            members=("eng-cli", "eng-control", "eng-scene", "eng-core"),
+        )))
+        self.assertEqual(routed, [])
+        direct = list(violations(graph(
+            ("eng-cli", "eng-scene", None),
+            members=("eng-cli",),
+        )))
+        self.assertTrue(any("eng-cli -> eng-scene" in error for error in direct))
+        for hop in ("eng-core", "eng-brick"):
+            with self.subTest(hop=hop):
+                errors = list(violations(graph(
+                    ("eng-cli", hop, None),
+                    members=("eng-cli",),
+                )))
+                self.assertTrue(any(f"eng-cli -> {hop}" in error for error in errors))
+
     def test_eng_control_and_cli_boundaries(self):
         self.assertEqual(
             list(violations(graph(

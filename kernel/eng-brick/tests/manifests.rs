@@ -51,6 +51,27 @@ fn accepts_minimal_brick_and_empty_selection() -> Test {
     for source in ["", "[bricks]", "bricks = {}"] {
         let game = GameManifest::parse("game.toml", source)?;
         assert!(game.bricks().is_empty());
+        assert_eq!(game.start_scene(), None);
+    }
+    Ok(())
+}
+
+#[test]
+fn parses_optional_start_scene_and_rejects_non_string_values() -> Test {
+    let game = GameManifest::parse(
+        "game.toml",
+        "start_scene = 'scenes/arena.scene.json'\n[bricks]\n",
+    )?;
+    assert_eq!(game.start_scene(), Some("scenes/arena.scene.json"));
+    for source in [
+        "start_scene = 1",
+        "start_scene = ['a']",
+        "start_scene = true",
+    ] {
+        let error = GameManifest::parse("game.toml", source)
+            .err()
+            .ok_or("accepted a non-string start_scene")?;
+        assert_eq!(error.code, "brick.invalid_manifest", "{source}");
     }
     Ok(())
 }

@@ -16,6 +16,7 @@ mod runtime;
 mod schedule;
 
 pub use ecs::adapter::entity::{Entity, EntitySnapshot, InspectValue, Kind, Me};
+pub use ecs::adapter::startup::{EntityResolver, StartupContext, StartupPlan};
 pub use ecs::adapter::system::{Param, ReadSystem, System};
 pub use error::{Phase, RuntimeError, Slot, SystemError};
 #[doc(hidden)]

@@ -12,7 +12,7 @@ use crate::{Event, EventType, RuntimeError, SystemError, Tick};
 /// The name of one entity. It lets an event say who it is for, and nothing more:
 /// no one can use it to look inside the entity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Entity(BevyEntity);
+pub struct Entity(pub(crate) BevyEntity);
 
 impl Entity {
     /// Stable wire representation for host-side inspection and control parameters.
@@ -31,6 +31,7 @@ impl Entity {
 }
 
 /// Plain value reported by host-only entity inspection ([D056]).
+/// `Null` is an explicit absence, never a missing field.
 #[derive(Clone, Debug, PartialEq)]
 pub enum InspectValue {
     Bool(bool),
@@ -39,6 +40,7 @@ pub enum InspectValue {
     F32(f32),
     String(String),
     Entity(Entity),
+    Null,
 }
 
 /// Deterministic, read-only host snapshot of one living entity.
@@ -302,6 +304,18 @@ impl<V: Send + Sync + 'static> Kind<V> {
         self.living
             .extend(bodies.map(|body| world.spawn(body).id()));
     }
+
+    /// Attaches values to an entity a startup plan pre-allocated. The caller
+    /// guarantees the entity exists and has no body yet.
+    fn attach(&mut self, world: &mut World, id: BevyEntity, values: V) {
+        if let Ok(mut entity) = world.get_entity_mut(id) {
+            entity.insert(Body {
+                values,
+                leaving: false,
+            });
+            self.living.push(id);
+        }
+    }
 }
 
 /// A kind with its values hidden, so the runtime can hold every kind.
@@ -316,6 +330,8 @@ pub(crate) trait AnyKind: Send + Sync {
     fn react(&self, world: &mut World, tick: Tick, out: &mut Outbox) -> Result<(), SystemError>;
     /// Removes entities that left, then creates new ones.
     fn renew(&mut self, world: &mut World);
+    /// Attaches startup-plan values to a pre-allocated entity of this kind.
+    fn attach_prepared(&mut self, world: &mut World, id: BevyEntity, values: Box<dyn Any>);
     /// Appends host-only snapshots for every living entity of this kind.
     fn inspect(&self, world: &World, out: &mut Vec<EntitySnapshot>);
 }
@@ -357,6 +373,13 @@ impl<V: Send + Sync + 'static> AnyKind for Kind<V> {
         });
         let made: Vec<_> = self.makers.iter().flat_map(|make| make(world)).collect();
         self.create(world, made);
+    }
+
+    fn attach_prepared(&mut self, world: &mut World, id: BevyEntity, values: Box<dyn Any>) {
+        // spawn_prepared matches this kind by TypeId, so the downcast holds.
+        if let Ok(values) = values.downcast::<V>() {
+            self.attach(world, id, *values);
+        }
     }
 
     fn inspect(&self, world: &World, out: &mut Vec<EntitySnapshot>) {

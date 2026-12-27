@@ -1,0 +1,1067 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use eng_core::{Entity, InspectValue};
+use eng_scene::{
+    ExpandedScene, FieldSpec, KindSchema, ResolvedValue, SceneError, SceneFieldType, SceneValue,
+    TypeRegistry, expand_and_validate_scene, expand_scene_structural, validate_prefab_typed,
+    validate_project, validate_project_structural,
+};
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+struct Fighter {
+    health: i64,
+    speed: Option<f32>,
+    target: Option<Entity>,
+}
+
+struct Crystal {
+    power: u64,
+}
+
+fn field(
+    name: &str,
+    field_type: SceneFieldType,
+    optional: bool,
+    default: Option<SceneValue>,
+    target_kind: Option<&str>,
+) -> FieldSpec {
+    FieldSpec {
+        name: name.into(),
+        field_type,
+        optional,
+        default,
+        target_kind: target_kind.map(String::from),
+    }
+}
+
+fn schema(name: &str, fields: Vec<FieldSpec>) -> KindSchema {
+    KindSchema {
+        name: name.into(),
+        fields: fields
+            .into_iter()
+            .map(|field| (field.name.clone(), field))
+            .collect(),
+    }
+}
+
+fn construct_fighter(values: &BTreeMap<String, ResolvedValue>) -> Result<Fighter, SceneError> {
+    let health = match values.get("health") {
+        Some(ResolvedValue::I64(health)) => *health,
+        _ => 0,
+    };
+    let speed = match values.get("speed") {
+        Some(ResolvedValue::F32(speed)) => Some(*speed),
+        _ => None,
+    };
+    let target = match values.get("target") {
+        Some(ResolvedValue::Entity(entity)) => Some(*entity),
+        _ => None,
+    };
+    Ok(Fighter {
+        health,
+        speed,
+        target,
+    })
+}
+
+fn inspect_fighter(fighter: &Fighter) -> BTreeMap<String, InspectValue> {
+    let mut values = BTreeMap::from([("health".into(), InspectValue::I64(fighter.health))]);
+    values.insert(
+        "speed".into(),
+        fighter.speed.map_or(InspectValue::Null, InspectValue::F32),
+    );
+    values.insert(
+        "target".into(),
+        fighter
+            .target
+            .map_or(InspectValue::Null, InspectValue::Entity),
+    );
+    values
+}
+
+fn construct_crystal(values: &BTreeMap<String, ResolvedValue>) -> Result<Crystal, SceneError> {
+    let power = match values.get("power") {
+        Some(ResolvedValue::U64(power)) => *power,
+        _ => 0,
+    };
+    Ok(Crystal { power })
+}
+
+fn inspect_crystal(crystal: &Crystal) -> BTreeMap<String, InspectValue> {
+    BTreeMap::from([("power".into(), InspectValue::U64(crystal.power))])
+}
+
+fn registry() -> Result<TypeRegistry, SceneError> {
+    let mut registry = TypeRegistry::new();
+    registry.register::<Fighter>(
+        schema(
+            "fighter",
+            vec![
+                field("health", SceneFieldType::I64, false, None, None),
+                field(
+                    "speed",
+                    SceneFieldType::F32,
+                    true,
+                    Some(SceneValue::F32(1.5)),
+                    None,
+                ),
+                field(
+                    "target",
+                    SceneFieldType::Entity,
+                    true,
+                    None,
+                    Some("fighter"),
+                ),
+            ],
+        ),
+        construct_fighter,
+        inspect_fighter,
+    )?;
+    registry.register::<Crystal>(
+        schema(
+            "crystal",
+            vec![field(
+                "power",
+                SceneFieldType::U64,
+                false,
+                Some(SceneValue::U64(1)),
+                None,
+            )],
+        ),
+        construct_crystal,
+        inspect_crystal,
+    )?;
+    Ok(registry)
+}
+
+fn project(tag: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!("eng-scene-t3-{}-{tag}", std::process::id()));
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn write(root: &Path, rel: &str, body: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let path = root.join(rel);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, body)?;
+    Ok(())
+}
+
+/// The standard fixture: a scene with one direct entity and two instances of
+/// a nested prefab chain (diamond DAG), exercising every precedence layer.
+fn standard_project(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    write(
+        root,
+        "prefabs/pair.prefab.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [
+    { "id": "twin", "kind": "fighter", "values": { "health": 10 } },
+    { "id": "mate", "kind": "fighter", "values": { "health": 20, "target": "twin" } }
+  ]
+}"#,
+    )?;
+    write(
+        root,
+        "prefabs/squad.prefab.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [
+    { "id": "leader", "kind": "fighter", "values": { "health": 60, "target": null } },
+    { "id": "scout", "kind": "fighter", "values": { "health": 40, "target": "leader" } }
+  ],
+  "prefabs": [
+    {
+      "id": "inner",
+      "prefab": "prefabs/pair.prefab.json",
+      "overrides": { "twin": { "health": 5 } }
+    }
+  ]
+}"#,
+    )?;
+    write(
+        root,
+        "scenes/arena.scene.json",
+        r#"{
+  "schema_version": 1,
+  "name": "arena",
+  "entities": [
+    { "id": "player", "kind": "fighter", "values": { "health": 100, "target": "wave-a/scout" } }
+  ],
+  "prefabs": [
+    {
+      "id": "wave-a",
+      "prefab": "prefabs/squad.prefab.json",
+      "overrides": {
+        "scout": { "health": 25, "target": "/player" },
+        "leader": { "speed": null }
+      }
+    },
+    { "id": "wave-b", "prefab": "prefabs/squad.prefab.json" }
+  ]
+}"#,
+    )?;
+    Ok(())
+}
+
+fn entity<'a>(
+    scene: &'a ExpandedScene,
+    id: &str,
+) -> Result<&'a BTreeMap<String, SceneValue>, Box<dyn std::error::Error>> {
+    Ok(&scene
+        .entities
+        .get(id)
+        .ok_or_else(|| format!("missing expanded entity {id}"))?
+        .values)
+}
+
+#[test]
+fn nested_overrides_merge_in_strict_precedence_and_null_clears_optional() -> Test {
+    let root = project("precedence")?;
+    standard_project(&root)?;
+    let scene = expand_and_validate_scene(&root, "scenes/arena.scene.json", &registry()?)?;
+    assert_eq!(scene.name.as_deref(), Some("arena"));
+    assert_eq!(scene.entities.len(), 9);
+
+    // Top-level scene override beats base prefab value: health 40 -> 25.
+    assert_eq!(
+        entity(&scene, "wave-a/scout")?.get("health"),
+        Some(&SceneValue::I64(25))
+    );
+    // Nested prefab override beats leaf base value: health 10 -> 5.
+    assert_eq!(
+        entity(&scene, "wave-a/inner/twin")?.get("health"),
+        Some(&SceneValue::I64(5))
+    );
+    // Untouched base values survive.
+    assert_eq!(
+        entity(&scene, "wave-b/leader")?.get("health"),
+        Some(&SceneValue::I64(60))
+    );
+    // Explicit null clears an optional field even though it has a non-null
+    // schema default; the default must not be reapplied afterwards.
+    assert_eq!(
+        entity(&scene, "wave-a/leader")?.get("speed"),
+        Some(&SceneValue::Null)
+    );
+    // Omitted optional fields pick up the schema default.
+    assert_eq!(
+        entity(&scene, "wave-b/leader")?.get("speed"),
+        Some(&SceneValue::F32(1.5))
+    );
+    // The diamond: both waves expand the same leaf prefabs without a cycle.
+    assert_eq!(
+        entity(&scene, "wave-b/inner/twin")?.get("health"),
+        Some(&SceneValue::I64(5))
+    );
+    // Source files are normalized project-relative paths.
+    assert_eq!(
+        scene.entities["wave-a/inner/twin"].source_file,
+        "prefabs/pair.prefab.json"
+    );
+    assert_eq!(
+        scene.entities["player"].source_file,
+        "scenes/arena.scene.json"
+    );
+    Ok(())
+}
+
+#[test]
+fn entity_references_resolve_lexically_after_merging() -> Test {
+    let root = project("refs")?;
+    standard_project(&root)?;
+    let scene = expand_and_validate_scene(&root, "scenes/arena.scene.json", &registry()?)?;
+
+    // Root-anchored override resolves at the scene root.
+    assert_eq!(
+        entity(&scene, "wave-a/scout")?.get("target"),
+        Some(&SceneValue::Entity("player".into()))
+    );
+    // Unqualified ref written inside the leaf prefab resolves inside its own
+    // instance prefix.
+    assert_eq!(
+        entity(&scene, "wave-a/inner/mate")?.get("target"),
+        Some(&SceneValue::Entity("wave-a/inner/twin".into()))
+    );
+    // Unqualified ref written in the base prefab resolves inside the squad
+    // instance, per instance.
+    assert_eq!(
+        entity(&scene, "wave-b/scout")?.get("target"),
+        Some(&SceneValue::Entity("wave-b/leader".into()))
+    );
+    // Scene-authored refs resolve at scene root.
+    assert_eq!(
+        entity(&scene, "player")?.get("target"),
+        Some(&SceneValue::Entity("wave-a/scout".into()))
+    );
+    // Base null stays null.
+    assert_eq!(
+        entity(&scene, "wave-a/leader")?.get("target"),
+        Some(&SceneValue::Null)
+    );
+    Ok(())
+}
+
+#[test]
+fn scene_override_references_never_bind_inside_the_target_prefab() -> Test {
+    let root = project("scope-scene")?;
+    write(
+        &root,
+        "prefabs/squad.prefab.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [
+    { "id": "leader", "kind": "fighter", "values": { "health": 60 } },
+    { "id": "scout", "kind": "fighter", "values": { "health": 40, "target": "leader" } }
+  ]
+}"#,
+    )?;
+    write(
+        &root,
+        "scenes/scope.scene.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [
+    { "id": "leader", "kind": "fighter", "values": { "health": 1 } }
+  ],
+  "prefabs": [
+    {
+      "id": "wave-a",
+      "prefab": "prefabs/squad.prefab.json",
+      "overrides": { "scout": { "target": "leader" } }
+    }
+  ]
+}"#,
+    )?;
+    let scene = expand_and_validate_scene(&root, "scenes/scope.scene.json", &registry()?)?;
+    // The scene writes "leader" at authoring prefix "", so it binds the
+    // scene-root entity even though wave-a has its own child "leader".
+    assert_eq!(
+        entity(&scene, "wave-a/scout")?.get("target"),
+        Some(&SceneValue::Entity("leader".into()))
+    );
+    Ok(())
+}
+
+#[test]
+fn nested_prefab_refs_never_walk_intermediate_ancestors() -> Test {
+    let root = project("scope-nested")?;
+    write(
+        &root,
+        "prefabs/squad.prefab.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [
+    { "id": "scout", "kind": "fighter", "values": { "health": 40, "target": "chief" } }
+  ]
+}"#,
+    )?;
+    write(
+        &root,
+        "prefabs/room.prefab.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [
+    { "id": "chief", "kind": "fighter", "values": { "health": 90 } }
+  ],
+  "prefabs": [
+    { "id": "squad-a", "prefab": "prefabs/squad.prefab.json" }
+  ]
+}"#,
+    )?;
+    write(
+        &root,
+        "scenes/deep.scene.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [
+    { "id": "chief", "kind": "fighter", "values": { "health": 7 } }
+  ],
+  "prefabs": [
+    { "id": "room-1", "prefab": "prefabs/room.prefab.json" }
+  ]
+}"#,
+    )?;
+    let scene = expand_and_validate_scene(&root, "scenes/deep.scene.json", &registry()?)?;
+    // Written inside squad at prefix "room-1/squad-a": no squad-a/chief, so it
+    // falls back straight to the scene root "chief". It must never bind the
+    // intermediate "room-1/chief".
+    assert_eq!(
+        entity(&scene, "room-1/squad-a/scout")?.get("target"),
+        Some(&SceneValue::Entity("chief".into()))
+    );
+    Ok(())
+}
+
+#[test]
+fn self_in_an_outer_override_resolves_to_the_overridden_child() -> Test {
+    let root = project("scope-self")?;
+    write(
+        &root,
+        "prefabs/pair.prefab.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [
+    { "id": "twin", "kind": "fighter", "values": { "health": 10 } }
+  ]
+}"#,
+    )?;
+    write(
+        &root,
+        "scenes/selfish.scene.json",
+        r#"{
+  "schema_version": 1,
+  "prefabs": [
+    {
+      "id": "wave-a",
+      "prefab": "prefabs/pair.prefab.json",
+      "overrides": { "twin": { "target": "self" } }
+    }
+  ]
+}"#,
+    )?;
+    let scene = expand_and_validate_scene(&root, "scenes/selfish.scene.json", &registry()?)?;
+    assert_eq!(
+        entity(&scene, "wave-a/twin")?.get("target"),
+        Some(&SceneValue::Entity("wave-a/twin".into()))
+    );
+    Ok(())
+}
+
+#[test]
+fn direct_scene_entities_accept_slash_ids_but_never_self() -> Test {
+    let root = project("grammar")?;
+    write(
+        &root,
+        "scenes/flat.scene.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [
+    { "id": "wave-a/scout", "kind": "fighter", "values": { "health": 3 } }
+  ]
+}"#,
+    )?;
+    // Saved flattened scenes carry slash-separated prefab-origin IDs and must
+    // reload cleanly.
+    let scene = expand_scene_structural(&root, "scenes/flat.scene.json")?;
+    assert!(scene.entities.contains_key("wave-a/scout"));
+
+    for bad in ["self", "wave-a/self"] {
+        write(
+            &root,
+            "scenes/bad.scene.json",
+            &format!(
+                r#"{{ "schema_version": 1, "entities": [ {{ "id": "{bad}", "kind": "fighter", "values": {{ "health": 3 }} }} ] }}"#
+            ),
+        )?;
+        let error = expand_scene_structural(&root, "scenes/bad.scene.json")
+            .err()
+            .ok_or("accepted a reserved self segment")?;
+        assert_eq!(error.code, "scene.invalid_format");
+        assert_eq!(error.file.as_deref(), Some("scenes/bad.scene.json"));
+        assert!(!error.hint.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn standalone_prefab_never_binds_root_anchored_refs_locally() -> Test {
+    let root = project("prefab-root-ref")?;
+    // Local child "player" is a crystal; "/player" points at a scene-root
+    // fighter that does not exist yet. Both facts must be ignored standalone.
+    write(
+        &root,
+        "prefabs/watcher.prefab.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [
+    { "id": "player", "kind": "crystal", "values": {} },
+    { "id": "watcher", "kind": "fighter", "values": { "health": 5, "target": "/player" } }
+  ]
+}"#,
+    )?;
+    validate_prefab_typed(&root, "prefabs/watcher.prefab.json", &registry()?)?;
+    Ok(())
+}
+
+#[test]
+fn standalone_prefab_checks_resolved_unqualified_target_kind() -> Test {
+    let root = project("prefab-kind-mismatch")?;
+    write(
+        &root,
+        "prefabs/bad.prefab.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [
+    { "id": "minion", "kind": "crystal", "values": {} },
+    { "id": "boss", "kind": "fighter", "values": { "health": 5, "target": "minion" } }
+  ]
+}"#,
+    )?;
+    // "minion" resolves inside the prefab's own expansion, and a crystal is
+    // not a fighter.
+    let error = validate_prefab_typed(&root, "prefabs/bad.prefab.json", &registry()?)
+        .err()
+        .ok_or("accepted a target_kind violation")?;
+    assert_eq!(error.code, "scene.type_mismatch");
+    assert_eq!(error.file.as_deref(), Some("prefabs/bad.prefab.json"));
+    assert_eq!(error.path.as_deref(), Some("boss.target"));
+    assert!(!error.hint.is_empty());
+    Ok(())
+}
+
+#[test]
+fn partial_prefab_is_valid_standalone_but_scenes_enforce_required_fields() -> Test {
+    let root = project("prefab-partial")?;
+    write(
+        &root,
+        "prefabs/partial.prefab.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [
+    { "id": "solo", "kind": "fighter", "values": {} }
+  ]
+}"#,
+    )?;
+    // health is required with no default, yet a base prefab may leave it to
+    // the instantiating scene.
+    validate_prefab_typed(&root, "prefabs/partial.prefab.json", &registry()?)?;
+
+    // A scene that completes the field through overrides is accepted.
+    write(
+        &root,
+        "scenes/completed.scene.json",
+        r#"{
+  "schema_version": 1,
+  "prefabs": [
+    {
+      "id": "wave-a",
+      "prefab": "prefabs/partial.prefab.json",
+      "overrides": { "solo": { "health": 11 } }
+    }
+  ]
+}"#,
+    )?;
+    let scene = expand_and_validate_scene(&root, "scenes/completed.scene.json", &registry()?)?;
+    assert_eq!(
+        entity(&scene, "wave-a/solo")?.get("health"),
+        Some(&SceneValue::I64(11))
+    );
+
+    // A scene that does not complete it fails after override merging.
+    write(
+        &root,
+        "scenes/uncompleted.scene.json",
+        r#"{
+  "schema_version": 1,
+  "prefabs": [
+    { "id": "wave-a", "prefab": "prefabs/partial.prefab.json" }
+  ]
+}"#,
+    )?;
+    let error = expand_and_validate_scene(&root, "scenes/uncompleted.scene.json", &registry()?)
+        .err()
+        .ok_or("accepted a scene missing a required field")?;
+    assert_eq!(error.code, "scene.missing_field");
+    assert_eq!(error.path.as_deref(), Some("wave-a/solo.health"));
+    assert!(!error.hint.is_empty());
+    Ok(())
+}
+
+#[test]
+fn typo_fallback_ref_fails_when_a_scene_instantiates_the_prefab() -> Test {
+    let root = project("prefab-typo")?;
+    write(
+        &root,
+        "prefabs/typo.prefab.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [
+    { "id": "leader", "kind": "fighter", "values": { "health": 60 } },
+    { "id": "scout", "kind": "fighter", "values": { "health": 40, "target": "laeder" } }
+  ]
+}"#,
+    )?;
+    // Standalone: unresolved unqualified fallback refs are deferred.
+    validate_prefab_typed(&root, "prefabs/typo.prefab.json", &registry()?)?;
+
+    write(
+        &root,
+        "scenes/instantiated.scene.json",
+        r#"{
+  "schema_version": 1,
+  "prefabs": [
+    { "id": "wave-a", "prefab": "prefabs/typo.prefab.json" }
+  ]
+}"#,
+    )?;
+    let error = expand_and_validate_scene(&root, "scenes/instantiated.scene.json", &registry()?)
+        .err()
+        .ok_or("accepted a dangling typo reference")?;
+    assert_eq!(error.code, "scene.dangling_ref");
+    assert_eq!(error.path.as_deref(), Some("wave-a/scout.target"));
+    assert!(error.message.contains("laeder"));
+    assert!(!error.hint.is_empty());
+    Ok(())
+}
+
+#[test]
+fn three_hop_cycle_reports_the_full_chain() -> Test {
+    let root = project("cycle")?;
+    for (file, target) in [
+        ("prefabs/a.prefab.json", "prefabs/b.prefab.json"),
+        ("prefabs/b.prefab.json", "prefabs/c.prefab.json"),
+        ("prefabs/c.prefab.json", "prefabs/a.prefab.json"),
+    ] {
+        write(
+            &root,
+            file,
+            &format!(
+                r#"{{ "schema_version": 1, "prefabs": [ {{ "id": "next", "prefab": "{target}" }} ] }}"#
+            ),
+        )?;
+    }
+    write(
+        &root,
+        "scenes/loop.scene.json",
+        r#"{ "schema_version": 1, "prefabs": [ { "id": "start", "prefab": "prefabs/a.prefab.json" } ] }"#,
+    )?;
+    let error = expand_scene_structural(&root, "scenes/loop.scene.json")
+        .err()
+        .ok_or("accepted a prefab cycle")?;
+    assert_eq!(error.code, "scene.prefab_cycle");
+    assert!(
+        error
+            .message
+            .contains("prefabs/a.prefab.json -> prefabs/b.prefab.json -> prefabs/c.prefab.json -> prefabs/a.prefab.json"),
+        "cycle chain missing: {}",
+        error.message
+    );
+    assert!(!error.hint.is_empty());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_alias_cycle_is_caught_on_first_revisit() -> Test {
+    let root = project("cycle-alias")?;
+    write(
+        &root,
+        "prefabs/real.prefab.json",
+        r#"{ "schema_version": 1, "prefabs": [ { "id": "next", "prefab": "prefabs/alias.prefab.json" } ] }"#,
+    )?;
+    std::os::unix::fs::symlink(
+        root.join("prefabs/real.prefab.json"),
+        root.join("prefabs/alias.prefab.json"),
+    )?;
+    write(
+        &root,
+        "scenes/loop.scene.json",
+        r#"{ "schema_version": 1, "prefabs": [ { "id": "start", "prefab": "prefabs/real.prefab.json" } ] }"#,
+    )?;
+    // real -> alias == real canonically: caught immediately, not after a loop.
+    let error = expand_scene_structural(&root, "scenes/loop.scene.json")
+        .err()
+        .ok_or("accepted a symlink alias cycle")?;
+    assert_eq!(error.code, "scene.prefab_cycle");
+    assert!(error.message.contains("prefabs/real.prefab.json"));
+    Ok(())
+}
+
+#[test]
+fn paths_with_traversal_absolute_or_drive_prefixes_are_rejected() -> Test {
+    let root = project("paths")?;
+    write(
+        &root,
+        "prefabs/a.prefab.json",
+        r#"{ "schema_version": 1, "entities": [] }"#,
+    )?;
+    for bad in [
+        "prefabs/../prefabs/a.prefab.json",
+        "/etc/passwd",
+        "C:/prefabs/a.prefab.json",
+        "prefabs\\..\\prefabs\\a.prefab.json",
+    ] {
+        write(
+            &root,
+            "scenes/bad.scene.json",
+            &format!(
+                r#"{{ "schema_version": 1, "prefabs": [ {{ "id": "x", "prefab": "{bad}" }} ] }}"#
+            ),
+        )?;
+        let error = expand_scene_structural(&root, "scenes/bad.scene.json")
+            .err()
+            .ok_or_else(|| format!("accepted path {bad:?}"))?;
+        assert_eq!(error.code, "scene.invalid_format");
+        assert!(!error.hint.is_empty());
+    }
+    // Redundant ./ and // collapse into the canonical display path.
+    write(
+        &root,
+        "scenes/ok.scene.json",
+        r#"{ "schema_version": 1, "prefabs": [ { "id": "x", "prefab": "./prefabs//a.prefab.json" } ] }"#,
+    )?;
+    expand_scene_structural(&root, "scenes/ok.scene.json")?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_escaping_the_project_root_are_rejected() -> Test {
+    let root = project("escape")?;
+    let outside = project("escape-outside")?;
+    write(
+        &outside,
+        "evil.prefab.json",
+        r#"{ "schema_version": 1, "entities": [] }"#,
+    )?;
+    std::fs::create_dir_all(root.join("prefabs"))?;
+    std::os::unix::fs::symlink(
+        outside.join("evil.prefab.json"),
+        root.join("prefabs/escape.prefab.json"),
+    )?;
+    write(
+        &root,
+        "scenes/bad.scene.json",
+        r#"{ "schema_version": 1, "prefabs": [ { "id": "x", "prefab": "prefabs/escape.prefab.json" } ] }"#,
+    )?;
+    let error = expand_scene_structural(&root, "scenes/bad.scene.json")
+        .err()
+        .ok_or("accepted a symlink escaping the project root")?;
+    assert_eq!(error.code, "scene.invalid_format");
+    assert!(!error.hint.is_empty());
+    Ok(())
+}
+
+#[test]
+fn envelopes_fail_closed_on_utf8_version_and_unknown_fields() -> Test {
+    let root = project("envelope")?;
+
+    // Invalid UTF-8.
+    std::fs::create_dir_all(root.join("scenes"))?;
+    std::fs::write(root.join("scenes/utf8.scene.json"), [0x66, 0x6f, 0x80])?;
+    let error = expand_scene_structural(&root, "scenes/utf8.scene.json")
+        .err()
+        .ok_or("accepted invalid UTF-8")?;
+    assert_eq!(error.code, "scene.invalid_format");
+    assert_eq!(error.file.as_deref(), Some("scenes/utf8.scene.json"));
+
+    // Unsupported schema_version.
+    write(
+        &root,
+        "scenes/v2.scene.json",
+        r#"{ "schema_version": 2, "entities": [] }"#,
+    )?;
+    let error = expand_scene_structural(&root, "scenes/v2.scene.json")
+        .err()
+        .ok_or("accepted schema_version 2")?;
+    assert_eq!(error.code, "scene.unsupported_version");
+
+    // Missing schema_version.
+    write(&root, "scenes/nov.scene.json", r#"{ "entities": [] }"#)?;
+    let error = expand_scene_structural(&root, "scenes/nov.scene.json")
+        .err()
+        .ok_or("accepted a missing schema_version")?;
+    assert_eq!(error.code, "scene.unsupported_version");
+
+    // Unknown envelope field.
+    write(
+        &root,
+        "scenes/extra.scene.json",
+        r#"{ "schema_version": 1, "entities": [], "surprise": true }"#,
+    )?;
+    let error = expand_scene_structural(&root, "scenes/extra.scene.json")
+        .err()
+        .ok_or("accepted an unknown envelope field")?;
+    assert_eq!(error.code, "scene.invalid_format");
+    assert!(error.message.contains("surprise"));
+    assert!(!error.hint.is_empty());
+    Ok(())
+}
+
+#[test]
+fn duplicate_expanded_ids_name_both_sources() -> Test {
+    let root = project("duplicate")?;
+    write(
+        &root,
+        "prefabs/solo.prefab.json",
+        r#"{ "schema_version": 1, "entities": [ { "id": "unit", "kind": "fighter", "values": { "health": 1 } } ] }"#,
+    )?;
+    write(
+        &root,
+        "scenes/clash.scene.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [
+    { "id": "wave-a/unit", "kind": "fighter", "values": { "health": 2 } }
+  ],
+  "prefabs": [
+    { "id": "wave-a", "prefab": "prefabs/solo.prefab.json" }
+  ]
+}"#,
+    )?;
+    let error = expand_scene_structural(&root, "scenes/clash.scene.json")
+        .err()
+        .ok_or("accepted duplicate expanded IDs")?;
+    assert_eq!(error.code, "scene.duplicate_entity");
+    assert!(error.message.contains("wave-a/unit"));
+    assert!(error.message.contains("prefabs/solo.prefab.json"));
+    assert!(error.message.contains("scenes/clash.scene.json"));
+    assert!(!error.hint.is_empty());
+    Ok(())
+}
+
+#[test]
+fn overrides_must_target_entities_produced_by_that_instance() -> Test {
+    let root = project("override-target")?;
+    write(
+        &root,
+        "prefabs/solo.prefab.json",
+        r#"{ "schema_version": 1, "entities": [ { "id": "unit", "kind": "fighter", "values": { "health": 1 } } ] }"#,
+    )?;
+    write(
+        &root,
+        "scenes/bad.scene.json",
+        r#"{
+  "schema_version": 1,
+  "prefabs": [
+    {
+      "id": "wave-a",
+      "prefab": "prefabs/solo.prefab.json",
+      "overrides": { "ghost": { "health": 3 } }
+    }
+  ]
+}"#,
+    )?;
+    let error = expand_scene_structural(&root, "scenes/bad.scene.json")
+        .err()
+        .ok_or("accepted an override targeting nothing")?;
+    assert_eq!(error.code, "scene.invalid_override");
+    assert!(error.message.contains("ghost"));
+    assert!(!error.hint.is_empty());
+    Ok(())
+}
+
+#[test]
+fn json_numbers_are_checked_strictly_per_field_type() -> Test {
+    let root = project("numbers")?;
+    let cases: Vec<(&str, &str, &str)> = vec![
+        // Decimal notation is not an integer.
+        (r#"{ "health": 1.0 }"#, "scene.type_mismatch", "1.0"),
+        // Out of i64 range.
+        (
+            r#"{ "health": 9223372036854775808 }"#,
+            "scene.type_mismatch",
+            "i64",
+        ),
+        // f32 overflow to infinity.
+        (
+            r#"{ "health": 4, "speed": 1e39 }"#,
+            "scene.type_mismatch",
+            "f32",
+        ),
+        // null for a non-optional field.
+        (r#"{ "health": null }"#, "scene.type_mismatch", "null"),
+        // Boolean for an integer field.
+        (r#"{ "health": true }"#, "scene.type_mismatch", "bool"),
+    ];
+    for (index, (values, code, mention)) in cases.iter().enumerate() {
+        write(
+            &root,
+            &format!("scenes/n{index}.scene.json"),
+            &format!(
+                r#"{{ "schema_version": 1, "entities": [ {{ "id": "e", "kind": "fighter", "values": {values} }} ] }}"#
+            ),
+        )?;
+        let error =
+            expand_and_validate_scene(&root, &format!("scenes/n{index}.scene.json"), &registry()?)
+                .err()
+                .ok_or_else(|| format!("accepted values {values}"))?;
+        assert_eq!(&error.code, code, "values {values}");
+        assert!(
+            error.message.contains(mention),
+            "message {:?} should mention {mention}",
+            error.message
+        );
+        assert!(
+            matches!(error.path.as_deref(), Some("e.health") | Some("e.speed")),
+            "unexpected path {:?}",
+            error.path
+        );
+        assert!(!error.hint.is_empty());
+    }
+    // A u64 field rejects negatives and overflow past u64::MAX.
+    for (index, power) in ["-1", "18446744073709551616"].iter().enumerate() {
+        write(
+            &root,
+            &format!("scenes/u{index}.scene.json"),
+            &format!(
+                r#"{{ "schema_version": 1, "entities": [ {{ "id": "e", "kind": "crystal", "values": {{ "power": {power} }} }} ] }}"#
+            ),
+        )?;
+        let error =
+            expand_and_validate_scene(&root, &format!("scenes/u{index}.scene.json"), &registry()?)
+                .err()
+                .ok_or_else(|| format!("accepted power {power}"))?;
+        assert_eq!(error.code, "scene.type_mismatch");
+        assert!(!error.hint.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn unknown_kinds_fields_and_target_kind_mismatches_fail_closed() -> Test {
+    let root = project("typed")?;
+
+    write(
+        &root,
+        "scenes/kind.scene.json",
+        r#"{ "schema_version": 1, "entities": [ { "id": "e", "kind": "ghost", "values": {} } ] }"#,
+    )?;
+    let error = expand_and_validate_scene(&root, "scenes/kind.scene.json", &registry()?)
+        .err()
+        .ok_or("accepted an unknown kind")?;
+    assert_eq!(error.code, "scene.unknown_kind");
+    assert!(error.message.contains("ghost"));
+
+    write(
+        &root,
+        "scenes/field.scene.json",
+        r#"{ "schema_version": 1, "entities": [ { "id": "e", "kind": "fighter", "values": { "health": 1, "mana": 5 } } ] }"#,
+    )?;
+    let error = expand_and_validate_scene(&root, "scenes/field.scene.json", &registry()?)
+        .err()
+        .ok_or("accepted an unknown field")?;
+    assert_eq!(error.code, "scene.unknown_field");
+    assert_eq!(error.path.as_deref(), Some("e.mana"));
+
+    write(
+        &root,
+        "scenes/link.scene.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [
+    { "id": "rock", "kind": "crystal", "values": {} },
+    { "id": "e", "kind": "fighter", "values": { "health": 1, "target": "rock" } }
+  ]
+}"#,
+    )?;
+    let error = expand_and_validate_scene(&root, "scenes/link.scene.json", &registry()?)
+        .err()
+        .ok_or("accepted a target_kind mismatch")?;
+    assert_eq!(error.code, "scene.type_mismatch");
+    assert_eq!(error.path.as_deref(), Some("e.target"));
+
+    write(
+        &root,
+        "scenes/dangle.scene.json",
+        r#"{ "schema_version": 1, "entities": [ { "id": "e", "kind": "fighter", "values": { "health": 1, "target": "nobody" } } ] }"#,
+    )?;
+    let error = expand_and_validate_scene(&root, "scenes/dangle.scene.json", &registry()?)
+        .err()
+        .ok_or("accepted a dangling reference")?;
+    assert_eq!(error.code, "scene.dangling_ref");
+    assert_eq!(error.path.as_deref(), Some("e.target"));
+    assert!(error.message.contains("nobody"));
+    Ok(())
+}
+
+#[test]
+fn missing_prefab_files_are_reported() -> Test {
+    let root = project("missing")?;
+    write(
+        &root,
+        "scenes/bad.scene.json",
+        r#"{ "schema_version": 1, "prefabs": [ { "id": "x", "prefab": "prefabs/nope.prefab.json" } ] }"#,
+    )?;
+    let error = expand_scene_structural(&root, "scenes/bad.scene.json")
+        .err()
+        .ok_or("accepted a missing prefab")?;
+    assert_eq!(error.code, "scene.prefab_not_found");
+    assert_eq!(error.file.as_deref(), Some("scenes/bad.scene.json"));
+    assert!(!error.hint.is_empty());
+    Ok(())
+}
+
+#[test]
+fn validate_project_discovers_dedupes_and_sorts() -> Test {
+    let root = project("discovery")?;
+    write(
+        &root,
+        "scenes/a.scene.json",
+        r#"{ "schema_version": 1, "entities": [] }"#,
+    )?;
+    write(
+        &root,
+        "scenes/nested/b.scene.json",
+        r#"{ "schema_version": 1, "entities": [] }"#,
+    )?;
+    write(
+        &root,
+        "prefabs/p.prefab.json",
+        r#"{ "schema_version": 1, "entities": [] }"#,
+    )?;
+    // start_scene already under scenes/ must not be checked twice.
+    let summary = validate_project_structural(&root, Some("scenes/a.scene.json"))?;
+    assert_eq!(
+        summary.scenes,
+        vec![
+            "scenes/a.scene.json".to_string(),
+            "scenes/nested/b.scene.json".to_string()
+        ]
+    );
+    assert_eq!(summary.prefabs, vec!["prefabs/p.prefab.json".to_string()]);
+
+    // The typed pass agrees, and an empty registry is fine for empty entities.
+    let summary = validate_project(&root, Some("scenes/a.scene.json"), &registry()?)?;
+    assert_eq!(summary.scenes.len(), 2);
+    assert_eq!(summary.prefabs.len(), 1);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn discovery_visits_a_symlinked_directory_cycle_only_once() -> Test {
+    let root = project("discovery-dir-cycle")?;
+    write(
+        &root,
+        "scenes/arena.scene.json",
+        r#"{ "schema_version": 1, "entities": [] }"#,
+    )?;
+    // scenes/loop points back at scenes: inside the root, so containment
+    // passes. Without a visited set discovery loops forever.
+    std::os::unix::fs::symlink(root.join("scenes"), root.join("scenes/loop"))?;
+    validate_project_structural(&root, None)
+        .map_err(|error| format!("rejected a valid project: {}", error.message))?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn discovery_rejects_symlinks_escaping_the_project_root() -> Test {
+    let root = project("discovery-escape")?;
+    let outside = project("discovery-outside")?;
+    write(
+        &outside,
+        "evil.scene.json",
+        r#"{ "schema_version": 1, "entities": [] }"#,
+    )?;
+    std::fs::create_dir_all(root.join("scenes"))?;
+    std::os::unix::fs::symlink(
+        outside.join("evil.scene.json"),
+        root.join("scenes/evil.scene.json"),
+    )?;
+    let error = validate_project_structural(&root, None)
+        .err()
+        .ok_or("accepted a discovered symlink escaping the root")?;
+    assert_eq!(error.code, "scene.invalid_format");
+    assert!(!error.hint.is_empty());
+    Ok(())
+}
