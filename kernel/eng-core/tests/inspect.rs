@@ -292,3 +292,47 @@ fn inspect_rejects_failed_runtime() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(err.as_ref().map(|e| e.code), Some("runtime.failed"));
     Ok(())
 }
+
+#[test]
+fn spawn_prepared_rejects_a_handle_that_is_not_pending() -> Result<(), Box<dyn std::error::Error>> {
+    let mut game = RuntimeBuilder::new();
+    game.entity("num", |kind| {
+        kind.at_start(0_i64);
+    });
+    game.with_startup_plan(StartupPlan::new(|ctx| {
+        let one = ctx.allocate("one")?;
+        ctx.spawn_prepared(one, 1_i64)?;
+        ctx.spawn_prepared(one, 2_i64)?;
+        Ok(())
+    }));
+    let error = game.initialize().err().ok_or("spawned one handle twice")?;
+    assert_eq!(error.code, "startup.unprepared_entity");
+    assert!(!error.hint.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_restoring_startup_plan_skips_at_start_entities() -> Result<(), Box<dyn std::error::Error>> {
+    let plan = |ctx: &mut eng_core::StartupContext| {
+        let one = ctx.allocate("one")?;
+        ctx.spawn_prepared(one, 5_i64)?;
+        Ok(())
+    };
+    // Restoring a saved world: the file already carries the at_start entity,
+    // so the runtime must not create it again.
+    let mut restoring = RuntimeBuilder::new();
+    restoring.entity("num", |kind| {
+        kind.at_start(0_i64);
+    });
+    restoring.with_startup_plan(StartupPlan::new(plan).restoring_world());
+    assert_eq!(restoring.initialize()?.inspect()?.len(), 1);
+
+    // Loading an authored scene keeps at_start next to the scene's entities.
+    let mut authored = RuntimeBuilder::new();
+    authored.entity("num", |kind| {
+        kind.at_start(0_i64);
+    });
+    authored.with_startup_plan(StartupPlan::new(plan));
+    assert_eq!(authored.initialize()?.inspect()?.len(), 2);
+    Ok(())
+}

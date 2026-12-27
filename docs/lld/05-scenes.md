@@ -296,6 +296,12 @@ Every entity in a scene or prefab has a logical `id`:
 
 - `schema_version` (required `u64`): must be `1`.
 - `name` (optional `String`): human-readable scene label.
+- `restores_world` (optional `bool`, defaults to `false`): set only by
+  `save_scene`. Loading a marked file restores a saved world, so the runtime
+  replays nothing: it skips `Kind::at_start` entities **and** `Brick::startup`
+  systems, because the file already carries everything they generated
+  ([D062](../wiki/decisions.md#d062)). Loading an unmarked authored scene keeps
+  both.
 - `entities` (optional array, defaults to `[]`): direct entity definitions
   `{ "id", "kind", "values"? }`.
 - `prefabs` (optional array, defaults to `[]`): prefab instantiations
@@ -332,7 +338,8 @@ Every entity in a scene or prefab has a logical `id`:
 ```
 
 - Prefabs have the same `schema_version`, `entities`, and optional nested
-  `prefabs` fields as scenes (no `name` required).
+  `prefabs` fields as scenes (no `name` required). A prefab may carry neither
+  `name` nor `restores_world` (`scene.invalid_format` otherwise).
 - A prefab may instantiate nested prefabs, allowing hierarchical composition.
 
 ## Prefab expansion, references and overrides
@@ -443,10 +450,11 @@ invalid data can never mutate or partially populate a world:
      `file`, entity/field path, stable `scene.*` code, and actionable `hint`.
 2. **Stage 2 — Allocate `Entity` handles (deterministic order inside `initialize()`):**
    - `Runner::build` inside `RuntimeBuilder::initialize()` runs `Brick::startup`
-     systems first (unchanged), spawns any `Kind::at_start` entities
-     (unchanged), and then executes the attached two-phase scene plan before
-     tick 0 (also reachable through `LinkedGame`'s passthrough before
-     `LinkedGame::initialize()`).
+     systems first, spawns any `Kind::at_start` entities, and then executes
+     the attached two-phase scene plan before tick 0 (also reachable through
+     `LinkedGame`'s passthrough before `LinkedGame::initialize()`). When the
+     attached plan restores a saved world, the first two steps are both
+     skipped entirely (per save rule 6); the plan still executes.
    - Phase 1 iterates expanded entities in sorted logical-ID order (`BTreeMap`
      order) and reserves one `Entity` ID per entity, building `LogicalIdMap`
      (`logical_id <-> Entity`).
@@ -537,12 +545,28 @@ integers to disk.
    `MARROW_SIMULATION_WALL_CLOCK` or `MARROW_HIDDEN_MEMORY` in
    `lints/src/lib.rs`) followed by rename, never truncating an existing scene
    file in place on failure.
+6. Every saved file carries `"restores_world": true`. Because save rule 2
+   snapshots **all** living entities — `at_start` ones and everything brick
+   startup systems generated through their events — reloading a saved world
+   must not re-run the world's generators: the kernel skips both
+   `Brick::startup` systems and `Kind::at_start` when the loaded file is
+   marked ([D062](../wiki/decisions.md#d062)). Loading an authored (unmarked)
+   scene keeps both unchanged. This resolves the contradiction between save
+   rule 2 and the round-trip contract below.
+7. **Saving before the first tick fails closed.** A brick startup system's
+   only effect is the events it sends, and events land on tick 1, so a world
+   saved before tick 1 does not yet contain the entities those events will
+   create. Such a file could never restore faithfully once save rule 6 skips
+   startup systems, so saving a pre-tick world is invalid: when a `save`
+   command exists it must refuse it, and tests pin the lawful order —
+   load, tick, then save.
 
 ### Round-trip contract
 
 Saving a loaded scene writes flattened canonical `entities` (`prefabs: []`)
 with all overrides materialized. Reloading that saved scene into a fresh
-`Runtime` and inspecting both worlds must match on:
+`Runtime` (with brick startup systems and `at_start` skipped, per save rule
+6) and inspecting both worlds must match on:
 
 - the exact set of logical entity IDs and their `kind`s,
 - every scalar field value (`bool`, `i64`, `u64`, `f32`, `string`, `null`), and

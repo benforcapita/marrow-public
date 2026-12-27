@@ -22,9 +22,12 @@ pub struct ExpandedEntity {
 }
 
 /// A fully expanded scene: entities keyed by canonical slash-separated ID.
+/// `restores_world` is set when the file was written by `save_scene`: loading
+/// it restores a saved world, so the runtime skips `at_start` entities.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExpandedScene {
     pub name: Option<String>,
+    pub restores_world: bool,
     pub entities: BTreeMap<String, ExpandedEntity>,
     pub source_file: String,
 }
@@ -36,11 +39,13 @@ pub struct ProjectCheckSummary {
     pub prefabs: Vec<String>,
 }
 
-/// One written value plus the authoring scope that resolves its references.
+/// One written value plus the authoring scope that resolves its references
+/// and the file that wrote it, which is where errors must point.
 struct PendingValue {
     value: SceneValue,
     raw: String,
     author: String,
+    file: String,
 }
 
 struct PendingEntity {
@@ -82,15 +87,21 @@ struct Expander {
     root: PathBuf,
     stack: Vec<(PathBuf, String)>,
     out: BTreeMap<String, PendingEntity>,
+    /// Open expansion frames, innermost last. Each collects the exact
+    /// expanded IDs one prefab instance produced, nested instances included,
+    /// so overrides never rewrite entities the instance did not produce.
+    frames: Vec<Vec<String>>,
 }
 
 impl Expander {
+    /// Expands one prefab file under `prefix`, returning the expanded IDs the
+    /// instance produced.
     fn expand_file(
         &mut self,
         canonical: PathBuf,
         display: &str,
         prefix: &str,
-    ) -> Result<(), SceneError> {
+    ) -> Result<Vec<String>, SceneError> {
         let bytes = std::fs::read(&canonical).map_err(|cause| {
             error(
                 "scene.invalid_format",
@@ -101,7 +112,14 @@ impl Expander {
             )
         })?;
         let document = parse_document(&bytes, display, false)?;
-        self.expand_document(&document, display, prefix, false)
+        self.frames.push(Vec::new());
+        let result = self.expand_document(&document, display, prefix, false);
+        let produced = self.frames.pop().unwrap_or_default();
+        if let Some(parent) = self.frames.last_mut() {
+            parent.extend(produced.iter().cloned());
+        }
+        result?;
+        Ok(produced)
     }
 
     fn expand_document(
@@ -147,8 +165,12 @@ impl Expander {
                         value: raw.value.clone(),
                         raw: raw.raw.clone(),
                         author: prefix.to_string(),
+                        file: display.to_string(),
                     },
                 );
+            }
+            if let Some(frame) = self.frames.last_mut() {
+                frame.push(expanded_id.clone());
             }
             self.out.insert(
                 expanded_id,
@@ -227,8 +249,8 @@ impl Expander {
             let instance_prefix = join(prefix, &instance.id);
             let result = self.expand_file(child_canonical, &child_display, &instance_prefix);
             self.stack.pop();
-            result?;
-            self.apply_overrides(instance, display, prefix, &instance_prefix)?;
+            let produced = result?;
+            self.apply_overrides(instance, display, prefix, &instance_prefix, &produced)?;
         }
         Ok(())
     }
@@ -239,6 +261,7 @@ impl Expander {
         display: &str,
         author: &str,
         instance_prefix: &str,
+        produced: &[String],
     ) -> Result<(), SceneError> {
         for (key, fields) in &instance.overrides {
             if !slash_id(key) {
@@ -251,8 +274,11 @@ impl Expander {
                 ));
             }
             let target = join(instance_prefix, key);
-            let entry = self.out.get_mut(&target).ok_or_else(|| {
-                error(
+            // Only entities this instance produced may be overridden: a
+            // direct scene entity that happens to share the ID is not part
+            // of the instance and must never be rewritten silently.
+            if !produced.contains(&target) {
+                return Err(error(
                     "scene.invalid_override",
                     format!(
                         "Override key {key:?} matches no entity produced by prefab instance {instance_prefix:?}."
@@ -260,8 +286,11 @@ impl Expander {
                     Some(display.into()),
                     Some(target.clone()),
                     "Check the prefab's child IDs and fix the override key.",
-                )
-            })?;
+                ));
+            }
+            let Some(entry) = self.out.get_mut(&target) else {
+                unreachable!("produced IDs are exactly the keys inserted into out")
+            };
             for (name, raw) in fields {
                 entry.values.insert(
                     name.clone(),
@@ -269,6 +298,7 @@ impl Expander {
                         value: raw.value.clone(),
                         raw: raw.raw.clone(),
                         author: author.to_string(),
+                        file: display.to_string(),
                     },
                 );
             }
@@ -283,6 +313,7 @@ fn resolve_ref(
     author: &str,
     own_id: &str,
     entities: &BTreeMap<String, PendingEntity>,
+    mode: &Mode,
 ) -> Option<String> {
     if written == "self" {
         return Some(own_id.to_string());
@@ -296,6 +327,13 @@ fn resolve_ref(
         let scoped = join(author, written);
         if entities.contains_key(&scoped) {
             return Some(scoped);
+        }
+        // In a standalone prefab there is no scene root: an unqualified
+        // reference written below the prefab's own root must never bind a
+        // same-named prefab-root entity as if it were the scene root. The
+        // fallback is deferred until a scene instantiates the prefab.
+        if matches!(mode, Mode::StandalonePrefab) {
+            return None;
         }
     }
     entities.contains_key(written).then(|| written.to_string())
@@ -316,14 +354,13 @@ fn check_value(
     field_type: SceneFieldType,
     optional: bool,
     pending: &PendingValue,
-    file: &str,
     path: &str,
 ) -> Result<SceneValue, SceneError> {
     let mismatch = |message: String, hint: &str| {
         error(
             "scene.type_mismatch",
             message,
-            Some(file.to_string()),
+            Some(pending.file.clone()),
             Some(path.to_string()),
             hint,
         )
@@ -428,6 +465,7 @@ fn check_value(
 
 fn typed_validate(
     name: Option<String>,
+    restores_world: bool,
     entities: &mut BTreeMap<String, PendingEntity>,
     source_file: &str,
     registry: &TypeRegistry,
@@ -453,24 +491,19 @@ fn typed_validate(
                         "Entity {id:?} writes field {field:?}, which kind {:?} does not declare.",
                         entity.kind
                     ),
-                    Some(entity.source_file.clone()),
+                    Some(pending.file.clone()),
                     Some(format!("{id}.{field}")),
                     "Remove the field or declare it in the kind's schema.",
                 )
             })?;
             let path = format!("{id}.{field}");
-            pending.value = check_value(
-                spec.field_type,
-                spec.optional,
-                pending,
-                &entity.source_file,
-                &path,
-            )?;
+            pending.value = check_value(spec.field_type, spec.optional, pending, &path)?;
         }
         for (field, spec) in &schema.fields {
             if entity.values.contains_key(field) {
                 continue;
             }
+            let written_in = entity.source_file.clone();
             match (&spec.default, spec.optional) {
                 (Some(default), _) => {
                     entity.values.insert(
@@ -479,6 +512,7 @@ fn typed_validate(
                             value: default.clone(),
                             raw: String::new(),
                             author: String::new(),
+                            file: written_in,
                         },
                     );
                 }
@@ -489,17 +523,26 @@ fn typed_validate(
                             value: SceneValue::Null,
                             raw: String::new(),
                             author: String::new(),
+                            file: written_in,
                         },
                     );
                 }
                 (None, false) => {
                     if matches!(mode, Mode::Scene) {
+                        // Completing the field is the scene's job, so the
+                        // scene is the file to fix; the message still names
+                        // the prefab that wrote the entity.
+                        let origin = if written_in == source_file {
+                            String::new()
+                        } else {
+                            format!(" The entity was written by {written_in}.")
+                        };
                         return Err(error(
                             "scene.missing_field",
                             format!(
-                                "Entity {id:?} omits required field {field:?} after override merging."
+                                "Entity {id:?} omits required field {field:?} after override merging.{origin}"
                             ),
-                            Some(entity.source_file.clone()),
+                            Some(source_file.to_string()),
                             Some(format!("{id}.{field}")),
                             "Supply the field in values or in an override.",
                         ));
@@ -537,7 +580,7 @@ fn typed_validate(
                 return Err(error(
                     "scene.invalid_format",
                     format!("Entity reference {written:?} violates the reference grammar."),
-                    Some(entity.source_file.clone()),
+                    Some(pending.file.clone()),
                     Some(path),
                     "Use \"self\", a root-anchored \"/path\" or a plain logical ID path.",
                 ));
@@ -547,14 +590,14 @@ fn typed_validate(
             if matches!(mode, Mode::StandalonePrefab) && written.starts_with('/') {
                 continue;
             }
-            match resolve_ref(&written, &pending.author, id, entities) {
+            match resolve_ref(&written, &pending.author, id, entities, mode) {
                 Some(resolved) => {
                     if let Some(target_kind) = &spec.target_kind {
                         let target = entities.get(&resolved).ok_or_else(|| {
                             error(
                                 "scene.dangling_ref",
                                 format!("Reference {written:?} resolved to nothing."),
-                                Some(entity.source_file.clone()),
+                                Some(pending.file.clone()),
                                 Some(path.clone()),
                                 "Point the reference at an existing entity.",
                             )
@@ -566,7 +609,7 @@ fn typed_validate(
                                     "Field {field:?} of {id:?} targets {resolved:?} of kind {:?}, not {target_kind:?}.",
                                     target.kind
                                 ),
-                                Some(entity.source_file.clone()),
+                                Some(pending.file.clone()),
                                 Some(path),
                                 "Point the reference at an entity of the target kind.",
                             ));
@@ -583,7 +626,7 @@ fn typed_validate(
                     return Err(error(
                         "scene.dangling_ref",
                         format!("Entity reference {written:?} points at no entity in the scene."),
-                        Some(entity.source_file.clone()),
+                        Some(pending.file.clone()),
                         Some(path),
                         "Fix the reference or add the missing entity.",
                     ));
@@ -616,6 +659,7 @@ fn typed_validate(
     }
     Ok(ExpandedScene {
         name,
+        restores_world,
         entities: expanded,
         source_file: source_file.to_string(),
     })
@@ -623,6 +667,7 @@ fn typed_validate(
 
 struct RootExpansion {
     name: Option<String>,
+    restores_world: bool,
     entities: BTreeMap<String, PendingEntity>,
     display: String,
 }
@@ -657,10 +702,12 @@ fn expand_root(
         root,
         stack: vec![(canonical, display.clone())],
         out: BTreeMap::new(),
+        frames: Vec::new(),
     };
     expander.expand_document(&document, &display, "", is_scene)?;
     Ok(RootExpansion {
         name,
+        restores_world: document.restores_world,
         entities: expander.out,
         display,
     })
@@ -695,6 +742,7 @@ pub fn expand_scene_structural(
     let root = expand_root(project_root, scene_rel, true)?;
     Ok(ExpandedScene {
         name: root.name,
+        restores_world: root.restores_world,
         entities: strip_pending(root.entities),
         source_file: root.display,
     })
@@ -711,6 +759,7 @@ pub fn expand_and_validate_scene(
     let display = root.display.clone();
     typed_validate(
         root.name,
+        root.restores_world,
         &mut root.entities,
         &display,
         registry,
@@ -736,6 +785,7 @@ pub fn validate_prefab_typed(
     let display = root.display.clone();
     typed_validate(
         root.name,
+        false,
         &mut root.entities,
         &display,
         registry,

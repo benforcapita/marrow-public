@@ -14,7 +14,8 @@ use eng_control::{
     project_schema_with_registry,
 };
 use eng_core::{
-    Entity, EntitySnapshot, InspectValue, RuntimeBuilder, StartupPlan, SystemError, Tick,
+    Entity, EntitySnapshot, InspectValue, RuntimeBuilder, StartupPlan, SystemError, Tick, Writer,
+    event,
 };
 use eng_scene::{
     FieldSpec, KindSchema, LogicalIdMap, ResolvedValue, SceneError, SceneFieldType, SceneValue,
@@ -42,6 +43,8 @@ struct Node {
 }
 
 struct Marker;
+
+event!(Seed {});
 
 fn construct_node(values: &BTreeMap<String, ResolvedValue>) -> Result<Node, SceneError> {
     let charge = match values.get("charge") {
@@ -454,8 +457,10 @@ fn broken_projects() -> Vec<Broken> {
                 (SCENE, br#"{ "schema_version": 1, "prefabs": [ { "id": "p", "prefab": "prefabs/partial.prefab.json" } ] }"#),
                 ("prefabs/partial.prefab.json", PARTIAL),
             ],
+            // Completing the field is the scene's job, so the scene is the
+            // file to fix; the message names the prefab that wrote it.
             code: "scene.missing_field",
-            file: "prefabs/partial.prefab.json",
+            file: "scenes/main.scene.json",
             names: "p/b.charge: ",
             structural: false,
         },
@@ -721,6 +726,64 @@ fn brick_startup_runs_before_the_scene() -> Test {
         }
         other => return Err(format!("expected the brick's error: {other:?}").into()),
     }
+    Ok(())
+}
+
+/// Restoring a saved world must not re-run the world's generators: a brick
+/// startup system whose event spawns entities fires once on the first load
+/// and never again on a restore, or the entity doubles (issue 45).
+#[test]
+fn restoring_never_recreates_entities_a_startup_event_spawned() -> Test {
+    let root = project("restore-startup-spawn")?;
+    write(&root, SCENE, r#"{ "schema_version": 1, "entities": [] }"#)?;
+    let registry = registry()?;
+    let build = || {
+        let mut game = RuntimeBuilder::new();
+        game.import("seeder", |brick| {
+            brick.startup("seed", |mut out: Writer<Seed>| {
+                out.send(Seed {});
+                Ok(())
+            });
+        });
+        game.entity::<Node>("node", |kind| {
+            kind.create_on(|_: &Seed| Node {
+                charge: 1,
+                drift: None,
+                peer: None,
+            })
+            .inspect_with(inspect_node);
+        });
+        game
+    };
+    // First load of the authored scene: startup fires once and tick 1 spawns.
+    let (plan, handle) = plan_for(&root, SCENE)?;
+    let mut game = build();
+    game.with_startup_plan(plan);
+    let (mut runtime, ids) = handle
+        .finish(game.initialize())
+        .map_err(|failure| format!("startup failed: {failure:?}"))?;
+    assert_eq!(runtime.inspect()?.len(), 0);
+    runtime.step()?;
+    let snapshots = runtime.inspect()?;
+    assert_eq!(snapshots.len(), 1, "the startup event spawned one node");
+    let saved = save_scene(&snapshots, &registry, Some(&ids), None)?;
+    write(&root, "scenes/saved.scene.json", &saved)?;
+
+    // Restore the saved world and step again: nothing may spawn twice.
+    let (plan, handle) = plan_for(&root, "scenes/saved.scene.json")?;
+    let mut game = build();
+    game.with_startup_plan(plan);
+    let (mut runtime, restored_ids) = handle
+        .finish(game.initialize())
+        .map_err(|failure| format!("startup failed: {failure:?}"))?;
+    assert_eq!(runtime.inspect()?.len(), 1, "restore already re-spawned");
+    runtime.step()?;
+    let snapshots = runtime.inspect()?;
+    assert_eq!(snapshots.len(), 1, "tick 1 after restore spawned a copy");
+    let logical = restored_ids
+        .logical_id(snapshots[0].id)
+        .ok_or("the restored node has no logical ID")?;
+    assert_eq!(logical, "node-0001");
     Ok(())
 }
 

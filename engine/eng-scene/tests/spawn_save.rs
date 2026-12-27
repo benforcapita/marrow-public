@@ -712,3 +712,126 @@ fn saving_skips_a_leftover_temp_file_and_reports_a_missing_folder() -> Test {
     assert!(error.message.contains("Cannot create a temp file"));
     Ok(())
 }
+
+#[test]
+fn a_null_in_a_required_field_is_never_saved() -> Test {
+    let registry = registry()?;
+    let (host, _ghost) = mint_handles()?;
+    let error = save_scene(
+        &[fighter_snapshot(
+            host,
+            vec![
+                ("health", InspectValue::Null),
+                ("speed", InspectValue::Null),
+                ("target", InspectValue::Null),
+            ],
+        )],
+        &registry,
+        None,
+        None,
+    )
+    .err()
+    .ok_or("saved null in a required field")?;
+    assert_eq!(error.code, "scene.type_mismatch");
+    assert!(error.message.contains("not optional"), "{}", error.message);
+    assert!(!error.hint.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_saved_world_restores_without_duplicating_at_start_entities() -> Test {
+    let root = project("restore")?;
+    write(
+        &root,
+        "scenes/one.scene.json",
+        r#"{ "schema_version": 1, "entities": [ { "id": "hero", "kind": "fighter", "values": { "health": 3, "target": null } } ] }"#,
+    )?;
+    let build = || {
+        let mut game = RuntimeBuilder::new();
+        game.entity::<Fighter>("fighter", |kind| {
+            kind.at_start(Fighter {
+                health: 7,
+                speed: None,
+                target: None,
+            })
+            .inspect_with(inspect_fighter);
+        });
+        game
+    };
+    // First load: the authored scene sits next to the at_start entity.
+    let expanded = expand_and_validate_scene(&root, "scenes/one.scene.json", &registry()?)?;
+    let (plan, handle) = prepare_scene_startup(expanded, &registry()?)?;
+    let mut game = build();
+    game.with_startup_plan(plan);
+    let (runtime, ids) = handle
+        .finish(game.initialize())
+        .map_err(|failure| format!("startup failed: {failure:?}"))?;
+    let snapshots = runtime.inspect()?;
+    assert_eq!(snapshots.len(), 2, "at_start plus the scene entity");
+
+    // Save the live world. A saved file declares itself a world restore.
+    let saved = save_scene(&snapshots, &registry()?, Some(&ids), Some("saved"))?;
+    assert!(saved.contains("\"restores_world\": true"), "{saved}");
+    write(&root, "scenes/saved.scene.json", &saved)?;
+
+    // Reloading the saved world must reproduce it exactly: no second
+    // at_start entity next to the saved copy.
+    let reexpanded = expand_and_validate_scene(&root, "scenes/saved.scene.json", &registry()?)?;
+    let (plan, handle) = prepare_scene_startup(reexpanded, &registry()?)?;
+    let mut game = build();
+    game.with_startup_plan(plan);
+    let (runtime, ids) = handle
+        .finish(game.initialize())
+        .map_err(|failure| format!("startup failed: {failure:?}"))?;
+    let snapshots = runtime.inspect()?;
+    assert_eq!(snapshots.len(), 2, "restore duplicated the world");
+    let healths: BTreeMap<String, i64> = snapshots
+        .iter()
+        .map(|snapshot| {
+            let logical = ids
+                .logical_id(snapshot.id)
+                .ok_or("a restored entity has no logical ID")?;
+            let health = match snapshot.values.get("health") {
+                Some(InspectValue::I64(health)) => *health,
+                other => return Err(format!("health inspected as {other:?}").into()),
+            };
+            Ok((logical.to_string(), health))
+        })
+        .collect::<Result<_, Box<dyn std::error::Error>>>()?;
+    assert_eq!(
+        healths,
+        BTreeMap::from([("fighter-0001".to_string(), 7), ("hero".to_string(), 3)])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_hand_authored_restore_marker_also_skips_at_start() -> Test {
+    let root = project("restore-by-hand")?;
+    write(
+        &root,
+        "scenes/kept.scene.json",
+        r#"{ "schema_version": 1, "restores_world": true, "entities": [ { "id": "hero", "kind": "fighter", "values": { "health": 3, "target": null } } ] }"#,
+    )?;
+    let expanded = expand_and_validate_scene(&root, "scenes/kept.scene.json", &registry()?)?;
+    let (plan, handle) = prepare_scene_startup(expanded, &registry()?)?;
+    let mut game = RuntimeBuilder::new();
+    game.entity::<Fighter>("fighter", |kind| {
+        kind.at_start(Fighter {
+            health: 7,
+            speed: None,
+            target: None,
+        })
+        .inspect_with(inspect_fighter);
+    });
+    game.with_startup_plan(plan);
+    let (runtime, _ids) = handle
+        .finish(game.initialize())
+        .map_err(|failure| format!("startup failed: {failure:?}"))?;
+    assert_eq!(
+        runtime.inspect()?.len(),
+        1,
+        "at_start leaked into a restore"
+    );
+    Ok(())
+}

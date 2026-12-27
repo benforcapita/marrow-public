@@ -152,6 +152,10 @@ fn document(registry: &TypeRegistry, scene: bool, defs: &Value) -> Result<Value,
     )];
     if scene {
         properties.push(("name".into(), object([("type".into(), json!("string"))])));
+        properties.push((
+            "restores_world".into(),
+            object([("type".into(), json!("boolean"))]),
+        ));
     }
     let branches = registry
         .kinds()

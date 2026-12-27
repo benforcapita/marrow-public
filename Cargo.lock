@@ -361,6 +361,7 @@ name = "eng-scene"
 version = "0.1.0"
 dependencies = [
  "eng-core",
+ "serde",
  "serde_json",
 ]
 

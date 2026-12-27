@@ -968,3 +968,74 @@ fn a_panic_stops_the_game_for_good() -> Test {
     assert!(matches!(game.step(), Err(error) if error.code == "runtime.failed"));
     Ok(())
 }
+
+#[test]
+fn restoring_a_saved_world_skips_brick_startup_systems() -> Test {
+    let build = || {
+        let mut builder = brick(|brick| {
+            brick.startup("seed", |mut out: Writer<Roll>| {
+                out.send(Roll {});
+                Ok(())
+            });
+        });
+        builder.entity("enemy", |kind| {
+            kind.create_on(|_: &Roll| Enemy { health: 1 });
+        });
+        builder
+    };
+    let plan = |ctx: &mut StartupContext| {
+        let saved = ctx.allocate("saved")?;
+        ctx.spawn_prepared(saved, Enemy { health: 9 })?;
+        Ok(())
+    };
+    // Loading an authored scene: startup runs, the event fires, and tick 1
+    // creates the entity next to the saved one.
+    let mut authored = build();
+    authored.with_startup_plan(StartupPlan::new(plan));
+    let mut runtime = authored.initialize()?;
+    runtime.step()?;
+    assert_eq!(runtime.inspect()?.len(), 2);
+
+    // Restoring a saved world: startup never runs again, the event never
+    // fires, and the file's copy stays the only one.
+    let mut restoring = build();
+    restoring.with_startup_plan(StartupPlan::new(plan).restoring_world());
+    let mut runtime = restoring.initialize()?;
+    runtime.step()?;
+    assert_eq!(runtime.inspect()?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn restoring_a_saved_world_drops_unused_at_start_values() -> Test {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Tracked(Arc<AtomicUsize>);
+    impl Drop for Tracked {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let mut game = RuntimeBuilder::new();
+    let queued = Tracked(Arc::clone(&dropped));
+    game.entity("ghost", move |kind| {
+        kind.at_start(queued);
+    });
+    let plan = |ctx: &mut StartupContext| {
+        let saved = ctx.allocate("saved")?;
+        ctx.spawn_prepared(saved, Tracked(Arc::new(AtomicUsize::new(0))))?;
+        Ok(())
+    };
+    game.with_startup_plan(StartupPlan::new(plan).restoring_world());
+    let runtime = game.initialize()?;
+    assert_eq!(
+        dropped.load(Ordering::Relaxed),
+        1,
+        "the unused at_start value must drop before startup returns"
+    );
+    assert_eq!(runtime.inspect()?.len(), 1, "only the saved entity lives");
+    Ok(())
+}

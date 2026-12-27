@@ -27,6 +27,7 @@ pub(crate) struct PrefabInstance {
 
 pub(crate) struct Document {
     pub name: Option<String>,
+    pub restores_world: bool,
     pub entities: Vec<EntityDef>,
     pub prefabs: Vec<PrefabInstance>,
 }
@@ -259,9 +260,93 @@ fn scalar_map(
     Ok(values)
 }
 
+/// Parses JSON failing closed on repeated object keys, which plain
+/// `serde_json::Value` would silently collapse to the last write. The
+/// duplicate message text is generated here and matched in `parse_document`;
+/// the shared marker keeps producer and consumer from drifting apart.
+const DUPLICATE_MARKER: &str = "duplicate key";
+
+struct StrictJson(serde_json::Value);
+
+impl<'de> serde::Deserialize<'de> for StrictJson {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(StrictVisitor)
+    }
+}
+
+struct StrictVisitor;
+
+impl<'de> serde::de::Visitor<'de> for StrictVisitor {
+    type Value = StrictJson;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("any JSON value")
+    }
+
+    fn visit_bool<E>(self, flag: bool) -> Result<StrictJson, E> {
+        Ok(StrictJson(serde_json::Value::Bool(flag)))
+    }
+
+    fn visit_i64<E>(self, number: i64) -> Result<StrictJson, E> {
+        Ok(StrictJson(serde_json::Value::Number(number.into())))
+    }
+
+    fn visit_u64<E>(self, number: u64) -> Result<StrictJson, E> {
+        Ok(StrictJson(serde_json::Value::Number(number.into())))
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, number: f64) -> Result<StrictJson, E> {
+        match serde_json::Number::from_f64(number) {
+            Some(number) => Ok(StrictJson(serde_json::Value::Number(number))),
+            None => Err(serde::de::Error::custom("number cannot be represented")),
+        }
+    }
+
+    fn visit_str<E>(self, text: &str) -> Result<StrictJson, E> {
+        Ok(StrictJson(serde_json::Value::String(text.to_string())))
+    }
+
+    fn visit_string<E>(self, text: String) -> Result<StrictJson, E> {
+        Ok(StrictJson(serde_json::Value::String(text)))
+    }
+
+    fn visit_unit<E>(self) -> Result<StrictJson, E> {
+        Ok(StrictJson(serde_json::Value::Null))
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(
+        self,
+        mut sequence: A,
+    ) -> Result<StrictJson, A::Error> {
+        let mut items = Vec::new();
+        while let Some(StrictJson(item)) = sequence.next_element::<StrictJson>()? {
+            items.push(item);
+        }
+        Ok(StrictJson(serde_json::Value::Array(items)))
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(
+        self,
+        mut access: A,
+    ) -> Result<StrictJson, A::Error> {
+        let mut object = serde_json::Map::new();
+        while let Some(key) = access.next_key::<String>()? {
+            if object.contains_key(&key) {
+                return Err(serde::de::Error::custom(format!(
+                    "{DUPLICATE_MARKER} {key:?} in a JSON object"
+                )));
+            }
+            let StrictJson(value) = access.next_value::<StrictJson>()?;
+            object.insert(key, value);
+        }
+        Ok(StrictJson(serde_json::Value::Object(object)))
+    }
+}
+
 /// Parses one scene or prefab envelope, failing closed on invalid UTF-8,
-/// malformed JSON, wrong `schema_version` and unknown fields. Only scenes may
-/// carry `name`; a prefab with one is invalid.
+/// malformed JSON, repeated keys, wrong `schema_version` and unknown fields.
+/// Only scenes may carry `name` or `restores_world`; a prefab with either is
+/// invalid.
 pub(crate) fn parse_document(
     bytes: &[u8],
     display: &str,
@@ -274,13 +359,24 @@ pub(crate) fn parse_document(
             "Save the file as UTF-8 text.",
         )
     })?;
-    let json: serde_json::Value = serde_json::from_str(text).map_err(|error| {
-        invalid(
-            format!("Malformed JSON: {error}."),
-            Some(display.into()),
-            "Fix the JSON syntax at the reported line.",
-        )
-    })?;
+    let json: serde_json::Value = match serde_json::from_str::<StrictJson>(text) {
+        Ok(StrictJson(value)) => value,
+        Err(error) => {
+            return Err(if error.to_string().contains(DUPLICATE_MARKER) {
+                invalid(
+                    format!("Repeated JSON key: {error}."),
+                    Some(display.into()),
+                    "Remove the repeated key; each key may appear once per object.",
+                )
+            } else {
+                invalid(
+                    format!("Malformed JSON: {error}."),
+                    Some(display.into()),
+                    "Fix the JSON syntax at the reported line.",
+                )
+            });
+        }
+    };
     let envelope = json.as_object().ok_or_else(|| {
         invalid(
             "The document root must be a JSON object.".into(),
@@ -290,7 +386,13 @@ pub(crate) fn parse_document(
     })?;
     check_keys(
         envelope,
-        &["schema_version", "name", "entities", "prefabs"],
+        &[
+            "schema_version",
+            "name",
+            "restores_world",
+            "entities",
+            "prefabs",
+        ],
         display,
     )?;
     match envelope.get("schema_version") {
@@ -322,6 +424,25 @@ pub(crate) fn parse_document(
             ));
         }
         None => None,
+    };
+    let restores_world = match envelope.get("restores_world") {
+        Some(_) if !is_scene => {
+            return Err(invalid(
+                "Prefab files do not carry \"restores_world\"; only saved scenes restore worlds."
+                    .into(),
+                Some(display.into()),
+                "Delete \"restores_world\" from the prefab.",
+            ));
+        }
+        Some(serde_json::Value::Bool(flag)) => *flag,
+        Some(_) => {
+            return Err(invalid(
+                "Field \"restores_world\" must be a boolean.".into(),
+                Some(display.into()),
+                "Write true, or delete the field from an authored scene.",
+            ));
+        }
+        None => false,
     };
     let mut entities = Vec::new();
     if let Some(raw) = envelope.get("entities") {
@@ -399,7 +520,28 @@ pub(crate) fn parse_document(
     }
     Ok(Document {
         name,
+        restores_world,
         entities,
         prefabs,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+    use serde::de::value::BytesDeserializer;
+
+    use super::StrictJson;
+
+    // A type the visitor does not implement falls through to the trait
+    // default, which reports what was expected via `expecting`.
+    #[test]
+    fn unsupported_types_name_what_json_allows() -> Result<(), Box<dyn std::error::Error>> {
+        let error =
+            StrictJson::deserialize(BytesDeserializer::<serde::de::value::Error>::new(b"x"))
+                .err()
+                .ok_or("bytes deserialized as a JSON value")?;
+        assert!(error.to_string().contains("any JSON value"), "{error}");
+        Ok(())
+    }
 }

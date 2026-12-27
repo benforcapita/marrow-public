@@ -146,13 +146,29 @@ type PlanRun = dyn FnOnce(&mut StartupContext) -> Result<(), RuntimeError> + Sen
 
 pub struct StartupPlan {
     run: Box<PlanRun>,
+    restores_world: bool,
 }
 
 impl StartupPlan {
     pub fn new(
         run: impl FnOnce(&mut StartupContext) -> Result<(), RuntimeError> + Send + Sync + 'static,
     ) -> Self {
-        Self { run: Box::new(run) }
+        Self {
+            run: Box::new(run),
+            restores_world: false,
+        }
+    }
+
+    /// Marks the plan as restoring a saved world: the file already carries
+    /// the game's `at_start` entities, so the runtime must not create them
+    /// again. Loading an authored scene keeps `at_start`.
+    pub fn restoring_world(mut self) -> Self {
+        self.restores_world = true;
+        self
+    }
+
+    pub(crate) fn restores_world(&self) -> bool {
+        self.restores_world
     }
 
     pub(crate) fn execute(

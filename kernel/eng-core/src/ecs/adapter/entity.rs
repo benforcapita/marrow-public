@@ -327,6 +327,10 @@ pub(crate) trait AnyKind: Send + Sync {
     /// Identifies the values. Two kinds may not share them.
     fn values(&self) -> (TypeId, &'static str);
     fn start(&mut self, world: &mut World);
+    /// Drops queued `at_start` values without spawning them. A restored world
+    /// already carries them in its file, so the registrations must not stay
+    /// allocated for the runtime's lifetime.
+    fn discard_start(&mut self);
     fn react(&self, world: &mut World, tick: Tick, out: &mut Outbox) -> Result<(), SystemError>;
     /// Removes entities that left, then creates new ones.
     fn renew(&mut self, world: &mut World);
@@ -356,6 +360,10 @@ impl<V: Send + Sync + 'static> AnyKind for Kind<V> {
     fn start(&mut self, world: &mut World) {
         let values = std::mem::take(&mut self.start);
         self.create(world, values);
+    }
+
+    fn discard_start(&mut self) {
+        self.start.clear();
     }
 
     fn react(&self, world: &mut World, tick: Tick, out: &mut Outbox) -> Result<(), SystemError> {

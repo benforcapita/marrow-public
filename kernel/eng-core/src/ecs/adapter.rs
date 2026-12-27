@@ -172,8 +172,18 @@ impl Runner {
             build(Slot::React, react)?,
         ];
         let draw = build(Slot::Draw, draw)?;
-        execute(&mut world, &mut startup)?;
-        kinds.iter_mut().for_each(|kind| kind.start(&mut world));
+        // A plan restoring a saved world replays nothing: the file already
+        // carries the at_start entities and everything brick startup systems
+        // generated, so running either again would duplicate the world.
+        let restores = startup_plan
+            .as_ref()
+            .is_some_and(startup::StartupPlan::restores_world);
+        if !restores {
+            execute(&mut world, &mut startup)?;
+            kinds.iter_mut().for_each(|kind| kind.start(&mut world));
+        } else {
+            kinds.iter_mut().for_each(|kind| kind.discard_start());
+        }
         // On error the unstarted world drops with the failed build.
         if let Some(plan) = startup_plan {
             plan.execute(&mut world, &mut kinds)?;

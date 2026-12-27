@@ -1296,3 +1296,375 @@ fn prefab_files_do_not_carry_a_scene_name() -> Test {
     expand_scene_structural(&root, "scenes/s.scene.json")?;
     Ok(())
 }
+
+#[test]
+fn override_errors_name_the_file_that_wrote_the_value() -> Test {
+    let root = project("override-file")?;
+    write(
+        &root,
+        "prefabs/solo.prefab.json",
+        r#"{ "schema_version": 1, "entities": [ { "id": "unit", "kind": "fighter", "values": { "health": 1 } } ] }"#,
+    )?;
+    write(
+        &root,
+        "scenes/bad.scene.json",
+        r#"{
+  "schema_version": 1,
+  "prefabs": [
+    {
+      "id": "wave-a",
+      "prefab": "prefabs/solo.prefab.json",
+      "overrides": { "unit": { "health": 1.5 } }
+    }
+  ]
+}"#,
+    )?;
+    let error = expand_and_validate_scene(&root, "scenes/bad.scene.json", &registry()?)
+        .err()
+        .ok_or("accepted a decimal for an i64 field")?;
+    assert_eq!(error.code, "scene.type_mismatch");
+    // The scene wrote the bad value; health is valid inside the prefab.
+    assert_eq!(error.file.as_deref(), Some("scenes/bad.scene.json"));
+    assert_eq!(error.path.as_deref(), Some("wave-a/unit.health"));
+    Ok(())
+}
+
+#[test]
+fn a_missing_required_field_names_the_scene_that_must_complete_it() -> Test {
+    let root = project("missing-file")?;
+    write(
+        &root,
+        "prefabs/partial.prefab.json",
+        r#"{ "schema_version": 1, "entities": [ { "id": "solo", "kind": "fighter", "values": {} } ] }"#,
+    )?;
+    write(
+        &root,
+        "scenes/uncompleted.scene.json",
+        r#"{ "schema_version": 1, "prefabs": [ { "id": "wave-a", "prefab": "prefabs/partial.prefab.json" } ] }"#,
+    )?;
+    let error = expand_and_validate_scene(&root, "scenes/uncompleted.scene.json", &registry()?)
+        .err()
+        .ok_or("accepted a scene missing a required field")?;
+    assert_eq!(error.code, "scene.missing_field");
+    // Completing the field is the scene's job, so the scene is the file to
+    // fix; the message still says which prefab wrote the entity.
+    assert_eq!(error.file.as_deref(), Some("scenes/uncompleted.scene.json"));
+    assert!(
+        error.message.contains("partial.prefab.json"),
+        "{}",
+        error.message
+    );
+    Ok(())
+}
+
+#[test]
+fn an_override_cannot_rewrite_a_direct_scene_entity() -> Test {
+    let root = project("override-crosswire")?;
+    write(
+        &root,
+        "prefabs/solo.prefab.json",
+        r#"{ "schema_version": 1, "entities": [ { "id": "unit", "kind": "fighter", "values": { "health": 1 } } ] }"#,
+    )?;
+    // The root scene may write slash IDs directly. That entity is not part of
+    // the wave-a instance, so overriding "scout" must fail, never rewrite it.
+    write(
+        &root,
+        "scenes/crosswired.scene.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [
+    { "id": "wave-a/scout", "kind": "fighter", "values": { "health": 90 } }
+  ],
+  "prefabs": [
+    {
+      "id": "wave-a",
+      "prefab": "prefabs/solo.prefab.json",
+      "overrides": { "scout": { "health": 3 } }
+    }
+  ]
+}"#,
+    )?;
+    let error = expand_scene_structural(&root, "scenes/crosswired.scene.json")
+        .err()
+        .ok_or("an override rewrote a direct scene entity")?;
+    assert_eq!(error.code, "scene.invalid_override");
+    assert!(error.message.contains("scout"), "{}", error.message);
+
+    // A well-formed override for the entity the instance did produce passes.
+    write(
+        &root,
+        "scenes/good.scene.json",
+        r#"{
+  "schema_version": 1,
+  "prefabs": [
+    {
+      "id": "wave-a",
+      "prefab": "prefabs/solo.prefab.json",
+      "overrides": { "unit": { "health": 3 } }
+    }
+  ]
+}"#,
+    )?;
+    let scene = expand_and_validate_scene(&root, "scenes/good.scene.json", &registry()?)?;
+    assert_eq!(
+        entity(&scene, "wave-a/unit")?.get("health"),
+        Some(&SceneValue::I64(3))
+    );
+    Ok(())
+}
+
+#[test]
+fn nested_prefab_refs_defer_to_the_scene_in_standalone_checks() -> Test {
+    let root = project("nested-defer")?;
+    // leaf refers unqualified to "player", a fighter.
+    write(
+        &root,
+        "prefabs/leaf.prefab.json",
+        r#"{ "schema_version": 1, "entities": [ { "id": "watcher", "kind": "fighter", "values": { "health": 5, "target": "player" } } ] }"#,
+    )?;
+    // outer instantiates leaf and carries its own crystal player.
+    write(
+        &root,
+        "prefabs/outer.prefab.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [ { "id": "player", "kind": "crystal", "values": {} } ],
+  "prefabs": [ { "id": "leaf-1", "prefab": "prefabs/leaf.prefab.json" } ]
+}"#,
+    )?;
+    // Standalone: leaf's unqualified ref can only bind the scene root at
+    // instantiation, never outer's local crystal. Defer, don't fail.
+    validate_prefab_typed(&root, "prefabs/outer.prefab.json", &registry()?)?;
+
+    // A scene with a fighter player is valid, and the ref binds the root.
+    write(
+        &root,
+        "scenes/good.scene.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [ { "id": "player", "kind": "fighter", "values": { "health": 1 } } ],
+  "prefabs": [ { "id": "wave-a", "prefab": "prefabs/outer.prefab.json" } ]
+}"#,
+    )?;
+    let scene = expand_and_validate_scene(&root, "scenes/good.scene.json", &registry()?)?;
+    assert_eq!(
+        entity(&scene, "wave-a/leaf-1/watcher")?.get("target"),
+        Some(&SceneValue::Entity("player".into()))
+    );
+
+    // Deferred refs are strictly verified once a scene instantiates the
+    // prefab: a crystal at the scene root mismatches the target kind.
+    write(
+        &root,
+        "scenes/bad.scene.json",
+        r#"{
+  "schema_version": 1,
+  "entities": [ { "id": "player", "kind": "crystal", "values": {} } ],
+  "prefabs": [ { "id": "wave-a", "prefab": "prefabs/outer.prefab.json" } ]
+}"#,
+    )?;
+    let error = expand_and_validate_scene(&root, "scenes/bad.scene.json", &registry()?)
+        .err()
+        .ok_or("accepted a deferred ref to the wrong kind")?;
+    assert_eq!(error.code, "scene.type_mismatch");
+    assert_eq!(error.path.as_deref(), Some("wave-a/leaf-1/watcher.target"));
+    Ok(())
+}
+
+#[test]
+fn repeated_json_keys_are_rejected_at_every_level() -> Test {
+    let root = project("dup-keys")?;
+    write(
+        &root,
+        "prefabs/solo.prefab.json",
+        r#"{ "schema_version": 1, "entities": [ { "id": "unit", "kind": "fighter", "values": { "health": 1 } } ] }"#,
+    )?;
+    let cases = [
+        (
+            "envelope",
+            r#"{ "schema_version": 1, "entities": [], "entities": [] }"#,
+        ),
+        (
+            "entity entry",
+            r#"{ "schema_version": 1, "entities": [ { "id": "a", "id": "b", "kind": "fighter", "values": {} } ] }"#,
+        ),
+        (
+            "values object",
+            r#"{ "schema_version": 1, "entities": [ { "id": "a", "kind": "fighter", "values": { "health": 1, "health": 2 } } ] }"#,
+        ),
+        (
+            "prefab entry",
+            r#"{ "schema_version": 1, "prefabs": [ { "id": "wave-a", "id": "wave-b", "prefab": "prefabs/solo.prefab.json" } ] }"#,
+        ),
+        (
+            "override child",
+            r#"{ "schema_version": 1, "prefabs": [ { "id": "wave-a", "prefab": "prefabs/solo.prefab.json", "overrides": { "unit": { "health": 2 }, "unit": { "health": 3 } } } ] }"#,
+        ),
+        (
+            "override field",
+            r#"{ "schema_version": 1, "prefabs": [ { "id": "wave-a", "prefab": "prefabs/solo.prefab.json", "overrides": { "unit": { "health": 2, "health": 3 } } } ] }"#,
+        ),
+    ];
+    for (level, body) in cases {
+        write(&root, "scenes/dup.scene.json", body)?;
+        let error = expand_scene_structural(&root, "scenes/dup.scene.json")
+            .err()
+            .ok_or(format!(
+                "a repeated key at the {level} level loaded silently"
+            ))?;
+        assert_eq!(error.code, "scene.invalid_format", "{level}");
+        assert!(
+            error.message.contains("duplicate"),
+            "{level}: {}",
+            error.message
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn entries_reject_unknown_keys_and_non_scalar_values() -> Test {
+    let root = project("strict-entries")?;
+    write(
+        &root,
+        "prefabs/solo.prefab.json",
+        r#"{ "schema_version": 1, "entities": [ { "id": "unit", "kind": "fighter", "values": { "health": 1 } } ] }"#,
+    )?;
+    let cases = [
+        (
+            "unknown key in an entity entry",
+            r#"{ "schema_version": 1, "entities": [ { "id": "a", "kind": "fighter", "values": {}, "extra": 1 } ] }"#,
+        ),
+        (
+            "unknown key in a prefab entry",
+            r#"{ "schema_version": 1, "prefabs": [ { "id": "wave-a", "prefab": "prefabs/solo.prefab.json", "extra": 1 } ] }"#,
+        ),
+        (
+            "a list as a value",
+            r#"{ "schema_version": 1, "entities": [ { "id": "a", "kind": "fighter", "values": { "health": [1] } } ] }"#,
+        ),
+        (
+            "an object as a value",
+            r#"{ "schema_version": 1, "entities": [ { "id": "a", "kind": "fighter", "values": { "health": { "x": 1 } } } ] }"#,
+        ),
+        (
+            "a list as an override value",
+            r#"{ "schema_version": 1, "prefabs": [ { "id": "wave-a", "prefab": "prefabs/solo.prefab.json", "overrides": { "unit": { "health": [1] } } } ] }"#,
+        ),
+    ];
+    for (case, body) in cases {
+        write(&root, "scenes/strict.scene.json", body)?;
+        let error = expand_scene_structural(&root, "scenes/strict.scene.json")
+            .err()
+            .ok_or(format!("accepted {case}"))?;
+        assert_eq!(error.code, "scene.invalid_format", "{case}");
+        assert!(!error.hint.is_empty(), "{case}");
+    }
+    Ok(())
+}
+
+#[test]
+fn prefab_files_never_mark_world_restores() -> Test {
+    let root = project("prefab-restore")?;
+    write(
+        &root,
+        "prefabs/marked.prefab.json",
+        r#"{ "schema_version": 1, "restores_world": true, "entities": [] }"#,
+    )?;
+    let error = validate_prefab_structural(&root, "prefabs/marked.prefab.json")
+        .err()
+        .ok_or("accepted a prefab marking a world restore")?;
+    assert_eq!(error.code, "scene.invalid_format");
+    assert!(
+        error.message.contains("restores_world"),
+        "{}",
+        error.message
+    );
+    assert!(!error.hint.is_empty());
+
+    // The marker is a boolean, never a string.
+    write(
+        &root,
+        "scenes/stringy.scene.json",
+        r#"{ "schema_version": 1, "restores_world": "yes", "entities": [] }"#,
+    )?;
+    let error = expand_scene_structural(&root, "scenes/stringy.scene.json")
+        .err()
+        .ok_or("accepted a string restores_world")?;
+    assert_eq!(error.code, "scene.invalid_format");
+    assert!(
+        error.message.contains("restores_world"),
+        "{}",
+        error.message
+    );
+    assert!(!error.hint.is_empty());
+
+    // Only saved scenes carry the marker, and the expansion keeps it.
+    write(
+        &root,
+        "scenes/saved.scene.json",
+        r#"{ "schema_version": 1, "restores_world": true, "entities": [] }"#,
+    )?;
+    let scene = expand_scene_structural(&root, "scenes/saved.scene.json")?;
+    assert!(scene.restores_world);
+    // An authored scene does not restore.
+    write(
+        &root,
+        "scenes/authored.scene.json",
+        r#"{ "schema_version": 1, "entities": [] }"#,
+    )?;
+    assert!(!expand_scene_structural(&root, "scenes/authored.scene.json")?.restores_world);
+    Ok(())
+}
+
+#[test]
+fn prefab_instances_and_prefab_local_ids_follow_the_grammar() -> Test {
+    let root = project("instance-grammar")?;
+    write(
+        &root,
+        "prefabs/solo.prefab.json",
+        r#"{ "schema_version": 1, "entities": [ { "id": "unit", "kind": "fighter", "values": { "health": 1 } } ] }"#,
+    )?;
+    // A slash inside a prefab's own entity ID.
+    write(
+        &root,
+        "prefabs/slashed.prefab.json",
+        r#"{ "schema_version": 1, "entities": [ { "id": "a/b", "kind": "fighter", "values": { "health": 1 } } ] }"#,
+    )?;
+    let error = validate_prefab_structural(&root, "prefabs/slashed.prefab.json")
+        .err()
+        .ok_or("accepted a slash inside a prefab-local entity ID")?;
+    assert_eq!(error.code, "scene.invalid_format");
+    assert!(error.message.contains("a/b"), "{}", error.message);
+
+    let cases = [
+        (
+            "a repeated instance ID",
+            r#"{ "schema_version": 1, "prefabs": [
+  { "id": "wave-a", "prefab": "prefabs/solo.prefab.json" },
+  { "id": "wave-a", "prefab": "prefabs/solo.prefab.json" }
+] }"#,
+        ),
+        (
+            "an uppercase instance ID",
+            r#"{ "schema_version": 1, "prefabs": [ { "id": "Wave-A", "prefab": "prefabs/solo.prefab.json" } ] }"#,
+        ),
+        (
+            "an instance ID of self",
+            r#"{ "schema_version": 1, "prefabs": [ { "id": "self", "prefab": "prefabs/solo.prefab.json" } ] }"#,
+        ),
+        (
+            "a slashed instance ID",
+            r#"{ "schema_version": 1, "prefabs": [ { "id": "wave/a", "prefab": "prefabs/solo.prefab.json" } ] }"#,
+        ),
+    ];
+    for (case, body) in cases {
+        write(&root, "scenes/grammar.scene.json", body)?;
+        let error = expand_scene_structural(&root, "scenes/grammar.scene.json")
+            .err()
+            .ok_or(format!("accepted {case}"))?;
+        assert_eq!(error.code, "scene.invalid_format", "{case}");
+        assert!(!error.hint.is_empty(), "{case}");
+    }
+    Ok(())
+}

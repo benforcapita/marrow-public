@@ -261,6 +261,9 @@ pub fn save_scene(
     }
     document.insert("entities".into(), serde_json::Value::Array(list));
     document.insert("prefabs".into(), serde_json::Value::Array(Vec::new()));
+    // A saved file restores the world it captured: on reload the runtime
+    // skips at_start entities, which the file already carries.
+    document.insert("restores_world".into(), serde_json::Value::Bool(true));
     let mut out =
         serde_json::to_string_pretty(&serde_json::Value::Object(document)).map_err(|cause| {
             error(

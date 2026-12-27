@@ -133,6 +133,7 @@ pub fn prepare_scene_startup(
     registry: &TypeRegistry,
 ) -> Result<(StartupPlan, SceneStartupHandle), SceneError> {
     registry.validate()?;
+    let restores_world = expanded.restores_world;
     let mut planned = Vec::new();
     for (id, entity) in expanded.entities {
         let (construct, spawn) = registry.adapters(&entity.kind)?;
@@ -177,6 +178,13 @@ pub fn prepare_scene_startup(
         }
         Ok(())
     });
+    // A saved file restores the world it captured: at_start entities are
+    // already inside it and must not be created again.
+    let plan = if restores_world {
+        plan.restoring_world()
+    } else {
+        plan
+    };
     Ok((plan, SceneStartupHandle { outcome }))
 }
 
