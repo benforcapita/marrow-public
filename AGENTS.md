@@ -89,7 +89,7 @@ We follow Lauren Tan's (@poteto) approach: trust comes from constraints, not fro
 | 5. Review | `requesting-code-review` with one fresh reviewer | Findings backed by evidence, fixed or answered |
 | 6. Finish | `verification-before-completion`, then `bash checks/verify.sh` | A PR with evidence. **Ben approves the merge.** |
 
-- Start each task by reading pstack's `skills/poteto-mode/SKILL.md`. Use its principles, not its playbooks or PR format: the table and this repository's PR template replace them. Most pstack skills are hidden from the skill tool, so read their files in the installed plugin.
+- Start each task by reading pstack's `skills/poteto-mode/SKILL.md`. Use its principles, not its playbooks or PR format: the table and this repository's PR template replace them. Most pstack skills are hidden from the skill tool, so read their files in `.process/plugins/pstack/` when it is present and current, otherwise in the installed plugin.
 - A change small enough to show whole in one message needs no LLD or plan. Show it to Ben and get his yes.
 - Create the branch before writing the LLD. The LLD and plan merge with the step's first PR.
 - Do not use `docs/superpowers/`. Designs go in `docs/lld/` and plans in `docs/plans/NN-topic.md`, numbered like the LLD.
@@ -97,7 +97,8 @@ We follow Lauren Tan's (@poteto) approach: trust comes from constraints, not fro
 - Write the failing test first, even where pstack's `tdd` would skip it.
 - Build in the main session. Use subagents only for the review, unless Ben asks for more. For a change that adds `unsafe` or alters the kernel's public API, suggest pstack's `interrogate`, which runs several.
 - Skip steps that need Cursor, such as per-role models, Bugbot and `/deslop`, and say so.
-- `.devin/config.json` pins both plugins for Devin. Upgrade them in their own PR. In another agent, install the same versions; if you cannot, follow the table by hand and say so.
+- `.devin/config.json` pins both plugins for Devin. Upgrade them in their own PR. In another agent, use `.process/` or install the same versions; if you cannot, follow the table by hand and say so.
+- The whole process is portable ([D063](docs/wiki/decisions.md#d063)): `tools/process/` is tracked (the process document and the sync script), and `bash tools/process/sync.sh` generates `.process/` — gitignored copies of both plugins at the pinned SHAs plus the process files, carryable to other projects. Run it in each fresh checkout or worktree. Read skills from `.process/` instead of a plugin cache only when `bash tools/process/sync.sh --check` passes; otherwise re-sync first. `.process/PROCESS.md` mirrors this workflow and this file wins where they differ; a workflow change updates both in the same change.
 
 ## Definition of done
 

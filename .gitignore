@@ -3,3 +3,4 @@
 /checks/fixtures/target/
 __pycache__/
 .DS_Store
+/.process

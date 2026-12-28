@@ -18,6 +18,11 @@ jobs:
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # Incremental state and debug info overfill the runner's disk when the
+    # cache is saved, and neither helps a one-off CI build.
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
       # Bootstrap compiles the Dylint tools once; reuse them until their
@@ -26,6 +31,8 @@ jobs:
         with:
           path: target/dev-tools
           key: dev-tools-${{ hashFiles('checks/bootstrap.sh', 'rust-toolchain.toml', 'lints/rust-toolchain.toml') }}
+      # Exact key only: a fallback cache carries stale artifacts into every
+      # later cache until the disk fills.
       - uses: actions/cache@v4
         with:
           path: |
@@ -33,7 +40,6 @@ jobs:
             ~/.cargo/git
             target/debug
             target/dylint
-          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: cargo-${{ runner.os }}-
+          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - run: bash checks/bootstrap.sh
       - run: bash checks/verify.sh

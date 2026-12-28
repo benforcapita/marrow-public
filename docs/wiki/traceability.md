@@ -554,4 +554,19 @@ leaking ephemeral runtime entity IDs or altering [kernel.md](kernel.md)?
 | Ben asked whether step 05 fits the kernel's vision, then approved PR 1 | The kernel gained a general way to create linked entities before tick 0, and nothing that mentions scenes. Recorded the public `RuntimeError::new` as [D059](decisions.md#d059). |
 | Ben ruled: rewrite the macOS test so it works on a Mac, and make the design win the three spec disagreements | [D060](decisions.md#d060) tightened the schema's ID patterns to match the loader, made prefabs reject `name`, and turned the impossible `attach_prepared` downcast into an `unreachable!` invariant. [D061](decisions.md#d061) added lossless `%XX` escaping for non-UTF-8 brick directory names with an in-memory injectivity test that runs on macOS; the end-to-end fixture test is now unix-only and asserts distinct paths. `bash checks/verify.sh` is fully green on macOS for the first time. |
 
+## 18 A portable development process
+
+**28 December 2026 | branch `process/vendored-dev-process` | main at 0a3e1ed**
+
+**Question:** how does the workflow in [How we build](../../AGENTS.md#how-we-build)
+stop depending on one machine's plugin cache, so any harness in any project —
+starting with `narrow-lang` — develops the same way?
+
+| Ben asked or directed | Outcome |
+| --- | --- |
+| "i want the entire development process that we use to be written in this folder inclding the skills but in git ignore so we can develop the same way in diffrent engines" | Recorded as [D063](decisions.md#d063) and built on [PR 47](https://github.com/benforcapita/marrow-engine/pull/47): tracked first-party files in `tools/process/` (`PROCESS.md` + `sync.sh`) generate a gitignored `.process/` holding whole copies of both pinned plugins, regenerable bit-for-bit from the committed SHAs in `.devin/config.json`; copying `.process/` into another project carries the process there. |
+| Approved the design as skills-only vendored copies, gitignored | While building, vendored whole plugins instead: copying `skills/` alone breaks relative references inside skill files (pstack's `poteto-help` links to `../../docs/`). Disclosed in the PR and recorded in [D063](decisions.md#d063); Ben confirmed the deviation in the review round: "Whole plugins are OK". |
+| Review round on PR 47 (verdict "fix before merge"): a fully ignored folder can never come from the repository, and stale copies could silently win over bumped pins | Ben ruled for the tracked/untracked split: `tools/process/` tracked, plugin copies ignored. Added `sync.sh --check` so agents prefer `.process/` only when its pins match `.devin/config.json`; sync deletes the Superpowers contributor `AGENTS.md`/`GEMINI.md` from the vendored copy so no harness auto-loads foreign instructions. Verified: cache, fetch and pins-fallback paths reproduce identical trees; a fresh worktree regenerates `.process/` from the tracked script alone. |
+| Second review round: `--check` vouched for more than it checked, removed plugins were never removed, reverting an override lost the carried pin, cache prefixes collided (`pstack` vs `pstack-extra`), and the bundled tests passed even when sync copied nothing | `--check` now verifies files, not just pin records: per-plugin skills present, no extras, process copies identical in tracked mode. Copies are staged and renamed atomically; cache entries must match repository + subdirectory + commit (hex-hash validated, doubt means fetch); `pins.json` is never overwritten by overrides while `vendored.json` records what was installed; instruction files (`AGENTS.md`/`GEMINI.md`/`CLAUDE.md`) are purged from every copy. `checks/test_process.py` runs 13 offline regression tests in `checks/verify.sh`, including a local-git fetch path and the PROCESS.md mirror guard. D063 updated; Ben confirmed "Whole plugins are OK". |
+
 **Next:** [where we left off](../TASKS.md#where-we-left-off).
