@@ -190,3 +190,28 @@ fn key_repeats_and_synthetic_presses_are_filtered() {
         RawInput::Key(k) if k.code == RawKeyCode::ArrowLeft && !k.pressed
     ));
 }
+
+#[test]
+fn duplicate_presses_are_dropped_like_duplicate_releases() {
+    let mut capture = InputCapture::new();
+    capture.key(PhysicalKey::Code(KeyCode::KeyA), ElementState::Pressed);
+    capture.key(PhysicalKey::Code(KeyCode::KeyA), ElementState::Pressed);
+    capture.mouse_input(ElementState::Pressed, MouseButton::Left);
+    capture.mouse_input(ElementState::Pressed, MouseButton::Left);
+    let drained = capture.drain();
+    assert_eq!(
+        drained.len(),
+        2,
+        "second press for an already-held key or button must be dropped"
+    );
+    capture.key(PhysicalKey::Code(KeyCode::KeyA), ElementState::Released);
+    capture.key(PhysicalKey::Code(KeyCode::KeyA), ElementState::Released);
+    capture.mouse_input(ElementState::Released, MouseButton::Left);
+    capture.mouse_input(ElementState::Released, MouseButton::Left);
+    let drained = capture.drain();
+    assert_eq!(
+        drained.len(),
+        2,
+        "second release for an already-released key or button must be dropped"
+    );
+}

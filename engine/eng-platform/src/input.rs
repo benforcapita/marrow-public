@@ -319,14 +319,17 @@ impl InputCapture {
     }
 
     /// Captures a pre-translated input fact (for example from a test pilot).
-    /// Releases for keys or buttons that are not currently held are dropped so
-    /// focus-loss cleanup or focus-gain synthetic releases never produce
-    /// duplicate or unmatched release events.
+    /// Duplicate presses for already-held keys or buttons and releases for
+    /// keys or buttons that are not currently held are dropped so focus-loss
+    /// cleanup, focus-gain synthetic events, and pilot injections always keep
+    /// press/release transitions paired.
     pub fn push(&mut self, input: RawInput) {
         match input {
             RawInput::Key(key) => {
                 if key.pressed {
-                    self.held_keys.insert(key.code);
+                    if !self.held_keys.insert(key.code) {
+                        return;
+                    }
                 } else if !self.held_keys.remove(&key.code) {
                     return;
                 }
@@ -334,7 +337,9 @@ impl InputCapture {
             RawInput::Pointer(pointer) => {
                 if let (Some(button), Some(pressed)) = (pointer.button, pointer.pressed) {
                     if pressed {
-                        self.held_buttons.insert(button);
+                        if !self.held_buttons.insert(button) {
+                            return;
+                        }
                     } else if !self.held_buttons.remove(&button) {
                         return;
                     }

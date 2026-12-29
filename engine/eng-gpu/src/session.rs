@@ -48,6 +48,8 @@ pub(crate) enum Target {
         surface: wgpu::Surface<'static>,
         config: wgpu::SurfaceConfiguration,
         recreate_surface: SurfaceFactory,
+        configured: bool,
+        configure_failures: u32,
     },
 }
 
@@ -61,6 +63,8 @@ pub(crate) struct Gpu {
     pub(crate) height: u32,
     pub(crate) software: bool,
     pub(crate) lost: Arc<AtomicBool>,
+    pub(crate) loss_streak: u32,
+    pub(crate) clean_frames: u32,
     pub(crate) pipelines: BTreeMap<&'static str, Arc<wgpu::RenderPipeline>>,
 }
 
@@ -140,7 +144,16 @@ impl Session {
         let width = width.min(limit);
         let height = height.min(limit);
         let config = surface_config(&surface, &selected, width, height)?;
-        surface.configure(&device, &config);
+        let configured = match configure_surface(&device, &surface, &config) {
+            Ok(()) => !lost.load(Ordering::Acquire),
+            Err(error) => {
+                if lost.load(Ordering::Acquire) {
+                    false
+                } else {
+                    return Err(surface_configure_error(&error));
+                }
+            }
+        };
         let format = config.format;
         let gpu = Gpu {
             instance,
@@ -150,12 +163,16 @@ impl Session {
                 surface,
                 config,
                 recreate_surface,
+                configured,
+                configure_failures: 0,
             },
             format,
             width,
             height,
             software,
             lost,
+            loss_streak: 0,
+            clean_frames: 0,
             pipelines: BTreeMap::new(),
         };
         let inner = Box::leak(Box::new(Mutex::new(Inner {
@@ -213,13 +230,20 @@ impl Session {
                         gpu.target = Target::Offscreen(target_texture(&gpu.device, width, height));
                     }
                     Target::Windowed {
-                        surface, config, ..
+                        surface,
+                        config,
+                        configured,
+                        ..
                     } => {
                         config.width = width;
                         config.height = height;
                         // No frame can be open here: the host resizes strictly
                         // between frames, so no surface texture is alive.
-                        surface.configure(&gpu.device, config);
+                        // Any configure failure (transient InvalidSurface or
+                        // concurrent device loss) leaves `configured = false`
+                        // so the next frame recovers via `ensure_configured()`.
+                        *configured = configure_surface(&gpu.device, surface, config).is_ok()
+                            && !gpu.lost.load(Ordering::Acquire);
                     }
                 }
             }
@@ -377,7 +401,10 @@ impl Session {
         let Some(gpu) = inner.gpu.as_mut() else {
             return Ok(());
         };
-        recreate_gpu(gpu, adapter)
+        recreate_gpu(gpu, adapter)?;
+        gpu.loss_streak = 0;
+        gpu.clean_frames = 0;
+        Ok(())
     }
 }
 
@@ -429,17 +456,30 @@ pub(crate) fn recreate_gpu(gpu: &mut Gpu, adapter: AdapterOverride) -> Result<()
             }
         }
         Target::Windowed {
-            surface, config, ..
+            surface,
+            config,
+            configured,
+            configure_failures,
+            ..
         } => {
             if let Some(fresh) = fresh_surface {
                 *surface = fresh;
+                *configured = false;
+                *configure_failures = 0;
             }
             let new_config =
                 surface_config(surface, &selected, gpu.width.max(1), gpu.height.max(1))?;
             gpu.format = new_config.format;
             *config = new_config;
             if gpu.width > 0 && gpu.height > 0 {
-                surface.configure(&device, config);
+                // Defer any configure failure to the next frame's
+                // `ensure_configured()` so transient InvalidSurface errors
+                // during device-loss recovery do not abort the session before
+                // the new device is stored.
+                *configured = configure_surface(&device, surface, config).is_ok()
+                    && !lost.load(Ordering::Acquire);
+            } else {
+                *configured = false;
             }
         }
     }
@@ -489,6 +529,30 @@ fn surface_config(
     config.format = format;
     config.present_mode = wgpu::PresentMode::AutoVsync;
     Ok(config)
+}
+
+/// Configures a surface inside a validation error scope, returning any
+/// validation error so callers can distinguish a real configuration failure on
+/// a healthy device from concurrent device loss.
+pub(crate) fn configure_surface(
+    device: &wgpu::Device,
+    surface: &wgpu::Surface<'_>,
+    config: &wgpu::SurfaceConfiguration,
+) -> Result<(), wgpu::Error> {
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    surface.configure(device, config);
+    match block_on(scope.pop()) {
+        None => Ok(()),
+        Some(error) => Err(error),
+    }
+}
+
+pub(crate) fn surface_configure_error(error: &wgpu::Error) -> GpuError {
+    GpuError::new(
+        "platform.window_failed",
+        format!("The window surface could not be configured: {error}."),
+        "Check the window size and surface format, or restart the run.",
+    )
 }
 
 /// Drives a wgpu future to completion. Native adapter/device requests resolve
@@ -577,6 +641,19 @@ fn open_candidate(
     device.set_device_lost_callback(move |_reason, _message| {
         flag.store(true, Ordering::Release);
     });
+    let error_flag = Arc::clone(&lost);
+    device.on_uncaptured_error(Arc::new(move |error| {
+        if error_flag.load(Ordering::Acquire) {
+            return;
+        }
+        #[expect(
+            clippy::panic,
+            reason = "wgpu uncaptured errors on a live device indicate a programmer bug and must stay loud"
+        )]
+        {
+            panic!("unhandled wgpu device error: {error}");
+        }
+    }));
     Ok((selected, device, queue, software, lost))
 }
 
@@ -630,6 +707,8 @@ fn open_gpu(adapter: AdapterOverride, width: u32, height: u32) -> Result<Gpu, Gp
         height,
         software,
         lost,
+        loss_streak: 0,
+        clean_frames: 0,
         pipelines: BTreeMap::new(),
     })
 }

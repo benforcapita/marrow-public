@@ -164,3 +164,19 @@ fn a_dormant_session_fails_readback_closed() -> Result<(), GpuError> {
     }
     Ok(())
 }
+
+#[test]
+fn readback_on_a_lost_device_returns_device_lost_without_panicking() -> Result<(), GpuError> {
+    let session = Session::create(&OFFSCREEN, AdapterOverride::Auto)?;
+    clear(&session.access(), 0.0, 0.0, 1.0)?;
+    session.destroy_device()?;
+    let Err(error) = session.readback() else {
+        return Err(GpuError::new(
+            "test.expected_error",
+            "readback on a lost device unexpectedly succeeded",
+            "",
+        ));
+    };
+    assert_eq!(error.code, "platform.device_lost");
+    Ok(())
+}

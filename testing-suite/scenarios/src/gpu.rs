@@ -284,14 +284,29 @@ pub fn windowed_proof_enabled() -> bool {
 /// Translates a kernel [`eng_core::RuntimeError`] into a structured
 /// [`eng_platform::error::PlatformError`], preserving the inner `cause`'s code
 /// and hint (for example `platform.device_lost` from a failing draw system)
-/// rather than flattening it to `runtime.system_failed`.
+/// along with `error.system` and `error.tick` context rather than flattening
+/// it to `runtime.system_failed`.
 pub fn runtime_error_to_platform(
     error: eng_core::RuntimeError,
 ) -> eng_platform::error::PlatformError {
+    let context = match (&error.system, error.tick) {
+        (Some(system), Some(tick)) => format!(" (system: {system}, tick: {})", tick.0),
+        (Some(system), None) => format!(" (system: {system})"),
+        (None, Some(tick)) => format!(" (tick: {})", tick.0),
+        (None, None) => String::new(),
+    };
     if let Some(cause) = error.cause {
-        eng_platform::error::PlatformError::new(cause.code, cause.message, cause.hint)
+        eng_platform::error::PlatformError::new(
+            cause.code,
+            format!("{}{context}", cause.message),
+            cause.hint,
+        )
     } else {
-        eng_platform::error::PlatformError::new(error.code, error.message, error.hint)
+        eng_platform::error::PlatformError::new(
+            error.code,
+            format!("{}{context}", error.message),
+            error.hint,
+        )
     }
 }
 
@@ -539,20 +554,25 @@ pub fn windowed_lifecycle() -> Verdict {
     }
 
     // Verify the failure path releases the GPU session cleanly in a fresh
-    // process (winit only allows one EventLoop per process).
-    if let Ok(exe) = std::env::current_exe()
-        && exe.file_stem().and_then(|s| s.to_str()) == Some("testing-suite")
-    {
-        let output = std::process::Command::new(exe)
-            .arg("--windowed-fail-check")
-            .output()
-            .map_err(text)?;
-        if !output.status.success() {
-            return Err(format!(
-                "windowed failure-cleanup check failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
+    // process (winit only allows one EventLoop per process). Fail loudly if
+    // the current executable is not `testing-suite` so the check cannot vanish
+    // silently on a rename.
+    let exe = std::env::current_exe().map_err(text)?;
+    if exe.file_stem().and_then(|s| s.to_str()) != Some("testing-suite") {
+        return Err(format!(
+            "cannot run --windowed-fail-check from unexpected executable: {}",
+            exe.display()
+        ));
+    }
+    let output = std::process::Command::new(exe)
+        .arg("--windowed-fail-check")
+        .output()
+        .map_err(text)?;
+    if !output.status.success() {
+        return Err(format!(
+            "windowed failure-cleanup check failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
     }
     Ok(())
 }
@@ -638,10 +658,36 @@ mod tests {
         assert_eq!(err.code, "runtime.system_failed");
         let mapped = runtime_error_to_platform(err);
         assert_eq!(mapped.code, "platform.device_lost");
+        assert!(
+            mapped.message.contains("failing/fail") && mapped.message.contains("tick: 1"),
+            "mapped message must preserve system and tick context, got: {}",
+            mapped.message
+        );
         assert_eq!(
             mapped.hint,
             "Restart the run; the graphics device could not be recovered."
         );
         Ok(())
+    }
+
+    #[test]
+    fn runtime_error_to_platform_preserves_system_and_tick_without_cause() {
+        let mut err = eng_core::RuntimeError::new(
+            "runtime.failed",
+            "tick failed directly",
+            "Check the failing system.",
+        );
+        err.system = Some("demo/step".into());
+        err.tick = Some(eng_core::Tick(7));
+        let mapped = runtime_error_to_platform(err);
+        assert_eq!(mapped.code, "runtime.failed");
+        assert!(
+            mapped.message.contains("tick failed directly")
+                && mapped.message.contains("demo/step")
+                && mapped.message.contains("tick: 7"),
+            "mapped message must preserve message, system, and tick without cause, got: {}",
+            mapped.message
+        );
+        assert_eq!(mapped.hint, "Check the failing system.");
     }
 }

@@ -60,6 +60,8 @@ fn mid_frame_device_loss_does_not_fail_the_runtime() -> Result<(), String> {
     .map_err(text)?;
     let access = session.access();
     let mut builder = eng_core::RuntimeBuilder::new();
+    let drawn_results: &'static std::sync::Mutex<Vec<bool>> =
+        Box::leak(Box::new(std::sync::Mutex::new(Vec::new())));
     builder.import("loss-probe", move |brick| {
         brick.draw("probe", move |tick: eng_core::Tick| {
             let drawn = access
@@ -71,13 +73,36 @@ fn mid_frame_device_loss_does_not_fail_the_runtime() -> Result<(), String> {
                             submission_index: None,
                             timeout: None,
                         });
+                    } else {
+                        let view = frame.target();
+                        let _pass =
+                            frame
+                                .encoder()
+                                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                                    label: Some("loss-probe clear"),
+                                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                        view: &view,
+                                        depth_slice: None,
+                                        resolve_target: None,
+                                        ops: wgpu::Operations {
+                                            load: wgpu::LoadOp::Clear(wgpu::Color::BLUE),
+                                            store: wgpu::StoreOp::Store,
+                                        },
+                                    })],
+                                    depth_stencil_attachment: None,
+                                    timestamp_writes: None,
+                                    occlusion_query_set: None,
+                                    multiview_mask: None,
+                                });
                     }
                 })
                 .map_err(|error| {
                     eng_core::SystemError::new(error.code, error.message, "restart")
                 })?;
-            // Tick 1 loses the device mid-frame (Ok(false)); tick 2 recovers (Ok(true)).
-            let _ = drawn;
+            drawn_results
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .push(drawn);
             Ok(())
         });
     });
@@ -93,7 +118,20 @@ fn mid_frame_device_loss_does_not_fail_the_runtime() -> Result<(), String> {
     runtime.run(eng_core::FrameCount(1)).map_err(text)?;
     runtime.draw().map_err(text)?;
     assert!(!runtime.is_failed());
+    let outcomes = drawn_results
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clone();
+    assert_eq!(
+        outcomes,
+        vec![false, true],
+        "tick 1 must return Ok(false) on mid-frame loss and tick 2 must recover with Ok(true)"
+    );
     let bytes = session.readback().map_err(text)?;
     assert_eq!(bytes.len(), 64 * 36 * 4);
+    assert!(
+        bytes.chunks_exact(4).all(|pixel| pixel == [0, 0, 255, 255]),
+        "recovered tick 2 frame did not draw solid blue"
+    );
     Ok(())
 }

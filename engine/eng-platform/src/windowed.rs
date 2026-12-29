@@ -43,7 +43,7 @@ pub enum PilotCommand {
 /// with a software fallback, `software` forces the fallback adapter, `none`
 /// behaves exactly as if no adapter exists. Anything else (including
 /// non-UTF-8 values) fails closed.
-fn adapter_override_from_env() -> Result<AdapterOverride, PlatformError> {
+pub fn adapter_override_from_env() -> Result<AdapterOverride, PlatformError> {
     match std::env::var("ENG_GPU_ADAPTER") {
         Ok(value) => parse_adapter_override(Some(value.as_str())),
         Err(VarError::NotPresent) => parse_adapter_override(None),

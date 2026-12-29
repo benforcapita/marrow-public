@@ -15,10 +15,11 @@ Tracked in the repository:
 Generated under `.process/` (gitignored, never committed):
 
 - `plugins/superpowers/` — the [Superpowers](https://github.com/obra/superpowers)
-  plugin, whole, at the pinned commit (its contributor `AGENTS.md` and
-  `GEMINI.md` are deleted during sync). Skills are in `plugins/superpowers/skills/`.
+  plugin, whole, at the pinned commit. Skills are in `plugins/superpowers/skills/`.
 - `plugins/pstack/` — the [pstack](https://github.com/cursor/plugins/tree/main/pstack)
   plugin, whole, at the pinned commit. Skills are in `plugins/pstack/skills/`.
+- Top-level foreign instruction files (`AGENTS.md`, `GEMINI.md`, `CLAUDE.md`)
+  are deleted from every vendored plugin directory before swapping it into place.
 - `pins.json` — the exact commits the bundle carries, written at creation and
   refreshed only from this repository's `.devin/config.json`.
 - `vendored.json` — the pin set the last sync actually installed, including any
@@ -103,7 +104,8 @@ Rules that apply throughout:
 - Skip steps that need Cursor, such as per-role models, Bugbot and `/deslop`,
   and say so.
 - Upgrade the plugins in their own PR: bump the sha in `.devin/config.json`,
-  then re-run `bash tools/process/sync.sh`.
+  then re-run `bash tools/process/sync.sh` (in tracked mode) or
+  `bash .process/sync.sh` (in a carried bundle).
 
 ## Guardrails, not reviews
 

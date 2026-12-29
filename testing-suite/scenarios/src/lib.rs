@@ -17,9 +17,18 @@ use testing_weapon as weapon;
 
 type Verdict = Result<(), String>;
 
+fn always_run() -> Option<&'static str> {
+    None
+}
+
+fn windowed_skip_reason() -> Option<&'static str> {
+    (!gpu::windowed_proof_enabled()).then_some("set ENG_WINDOWED_PROOF=1 to run")
+}
+
 pub struct Scenario {
     pub name: &'static str,
     pub run: fn() -> Verdict,
+    pub skip_reason: fn() -> Option<&'static str>,
 }
 
 /// Every scenario of the suite.
@@ -27,46 +36,57 @@ pub const ALL: &[Scenario] = &[
     Scenario {
         name: "a fight counts every kill once",
         run: fight,
+        skip_reason: always_run,
     },
     Scenario {
         name: "drawing never changes the game",
         run: drawing,
+        skip_reason: always_run,
     },
     Scenario {
         name: "two drawings of one tick are the same picture",
         run: same_picture_twice,
+        skip_reason: always_run,
     },
     Scenario {
         name: "bricks work in any phase the game picks",
         run: any_phase,
+        skip_reason: always_run,
     },
     Scenario {
         name: "a failing brick stops the game",
         run: failing_brick,
+        skip_reason: always_run,
     },
     Scenario {
         name: "a failing entity stops the game",
         run: failing_entity,
+        skip_reason: always_run,
     },
     Scenario {
         name: "input moves what the frame shows",
         run: gpu::input_moves_the_frame,
+        skip_reason: always_run,
     },
     Scenario {
         name: "a simulation-only run never touches the GPU",
         run: gpu::simulation_only_never_touches_the_gpu,
+        skip_reason: always_run,
     },
     Scenario {
         name: "a missing adapter fails closed offscreen",
         run: gpu::a_missing_adapter_fails_closed,
+        skip_reason: always_run,
     },
     Scenario {
         name: "the frame survives device loss",
         run: gpu::the_frame_survives_device_loss,
+        skip_reason: always_run,
     },
     Scenario {
         name: "a window survives resize, suspension and a clean close",
         run: gpu::windowed_lifecycle,
+        skip_reason: windowed_skip_reason,
     },
 ];
 

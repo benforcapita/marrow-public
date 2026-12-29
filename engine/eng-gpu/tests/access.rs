@@ -306,3 +306,181 @@ fn mid_frame_device_loss_returns_false_and_recovers_on_next_frame() -> Result<()
     );
     Ok(())
 }
+
+#[test]
+fn mid_frame_device_loss_with_buffer_write_and_pass_returns_false_and_recovers()
+-> Result<(), GpuError> {
+    let session = Session::create(&OFFSCREEN, AdapterOverride::Auto)?;
+    let access = session.access();
+
+    // Destroy and poll inside the closure, then keep issuing the same calls
+    // a renderer brick makes (create_buffer, write_buffer, render pass).
+    // The uncaptured-error handler must suppress validation errors on the
+    // already-lost device instead of panicking, returning Ok(false).
+    let lost_frame = access.frame(|frame| {
+        let device = frame.device().clone();
+        device.destroy();
+        let _ = device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
+        let buffer = frame.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("lost-device vertex buffer"),
+            size: 16,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        frame.queue().write_buffer(&buffer, 0, &[0u8; 16]);
+        let view = frame.target();
+        let _pass = frame
+            .encoder()
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("lost-device pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::RED),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+    })?;
+    assert!(
+        !lost_frame,
+        "frame() must return Ok(false) without panicking when device is lost mid-draw"
+    );
+
+    // Next frame must recreate the device and draw cleanly.
+    let recovered = access.frame(|frame| {
+        let view = frame.target();
+        let _pass = frame
+            .encoder()
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("recovered pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::GREEN),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+    })?;
+    assert!(recovered);
+    let pixels = session.readback()?;
+    assert_eq!(&pixels[0..4], &[0, 255, 0, 255]);
+    Ok(())
+}
+
+#[test]
+fn repeated_device_loss_between_successful_frames_returns_device_lost_error() -> Result<(), GpuError>
+{
+    let session = Session::create(&OFFSCREEN, AdapterOverride::Auto)?;
+    let access = session.access();
+
+    // Two losses separated by a single successful frame do NOT reset the streak
+    // (a single Ok(true) does not prove a shader-hang won't trigger right after
+    // submit), and the third loss escalates to platform.device_lost.
+    assert!(access.frame(|_| {})?);
+    session.destroy_device()?;
+    assert!(access.frame(|_| {})?); // recovery #1
+    session.destroy_device()?;
+    assert!(access.frame(|_| {})?); // recovery #2
+    session.destroy_device()?;
+    let third = access.frame(|_| {}); // recovery #3 -> platform.device_lost
+    let Err(error) = third else {
+        return Err(GpuError::new(
+            "test.expected_error",
+            "expected third loss between frames to return platform.device_lost",
+            "",
+        ));
+    };
+    assert_eq!(error.code, "platform.device_lost");
+    assert!(
+        error
+            .message
+            .contains("3 times without 60 clean frames in between")
+    );
+
+    // Calling frame() again without recreate() must not grow the reported count.
+    let Err(repeat_error) = access.frame(|_| {}) else {
+        return Err(GpuError::new(
+            "test.expected_error",
+            "expected repeated frame after device_lost to keep returning platform.device_lost",
+            "",
+        ));
+    };
+    assert_eq!(repeat_error.code, "platform.device_lost");
+    assert!(
+        repeat_error
+            .message
+            .contains("3 times without 60 clean frames in between")
+    );
+
+    // 59 clean frames after recovery #2 (recovery #2 itself + 58 more) do NOT
+    // reset the streak: a third loss still returns platform.device_lost.
+    session.recreate()?;
+    session.destroy_device()?;
+    assert!(access.frame(|_| {})?); // recovery #1 (clean frame #1)
+    session.destroy_device()?;
+    assert!(access.frame(|_| {})?); // recovery #2 (clean frame #1)
+    for _ in 0..58 {
+        assert!(access.frame(|_| {})?);
+    }
+    session.destroy_device()?;
+    let Err(at_59) = access.frame(|_| {}) else {
+        return Err(GpuError::new(
+            "test.expected_error",
+            "expected third loss after 59 clean frames to return platform.device_lost",
+            "",
+        ));
+    };
+    assert_eq!(at_59.code, "platform.device_lost");
+
+    // 60 clean frames after recovery #2 (recovery #2 itself + 59 more) DO reset
+    // the streak so sporadic losses separated by healthy runs still recover.
+    session.recreate()?;
+    session.destroy_device()?;
+    assert!(access.frame(|_| {})?); // recovery #1
+    session.destroy_device()?;
+    assert!(access.frame(|_| {})?); // recovery #2 (clean frame #1)
+    for _ in 0..59 {
+        assert!(access.frame(|_| {})?);
+    }
+    session.destroy_device()?;
+    assert!(access.frame(|_| {})?); // streak was reset, so recovery #1 succeeds
+    Ok(())
+}
+
+#[test]
+#[should_panic(expected = "unhandled wgpu device error")]
+fn uncaptured_error_on_a_live_device_stays_loud() {
+    let Ok(session) = Session::create(&OFFSCREEN, AdapterOverride::Auto) else {
+        return;
+    };
+    let access = session.access();
+    let _ = access.frame(|frame| {
+        // Writing past the end of a valid buffer on a healthy device triggers a
+        // wgpu validation error; our on_uncaptured_error handler must panic when
+        // the device is live (only suppressing errors when `lost` is set).
+        let buffer = frame.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("too small"),
+            size: 4,
+            usage: wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        frame.queue().write_buffer(&buffer, 0, &[0u8; 16]);
+    });
+}

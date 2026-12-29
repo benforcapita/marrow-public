@@ -158,7 +158,10 @@ supplies; step 07 designs eviction and real content keys.
 
 Device loss: `eng-gpu` detects it, recreates the device and clears stored
 pipelines so the renderer's creation closures rebuild them lazily on their next
-use. Renderer code never branches on device health. Readback completion:
+use. Up to two recoveries without 60 clean frames in between recover silently;
+a third loss within that window returns `platform.device_lost` so a persistently
+failing shader or GPU does not reset silently forever ([D066](../wiki/decisions.md#d066)).
+Renderer code never branches on device health. Readback completion:
 `eng-gpu` maps the buffer asynchronously, polls the device and hands CPU bytes
 to the caller; tests use a synchronous helper.
 
@@ -199,9 +202,13 @@ One stable namespace, `platform.*`:
 
 - `platform.no_adapter` — no adapter satisfies the request. Hint: install
   software Vulkan drivers or run simulation-only.
-- `platform.window_failed` — window or surface creation failed.
-- `platform.device_lost` — unrecoverable device loss. Recoverable loss is
-  silent recovery, not a diagnostic.
+- `platform.window_failed` — window or surface creation failed, or
+  healthy-device surface configuration or surface-loss recovery failed
+  repeatedly ([D066](../wiki/decisions.md#d066)).
+- `platform.device_lost` — unrecoverable device loss, or three losses without
+  60 clean frames in between ([D066](../wiki/decisions.md#d066)). One or two
+  recoverable losses within that window recover silently without failing the
+  runtime.
 - `platform.readback_failed` — readback copy or mapping failed, or there is
   no live target to read (a dormant session or a zero-sized target).
 - `platform.invalid_target` — an offscreen target smaller than 1x1 or larger
@@ -237,17 +244,21 @@ Committed in the testing suite and run in CI — in the build, not a spike:
    dormant access no-ops.
 3. **Missing-adapter diagnostics.** Offscreen mode with the adapter forced
    absent fails closed with `platform.no_adapter`, a nonzero exit and no
-   success payload.
+   success payload (exercised via `testing-suite --offscreen-check` under
+   `ENG_GPU_ADAPTER=none`, and `ENG_GPU_ADAPTER=""` is rejected with
+   `platform.invalid_adapter_override`).
 4. **Device-loss recovery.** Forced session recreation mid-run; the next frame
    is byte-identical to the pre-loss frame.
 5. **Windowed lifecycle on a windowed host.** Open, resize, zero-size
    suspension, re-show, close-request clean shutdown, final JSON report, exit 0.
    Gated by `ENG_WINDOWED_PROOF=1` (unset or `0` skips cleanly); Linux CI runs
    it under `xvfb-run` (requiring `xvfb` and `libxkbcommon-x11-0` for winit's
-   X11 backend) with `ENG_GPU_ADAPTER=software` for the lifecycle proof and
-   `ENG_GPU_ADAPTER=none` to verify `platform.no_adapter` fail-closed behavior.
-   Real keyboard capture is verified on macOS (pending manual pass or Ben's
-   sign-off).
+   X11 backend) with `ENG_GPU_ADAPTER=software` for the lifecycle proof (which
+   also invokes `testing-suite --windowed-fail-check` in a subprocess to prove
+   mid-run hook failure propagates `platform.device_lost` and releases the GPU
+   session) and `ENG_GPU_ADAPTER=none` to verify `platform.no_adapter`
+   fail-closed behavior. Real keyboard capture is verified on macOS (pending
+   manual pass or Ben's sign-off).
 6. **Input capture as data.** Scripted input translates into the documented
    raw types exactly.
 

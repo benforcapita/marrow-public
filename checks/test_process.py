@@ -182,6 +182,15 @@ class ProcessSync(unittest.TestCase):
         with open(self.project / ".process/PROCESS.md", "a") as f:
             f.write("edited downstream\n")
         self.assertEqual(self.run_sync(script, "--check").returncode, 1, "edited PROCESS.md passes --check")
+        self.sync_ok(script)
+        with open(self.project / ".process/sync.sh", "a") as f:
+            f.write("# edited downstream\n")
+        self.assertEqual(self.run_sync(script, "--check").returncode, 1, "edited sync.sh passes --check")
+        self.sync_ok(script)
+        (self.project / ".process/pins.json").write_text(
+            json.dumps({"plugins": [{**CARRIED, "sha": SHA_B}]}, indent=2) + "\n"
+        )
+        self.assertEqual(self.run_sync(script, "--check").returncode, 1, "stale pins.json passes --check")
 
     def test_removed_plugins_are_removed(self):
         script = self.make_tracked()
@@ -203,6 +212,7 @@ class ProcessSync(unittest.TestCase):
         subprocess.run(
             ["git", "-C", str(src), "-c", "user.name=Test", "-c", "user.email=test@example.com",
              "commit", "-qm", "init"],
+            env=self.env,
             check=True,
         )
         sha = subprocess.run(
@@ -319,11 +329,17 @@ class ProcessSync(unittest.TestCase):
     def test_spaced_plugin_names_verify_clean(self):
         pin = {"source": "github", "repo": "example/pack", "path": "Shared Skills", "sha": SHA_A}
         fill_cache(self.home, "github.com_example_pack_Shared Skills", SHA_A, "Shared Skills", "# shared\n")
+        (self.home / ".local/share/devin/cli/plugins_cache/cache"
+         / "github.com_example_pack_Shared Skills-deadbeef" / SHA_A / "AGENTS.md").write_text("foreign\n")
         script = self.make_tracked()
         write_config(self.project, [pin])
         self.sync_ok(script)
         skill = self.project / ".process/plugins/Shared Skills/skills/Shared Skills/SKILL.md"
         self.assertEqual(skill.read_text(), "# shared\n")
+        self.assertFalse(
+            (self.project / ".process/plugins/Shared Skills/AGENTS.md").exists(),
+            "AGENTS.md survived spaced-name copy",
+        )
         check = self.run_sync(script, "--check")
         self.assertEqual(check.returncode, 0, f"spaced name failed verification: {check.stderr}")
 
@@ -363,6 +379,192 @@ class ProcessSync(unittest.TestCase):
         self.sync_ok(script)
         fetched = self.project / ".process/plugins/plainrepo/skills/plug/SKILL.md"
         self.assertEqual(fetched.read_text(), "# fetched root\n")
+        self.sync_ok(script, "--check")
+
+    def test_failed_partial_sync_fails_check_even_after_config_revert(self):
+        # Sync succeeds with demo@SHA_A + other@SHA_A. Then bump both pins,
+        # where only demo@SHA_B is cached and other@SHA_B fails to fetch.
+        # Reverting config back to SHA_A must still fail --check because
+        # vendored.json was removed before the first copy.
+        fill_cache(self.home, "github.com_example_other", SHA_A, "other", f"# other {SHA_A}\n")
+        base_pins = [
+            override(SHA_A),
+            {"source": "github", "repo": "example/other", "sha": SHA_A},
+        ]
+        bumped_pins = [
+            override(SHA_B),
+            {"source": "git", "url": str(self.tmp / "missing-remote"), "sha": SHA_B},
+        ]
+        script = self.make_tracked()
+        write_config(self.project, base_pins)
+        self.sync_ok(script)
+        self.sync_ok(script, "--check")
+
+        write_config(self.project, bumped_pins)
+        failed = self.run_sync(script)
+        self.assertNotEqual(failed.returncode, 0, "sync with missing remote unexpectedly succeeded")
+        self.assertEqual(demo_skill(self.project).read_text(), f"# demo {SHA_B}\n")
+
+        write_config(self.project, base_pins)
+        check = self.run_sync(script, "--check")
+        self.assertEqual(check.returncode, 1, "--check passed after partial failed sync and config revert")
+
+    def test_duplicate_plugin_name_in_single_config_is_rejected(self):
+        fill_cache(self.home, "github.com_example_one_tools_review", SHA_A, "review", "# one\n")
+        fill_cache(self.home, "github.com_example_two_review", SHA_A, "review", "# two\n")
+        script = self.make_tracked()
+        write_config(self.project, [
+            {"source": "github", "repo": "example/one", "path": "tools/review", "sha": SHA_A},
+            {"source": "github", "repo": "example/two", "path": "review", "sha": SHA_A},
+        ])
+        result = self.run_sync(script)
+        self.assertNotEqual(result.returncode, 0, "duplicate plugin names were silently overwritten")
+        self.assertIn("duplicate plugin name", result.stderr)
+
+    def test_empty_plugin_name_is_rejected(self):
+        script = self.make_tracked()
+        write_config(self.project, [{"source": "git", "url": "/.git", "sha": SHA_A}])
+        result = self.run_sync(script)
+        self.assertNotEqual(result.returncode, 0, "empty plugin name was accepted")
+        self.assertIn("empty plugin name", result.stderr)
+
+    def test_stale_hidden_staging_folders_are_cleaned_up_on_sync_and_rejected_by_check(self):
+        script = self.make_tracked()
+        write_config(self.project, [override(SHA_A)])
+        self.sync_ok(script)
+        leftover = self.project / ".process/.staging"
+        leftover.mkdir()
+        (leftover / "AGENTS.md").write_text("stale foreign rules\n")
+        check = self.run_sync(script, "--check")
+        self.assertEqual(check.returncode, 1, "leftover .process/.staging passed --check")
+        self.sync_ok(script)
+        self.assertFalse(leftover.exists(), "sync did not remove leftover .process/.staging")
+        self.sync_ok(script, "--check")
+
+    def test_plugin_named_like_staging_prefix_is_installed_and_verified(self):
+        fill_cache(self.home, "github.com_example_pack_.staging-tools", SHA_A, "tools", "# staging-like\n")
+        script = self.make_tracked()
+        write_config(
+            self.project,
+            [{"source": "github", "repo": "example/pack", "path": ".staging-tools", "sha": SHA_A}],
+        )
+        self.sync_ok(script)
+        self.sync_ok(script, "--check")
+        # Removing a dot-prefixed plugin must fail --check and delete it on re-sync.
+        write_config(self.project, [])
+        self.assertEqual(self.run_sync(script, "--check").returncode, 1)
+        self.sync_ok(script)
+        self.assertFalse((self.project / ".process/plugins/.staging-tools").exists())
+        self.sync_ok(script, "--check")
+
+    def test_symlinked_extra_plugin_fails_check_and_is_removed_on_sync(self):
+        script = self.make_tracked()
+        write_config(self.project, [override(SHA_A)])
+        self.sync_ok(script)
+        target = self.tmp / "external-plugin"
+        (target / "skills" / "ext").mkdir(parents=True)
+        (target / "skills" / "ext" / "SKILL.md").write_text("# ext\n")
+        link = self.project / ".process/plugins/linked-extra"
+        link.symlink_to(target)
+        check = self.run_sync(script, "--check")
+        self.assertEqual(check.returncode, 1, "symlinked extra plugin passed --check")
+        self.sync_ok(script)
+        self.assertFalse(link.exists() or link.is_symlink(), "sync left symlinked extra plugin")
+        self.assertTrue(target.exists(), "sync deleted symlink target instead of link")
+        self.sync_ok(script, "--check")
+
+    def test_live_lock_blocks_concurrent_sync_without_touching_bundle(self):
+        script = self.make_tracked()
+        write_config(self.project, [override(SHA_A)])
+        self.sync_ok(script)
+        lock_dir = self.project / ".process/.lock"
+        lock_dir.mkdir()
+        (lock_dir / "pid").write_text(f"{os.getpid()}\n")
+        blocked = self.run_sync(script)
+        self.assertNotEqual(blocked.returncode, 0, "sync ran while another process held .lock")
+        self.assertIn(f"pid {os.getpid()}", blocked.stderr)
+        self.assertIn(".lock", blocked.stderr)
+        self.assertTrue(lock_dir.exists(), "blocked sync removed another process's lock")
+        self.assertTrue(
+            (self.project / ".process/vendored.json").exists(),
+            "blocked sync invalidated vendored.json",
+        )
+        self.assertEqual(demo_skill(self.project).read_text(), f"# demo {SHA_A}\n")
+        self.assertEqual(self.run_sync(script, "--check").returncode, 1)
+        shutil.rmtree(lock_dir)
+        self.sync_ok(script)
+        self.assertFalse(lock_dir.exists(), "sync left .process/.lock behind")
+        self.sync_ok(script, "--check")
+
+    def test_invalid_sha_and_dot_plugin_names_are_rejected(self):
+        script = self.make_tracked()
+        write_config(
+            self.project,
+            [{"source": "github", "repo": "example/demo", "sha": "not-a-40-hex-sha"}],
+        )
+        bad_sha = self.run_sync(script)
+        self.assertNotEqual(bad_sha.returncode, 0, "non-40-hex sha was accepted")
+        self.assertIn("invalid sha", bad_sha.stderr)
+
+        for bad_path in (".", "..", "sub/.."):
+            write_config(
+                self.project,
+                [{"source": "github", "repo": "example/demo", "path": bad_path, "sha": SHA_A}],
+            )
+            bad_name = self.run_sync(script)
+            self.assertNotEqual(bad_name.returncode, 0, f"path {bad_path!r} was accepted")
+            self.assertIn("invalid plugin name", bad_name.stderr)
+
+    def test_plugin_without_skills_is_rejected_during_sync(self):
+        src = self.tmp / "noskills"
+        subprocess.run(["git", "init", "-q", str(src)], check=True)
+        (src / "README.md").write_text("no skills here\n")
+        subprocess.run(["git", "-C", str(src), "add", "-A"], check=True)
+        subprocess.run(
+            ["git", "-C", str(src), "-c", "user.name=Test", "-c", "user.email=test@example.com",
+             "commit", "-qm", "init"],
+            env=self.env,
+            check=True,
+        )
+        sha = subprocess.run(
+            ["git", "-C", str(src), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+        ).stdout.strip()
+        script = self.make_tracked()
+        write_config(self.project, [{"source": "git", "url": str(src), "sha": sha}])
+        result = self.run_sync(script)
+        self.assertNotEqual(result.returncode, 0, "plugin without skills/ succeeded during sync")
+        self.assertIn("no skills/", result.stderr)
+
+    def test_copy_failure_cleans_staging_and_recovers_on_resync(self):
+        src, sha = self.make_fetch_repo(dirname="subrepo", subdir="real")
+        script = self.make_tracked()
+        # Request a nonexistent subdir so copy_into_place fails mid-copy.
+        write_config(self.project, [{"source": "git-subdir", "url": src, "path": "missing", "sha": sha}])
+        failed = self.run_sync(script)
+        self.assertNotEqual(failed.returncode, 0, "copy from missing subdir succeeded")
+        self.assertFalse(
+            (self.project / ".process/.staging").exists(),
+            "failed copy left .process/.staging behind",
+        )
+        self.assertEqual(self.run_sync(script, "--check").returncode, 1)
+        # Fixing the config recovers cleanly.
+        write_config(self.project, [{"source": "git-subdir", "url": src, "path": "real", "sha": sha}])
+        self.sync_ok(script)
+        self.sync_ok(script, "--check")
+
+    def test_dot_git_url_hits_cache_with_suffix_stripped(self):
+        fill_cache(self.home, "github.com_example_pack", SHA_A, "pack", f"# cached pack {SHA_A}\n")
+        script = self.make_tracked()
+        write_config(
+            self.project,
+            [{"source": "git", "url": "https://github.com/example/pack.git", "sha": SHA_A}],
+        )
+        # Offline: only passes if sync strips .git for cache lookup instead of fetching.
+        self.sync_ok(script)
+        self.assertEqual(
+            (self.project / ".process/plugins/pack/skills/pack/SKILL.md").read_text(),
+            f"# cached pack {SHA_A}\n",
+        )
         self.sync_ok(script, "--check")
 
     def test_process_md_mirrors_the_stage_table_and_definition_of_done(self):

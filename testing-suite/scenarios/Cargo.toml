@@ -18,12 +18,12 @@ testing-keys = { path = "../bricks/keys" }
 testing-renderer = { path = "../bricks/renderer" }
 eng-gpu = { path = "../../engine/eng-gpu" }
 eng-platform = { path = "../../engine/eng-platform" }
+serde_json = "1"
 
 [dev-dependencies]
 eng-cli = { path = "../../tools/eng-cli" }
 eng-control = { path = "../../tools/eng-control" }
 eng-scene = { path = "../../engine/eng-scene" }
-serde_json = "1"
 
 [lints]
 workspace = true

@@ -53,7 +53,7 @@
 
 - [x] **Step 1: Write the failing architecture tests** — in `checks/test_architecture.py`, fixture tests proving: `eng-gpu -> eng-core` (and any local edge) is rejected; `testing-renderer -> eng-gpu` is accepted; `testing-spawner -> eng-gpu` (and every other uniform test brick) is rejected; `testing-suite -> eng-gpu` is accepted; `wgpu` appearing as a normal dependency of any non-renderer brick fixture is rejected.
 - [x] **Step 2: Add the workspace member and pin `wgpu`** — exact version, default features minimized, reason written in the commit message and PR (project principle 1). Stub `engine/eng-gpu` compiles empty. Update `checks/architecture.py` so the new entries pass.
-- [x] **Step 3: CI lavapipe** — install and wire the ICD override; a trivial CI-only probe step lists adapters so a missing software adapter fails loudly at this task, not later.
+- [x] **Step 3: CI lavapipe** — install and wire the ICD override. *(Ruling recorded in `e3ce353`: the standalone adapter-listing probe could not exist while `eng-gpu` was a stub; `eng-gpu`'s own tests are the loud failure from task 2 on.)*
 - [x] **Step 4: `cargo check -p eng-gpu --all-targets`, the architecture tests, then `bash checks/verify.sh`; commit.**
 
 ### Task 2: `Session::create` — modes, adapter selection, diagnostics
@@ -198,7 +198,8 @@
 
 - [x] **Step 1: Write the failing tests** — scenario test file plus any loop-logic unit tests separable from a real window.
 - [x] **Step 2: Implement the minimum that passes.**
-- [x] **Step 3: CI green under xvfb; local macOS manual pass recorded in the PR; `bash checks/verify.sh`; commit.**
+- [x] **Step 3a: CI green under xvfb; `bash checks/verify.sh`; commit.**
+- [ ] **Step 3b: Local macOS manual keyboard pass recorded in the PR (or Ben's sign-off to drop it from LLD 06).**
 
 ### Task 6: Step 06 doc closeout
 
@@ -219,5 +220,5 @@
 
 ## Progress
 
-- **PR 1 (`platform/06-pr1`)**: Implemented and in review (`eng-gpu`, `testing-keys`, `testing-renderer`, four offscreen GPU proofs, minimized `wgpu` features, architecture pin enforcement).
-- **PR 2 (`platform/06-pr2`)**: Implemented and in review (`eng-platform`, windowed lifecycle proof under xvfb, step 06 doc closeout); awaiting Ben's written approval and manual macOS keyboard check.
+- **PR 1 (`platform/06-pr1`, PR #48)**: Merged (`eng-gpu`, `testing-keys`, `testing-renderer`, four offscreen GPU proofs, minimized `wgpu` features, architecture pin enforcement).
+- **PR 2 (`platform/06-pr2`, PR #49)**: Merged (`eng-platform`, windowed lifecycle proof under xvfb, step 06 doc closeout); manual macOS keyboard check (or Ben's sign-off to drop it) remains open.

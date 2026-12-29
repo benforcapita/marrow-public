@@ -6,7 +6,13 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use crate::GpuError;
-use crate::session::{Inner, Target, recreate_gpu, try_lock_inner};
+use crate::session::{
+    Inner, Target, configure_surface, recreate_gpu, surface_configure_error, try_lock_inner,
+};
+
+const MAX_CONSECUTIVE_LOSSES: u32 = 3;
+const CLEAN_FRAMES_TO_RESET_LOSS: u32 = 60;
+const MAX_CONFIGURE_FAILURES: u32 = 3;
 
 /// Live GPU access, handed once from the host to a renderer brick's
 /// constructor. Copy and fixed: it is a reference to the host-held session,
@@ -58,10 +64,12 @@ impl GpuAccess {
     ///
     /// If the device was lost since the previous frame, `eng-gpu` recreates it
     /// automatically before invoking `draw` and invalidates stored pipelines
-    /// so they rebuild lazily. Unrecoverable loss returns `platform.device_lost`.
-    /// If the device is lost during `draw` or submission, `frame` returns
-    /// `Ok(false)` and leaves the loss flag set so the next frame recovers
-    /// silently without failing the runtime.
+    /// so they rebuild lazily. Up to two recoveries without 60 clean frames in
+    /// between recover silently; a third loss within that window returns
+    /// `platform.device_lost` so a persistently failing GPU or shader does not
+    /// freeze silently forever. If the device is lost during `draw`,
+    /// submission, or presentation, `frame` returns `Ok(false)` and leaves the
+    /// loss flag set for the next frame's recovery check.
     ///
     /// Non-reentrant: calling `frame`, `resize`, `readback`, `recreate`, or
     /// `close` on the same session from inside `draw` returns
@@ -102,15 +110,30 @@ impl GpuAccess {
         };
         // Check the loss flag before touching the device: in wgpu 31.0.1,
         // Device::poll panics on Vulkan ERROR_DEVICE_LOST instead of returning
-        // an error, so we never poll inside frame().
+        // an error, so we never poll inside frame(). Every loss — between
+        // frames, during acquire, draw, submit, or present — flows through
+        // this branch and is counted once.
         if gpu.lost.load(Ordering::Acquire) {
+            gpu.clean_frames = 0;
+            if gpu.loss_streak.saturating_add(1) >= MAX_CONSECUTIVE_LOSSES {
+                gpu.loss_streak = MAX_CONSECUTIVE_LOSSES;
+                return Err(GpuError::new(
+                    "platform.device_lost",
+                    format!(
+                        "The graphics device was lost {} times without {} clean frames in between; inspect the renderer shader or commands for repeated GPU resets.",
+                        MAX_CONSECUTIVE_LOSSES, CLEAN_FRAMES_TO_RESET_LOSS
+                    ),
+                    "Restart the run or inspect the renderer shader/commands causing repeated GPU resets.",
+                ));
+            }
+            gpu.loss_streak += 1;
             recreate_gpu(gpu, adapter)?;
         }
         if gpu.width == 0 || gpu.height == 0 {
             return Ok(false);
         }
         let surface_texture = if matches!(gpu.target, Target::Windowed { .. }) {
-            match acquire(gpu) {
+            match acquire(gpu)? {
                 Some(texture) => Some(texture),
                 None => return Ok(false),
             }
@@ -131,79 +154,217 @@ impl GpuAccess {
         let commands = frame.encoder.finish();
         frame.gpu.queue.submit([commands]);
         if frame.gpu.lost.load(Ordering::Acquire) {
+            frame.gpu.clean_frames = 0;
             return Ok(false);
         }
         if let Some(texture) = frame.surface_texture.take() {
             // Note: wgpu's SurfaceTexture::present returns () without reporting
             // compositor errors, so presented_frames counts present() calls.
             frame.gpu.queue.present(texture);
+            if frame.gpu.lost.load(Ordering::Acquire) {
+                frame.gpu.clean_frames = 0;
+                return Ok(false);
+            }
+        }
+        frame.gpu.clean_frames = frame.gpu.clean_frames.saturating_add(1);
+        if frame.gpu.clean_frames >= CLEAN_FRAMES_TO_RESET_LOSS {
+            frame.gpu.loss_streak = 0;
         }
         guard.presented_frames = guard.presented_frames.saturating_add(1);
         Ok(true)
     }
 }
 
-/// Configures a surface inside a validation error scope so a concurrent
-/// device or surface loss never panics before the next frame can recover.
-fn configure_surface(
-    device: &wgpu::Device,
-    lost: &std::sync::atomic::AtomicBool,
-    surface: &wgpu::Surface<'_>,
-    config: &wgpu::SurfaceConfiguration,
-) -> bool {
-    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    surface.configure(device, config);
-    let error = crate::session::block_on(scope.pop());
-    error.is_none() && !lost.load(Ordering::Acquire)
-}
-
-/// Acquires the window's next texture. An outdated surface is reconfigured
-/// once and retried; a lost surface is recreated from the retained window
-/// handle and reconfigured once; occlusion, timeout and validation failures
-/// skip the frame, which is what wgpu prescribes.
-fn acquire(gpu: &mut crate::session::Gpu) -> Option<wgpu::SurfaceTexture> {
+/// Attempts to configure the windowed surface; if configuration fails on a
+/// healthy device, recreates the surface once from the retained window handle
+/// and retries so a lost surface never leaves the window permanently blank.
+/// Repeated configuration failures on a healthy device return
+/// `platform.window_failed`.
+fn ensure_configured(gpu: &mut crate::session::Gpu) -> Result<bool, GpuError> {
     let Target::Windowed {
         surface,
         config,
         recreate_surface,
+        configured,
+        configure_failures,
     } = &mut gpu.target
     else {
-        return None;
+        return Ok(false);
     };
-    match surface.get_current_texture() {
+    match configure_surface(&gpu.device, surface, config) {
+        Ok(()) if !gpu.lost.load(Ordering::Acquire) => {
+            *configured = true;
+            Ok(true)
+        }
+        Ok(()) => {
+            *configured = false;
+            Ok(false)
+        }
+        Err(_) if gpu.lost.load(Ordering::Acquire) => {
+            *configured = false;
+            Ok(false)
+        }
+        Err(first_error) => {
+            *configured = false;
+            // The surface itself may be lost while the device is still alive:
+            // replace the surface once before counting a healthy-device failure.
+            if let Ok(fresh) = recreate_surface(&gpu.instance) {
+                *surface = fresh;
+                match configure_surface(&gpu.device, surface, config) {
+                    Ok(()) if !gpu.lost.load(Ordering::Acquire) => {
+                        *configured = true;
+                        return Ok(true);
+                    }
+                    Ok(()) => return Ok(false),
+                    Err(_) if gpu.lost.load(Ordering::Acquire) => return Ok(false),
+                    Err(second_error) => {
+                        *configure_failures = configure_failures.saturating_add(1);
+                        if *configure_failures >= MAX_CONFIGURE_FAILURES {
+                            return Err(surface_configure_error(&second_error));
+                        }
+                        return Ok(false);
+                    }
+                }
+            }
+            *configure_failures = configure_failures.saturating_add(1);
+            if *configure_failures >= MAX_CONFIGURE_FAILURES {
+                return Err(surface_configure_error(&first_error));
+            }
+            Ok(false)
+        }
+    }
+}
+
+fn reset_configure_failures(gpu: &mut crate::session::Gpu) {
+    if let Target::Windowed {
+        configure_failures, ..
+    } = &mut gpu.target
+    {
+        *configure_failures = 0;
+    }
+}
+
+fn record_lost_surface_failure(gpu: &mut crate::session::Gpu) -> Result<(), GpuError> {
+    if gpu.lost.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    if let Target::Windowed {
+        configure_failures, ..
+    } = &mut gpu.target
+    {
+        *configure_failures = configure_failures.saturating_add(1);
+        if *configure_failures >= MAX_CONFIGURE_FAILURES {
+            return Err(GpuError::new(
+                "platform.window_failed",
+                format!(
+                    "The window surface was lost {} times without acquiring a frame.",
+                    MAX_CONFIGURE_FAILURES
+                ),
+                "Close and reopen the window or restart the run.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Acquires the window's next texture. An unconfigured or outdated surface is
+/// configured once (recreating the surface if it was lost on a live device)
+/// and retried; a lost surface is recreated from the retained window handle
+/// and reconfigured once; occlusion and timeouts skip the frame, which is what
+/// wgpu prescribes. Repeated configuration or surface-loss recovery failures on
+/// a live device return `platform.window_failed`.
+fn acquire(gpu: &mut crate::session::Gpu) -> Result<Option<wgpu::SurfaceTexture>, GpuError> {
+    let needs_configure = matches!(
+        gpu.target,
+        Target::Windowed {
+            configured: false,
+            ..
+        }
+    );
+    if needs_configure {
+        if gpu.width == 0 || gpu.height == 0 {
+            return Ok(None);
+        }
+        if !ensure_configured(gpu)? {
+            return Ok(None);
+        }
+    }
+    let current = match &gpu.target {
+        Target::Windowed { surface, .. } => surface.get_current_texture(),
+        Target::Offscreen(_) => return Ok(None),
+    };
+    match current {
         wgpu::CurrentSurfaceTexture::Success(texture)
-        | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => Some(texture),
+        | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
+            reset_configure_failures(gpu);
+            Ok(Some(texture))
+        }
         wgpu::CurrentSurfaceTexture::Outdated => {
             if gpu.width == 0 || gpu.height == 0 {
-                return None;
+                return Ok(None);
             }
-            if !configure_surface(&gpu.device, &gpu.lost, surface, config) {
-                return None;
+            if !ensure_configured(gpu)? {
+                return Ok(None);
             }
-            match surface.get_current_texture() {
+            let retry = match &gpu.target {
+                Target::Windowed { surface, .. } => surface.get_current_texture(),
+                Target::Offscreen(_) => return Ok(None),
+            };
+            match retry {
                 wgpu::CurrentSurfaceTexture::Success(texture)
-                | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => Some(texture),
-                _ => None,
+                | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
+                    reset_configure_failures(gpu);
+                    Ok(Some(texture))
+                }
+                _ => Ok(None),
             }
         }
         wgpu::CurrentSurfaceTexture::Lost => {
             if gpu.width == 0 || gpu.height == 0 {
-                return None;
+                return Ok(None);
             }
-            let Ok(fresh) = recreate_surface(&gpu.instance) else {
-                return None;
+            let recreated = if let Target::Windowed {
+                surface,
+                recreate_surface,
+                configured,
+                ..
+            } = &mut gpu.target
+            {
+                *configured = false;
+                if let Ok(fresh) = recreate_surface(&gpu.instance) {
+                    *surface = fresh;
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
             };
-            *surface = fresh;
-            if !configure_surface(&gpu.device, &gpu.lost, surface, config) {
-                return None;
+            if !recreated {
+                record_lost_surface_failure(gpu)?;
+                return Ok(None);
             }
-            match surface.get_current_texture() {
+            if !ensure_configured(gpu)? {
+                return Ok(None);
+            }
+            let retry = match &gpu.target {
+                Target::Windowed { surface, .. } => surface.get_current_texture(),
+                Target::Offscreen(_) => return Ok(None),
+            };
+            match retry {
                 wgpu::CurrentSurfaceTexture::Success(texture)
-                | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => Some(texture),
-                _ => None,
+                | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
+                    reset_configure_failures(gpu);
+                    Ok(Some(texture))
+                }
+                wgpu::CurrentSurfaceTexture::Lost => {
+                    record_lost_surface_failure(gpu)?;
+                    Ok(None)
+                }
+                _ => Ok(None),
             }
         }
-        _ => None,
+        _ => Ok(None),
     }
 }
 

@@ -27,8 +27,9 @@ of bricks, games that [start from a `game.toml`](wiki/kernel.md#brick-and-game-m
 the host-side [control bus](lld/02-brick-system.md#control-bus), the shared
 [control API and CLI](lld/03-control-api.md) (`eng`, JSON-RPC `eng serve`, MCP, `inspect`, `ctl`),
 the deterministic [system graph](lld/04-system-graph.md) (`eng graph`, JSON/HTML/Mermaid, seven planned MVP manifests),
-and text [scenes and prefabs](lld/05-scenes.md) (`eng-scene`, checked by `eng check`).
-**Next:** Ben approves Step 06 PR 1 (`eng-gpu`) and PR 2 (`eng-platform`); then [LLD 07: `render-retro`](lld/07-render-retro.md) follows.
+text [scenes and prefabs](lld/05-scenes.md) (`eng-scene`, checked by `eng check`),
+and [platform and GPU](lld/06-platform.md) (`eng-gpu`, `eng-platform`, offscreen and windowed proofs).
+**Next:** complete or drop the manual macOS keyboard pass, then [LLD 07: `render-retro`](lld/07-render-retro.md) follows.
 See [where we left off](TASKS.md#where-we-left-off). The other commands in the design
 documents describe targets, not necessarily installed features.
 
