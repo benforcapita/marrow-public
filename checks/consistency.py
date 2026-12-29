@@ -7,12 +7,12 @@ Every rule here comes from mistakes that reviews kept finding
 """
 
 import re
-import shlex
 import sys
+import tomllib
 from pathlib import Path
 
 
-PRODUCT = ("kernel", "engine", "tools")
+PRODUCT = ("kernel", "engine", "tools", "bricks")
 CODE = re.compile(r'"([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*)"')
 # Literals shaped like a code that are file names.
 FILE_SUFFIXES = {"toml", "rs", "json", "html", "mmd", "md", "txt", "lock", "sh"}
@@ -46,11 +46,15 @@ def product_text(path):
     return re.sub(r"^\s*//.*$", "", text, flags=re.M)
 
 
+def package(folder):
+    """The name that `cargo -p` takes, which need not be the folder's."""
+    manifest = tomllib.loads((folder / "Cargo.toml").read_text()) if (folder / "Cargo.toml").is_file() else {}
+    return manifest.get("package", {}).get("name", folder.name)
+
+
 def documents(root):
-    """What a user reads. Plans are history, so they document nothing."""
-    pages = [root / "README.md", root / "AGENTS.md", root / "docs/rust-guardrails.md",
-             *(root / "docs/lld").glob("*.md"), *(root / "docs/wiki").rglob("*.md")]
-    return "\n".join(page.read_text() for page in pages if page.is_file())
+    """The designs own every name. Plans are history, and the wiki explains."""
+    return "\n".join(page.read_text() for page in sorted((root / "docs/lld").glob("*.md")))
 
 
 def named(text, name):
@@ -107,7 +111,7 @@ def created_files(text):
 
 def missing_plan_files(root):
     """A ticked step, or a task with every step ticked, says a file was made."""
-    tops = "kernel|engine|tools|testing-suite|checks|lints|docs"
+    tops = "|".join((*PRODUCT, "testing-suite", "checks", "lints", "docs"))
     for plan in sorted((root / "docs/plans").glob("*.md")):
         for number, line in enumerate(plan.read_text().splitlines(), 1):
             if not re.match(r"\s*- \[x\] ", line):
@@ -149,12 +153,9 @@ def loose_compile_failures(root):
 
 def unchecked_compile_failures(root):
     """Only the nightly run in verify.sh compares the error code."""
-    script = root / "checks/verify.sh"
-    lines = script.read_text().splitlines() if script.is_file() else []
-    listed = {name for line in lines if "nightly" in line and "--doc" in line
-              for name in re.findall(r"-p ([\w-]+)", line)}
+    listed = selected(root / "checks/verify.sh", r"cargo \+\S*nightly\S* test\b.*--doc\b")
     for path in product_sources(root):
-        crate = path.relative_to(root).parts[1]
+        crate = package(root.joinpath(*path.relative_to(root).parts[:2]))
         if crate not in listed and re.search(r"```.*\bcompile_fail\b", path.read_text()):
             yield f"checks/verify.sh: add -p {crate} to the nightly documentation tests"
             listed.add(crate)
@@ -235,71 +236,135 @@ def unsourced_approvals(root):
                         yield f"{page.relative_to(root)}: quote Ben's words where it says he approved in chat"
 
 
+def scan(text):
+    """The characters that no backslash escapes, each with the quote around it,
+    and the text of every $(...). Inside $(...) and ${...} counts as quoted."""
+    chars, inner, quote, index, opened = [], [], None, 0, []
+    while index < len(text):
+        ch = text[index]
+        if ch == "\\" and quote != "'":
+            index += 1
+        elif opened and quote is None and ch == opened[-1][0]:
+            _, quote, start = opened.pop()
+            if start:
+                inner.append(text[start:index])
+        elif ch == quote:
+            quote = None
+        elif quote is None and ch in "'\"":
+            quote = ch
+        else:
+            chars.append((index, ch, quote or ('"' if opened else None)))
+            if quote != "'" and text[index:index + 2] in ("$(", "${"):
+                index += 1
+                opened.append((")", quote, index + 1) if text[index] == "(" else ("}", quote, None))
+                quote = None
+            elif opened and quote is None and ch == "(":
+                opened.append((")", None, None))
+        index += 1
+    return chars, inner + [text[start:] for _, _, start in opened if start]
+
+
+def commands(text):
+    """The words of each command, those inside $(...) included."""
+    chars, inner = scan(text)
+    words, start = [], 0
+    for index, ch, quote in [*chars, (len(text), ";", None)]:
+        if quote is None and (ch.isspace() or ch in "|;&()" or text.startswith("<<<", index)):
+            words += [text[start:index]] if index > start else []
+            start = index + 1
+            if words and not ch.isspace():
+                yield words
+                words = []
+    for part in inner:
+        yield from commands(part)
+
+
+def script_lines(path):
+    """The lines of a script as the shell joins them, without comments."""
+    joined, start = "", 1
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        start = start if joined else number
+        comment = next((index for index, ch, quote in scan(line)[0]
+                        if ch == "#" and quote is None and (index == 0 or line[index - 1].isspace())), None)
+        joined += line[:comment]
+        if comment is None and re.search(r"(?<!\\)(?:\\\\)*\\$", line):
+            joined = joined[:-1] + " "
+            continue
+        yield start, joined
+        joined = ""
+    if joined:
+        yield start, joined
+
+
 def shell_text(root):
     for path in [*sorted((root / "checks").glob("*.sh")), *sorted((root / "tools").glob("**/*.sh")),
                  *sorted((root / ".github/workflows").glob("*.y*ml"))]:
-        for number, line in enumerate(path.read_text().splitlines(), 1):
-            if not line.lstrip().startswith("#"):
-                yield f"{path.relative_to(root)}:{number}", line
+        for number, line in script_lines(path):
+            yield f"{path.relative_to(root)}:{number}", line
 
 
-def grep_patterns(call):
+def selected(script, command):
+    """The packages that the script really passes to this command."""
+    names = set()
+    for _, line in script_lines(script) if script.is_file() else ():
+        for words in commands(line):
+            # What follows -- goes to another program.
+            own = words[:words.index("--")] if "--" in words else words
+            if re.match(command, " ".join(own)):
+                names |= {name for flag, name in zip(own, own[1:]) if flag == "-p"}
+    return names
+
+
+def grep_patterns(words):
     """The patterns of a grep call, and whether they are taken literally."""
-    try:
-        words = shlex.split(call, posix=False)
-    except ValueError:
-        words = call.split()
     literal, explicit, others, value_of = False, [], [], None
-    for word in words:
+    for place, word in enumerate(words):
         if value_of:
             if value_of == "e":
                 explicit.append(word)
             value_of = None
-        elif option := re.fullmatch(r"-([a-zA-Z]*?)([efmABC])?(\d*)", word):
-            literal |= "F" in option[1]
-            value_of = option[2] if not option[3] else None
-            if option[2] == "f":
-                explicit.append("")
+        elif word == "--":
+            others += words[place + 1:]
+            break
         elif word == "--fixed-strings":
             literal = True
         elif word.startswith("--regexp="):
             explicit.append(word)
         elif word in ("--regexp", "--max-count", "--context", "--after-context", "--before-context"):
             value_of = "e" if word == "--regexp" else "m"
-        elif not word.startswith("-"):
+        elif option := re.match(r"-([a-zA-Z]*?)([efmABC])", word):
+            # The rest of the word is the option's value, or else the next word is.
+            literal |= "F" in option[1]
+            attached = word[option.end():]
+            value_of = None if attached else option[2]
+            if option[2] == "f":
+                explicit.append("")
+            elif option[2] == "e" and attached:
+                explicit.append(attached)
+        elif word.startswith("-"):
+            literal |= re.match(r"-[a-zA-Z]*F", word) is not None
+        else:
             others.append(word)
     return explicit or others[:1], literal
 
 
 def has_shell_var(word):
-    """Whether a shell word contains an unescaped, non-single-quoted $ expansion."""
-    quote, index = None, 0
-    while index < len(word):
-        ch = word[index]
-        if quote == "'":
-            if ch == "'":
-                quote = None
-        elif ch == "\\" and index + 1 < len(word):
-            index += 2
-            continue
-        elif quote is None and ch in ("'", '"'):
-            quote = ch
-        elif quote == '"' and ch == '"':
-            quote = None
-        elif ch == "$" and index + 1 < len(word) and re.match(r"[\w{(@*]", word[index + 1]):
-            return True
-        index += 1
-    return False
+    """Whether the shell expands a variable or a command in this word."""
+    return any(ch == "$" and quote != "'" and re.match(r"[\w{(@*]", word[index + 1:])
+               for index, ch, quote in scan(word)[0])
 
 
 def shell_traps(root):
     """A name with a space, a star or a dot must stay one literal name."""
     for place, line in shell_text(root):
-        bare = re.sub(r""""[^"]*"|'[^']*'""", "", line)
-        if re.search(r"\bfor\s+\w+\s+in\s[^;]*\$", bare):
+        unquoted = re.sub(r""""[^"]*"|'[^']*'""", "", line)
+        if re.search(r"\bfor\s+\w+\s+in\s[^;]*\$", unquoted):
             yield f"{place}: read the names with `while IFS= read -r`; an unquoted list splits on spaces"
-        for call in re.findall(r"\bgrep\b([^|;&)]*)", line):
-            patterns, literal = grep_patterns(call.split("<<<")[0])
+        for words in commands(line):
+            # A message is not a call, even without quotes.
+            if "grep" not in words or {"echo", "printf"} & set(words[:words.index("grep")]):
+                continue
+            patterns, literal = grep_patterns(words[words.index("grep") + 1:])
             if not literal and any(has_shell_var(pattern) for pattern in patterns):
                 yield f"{place}: use `grep -F` for a name held in a variable; it is not a pattern"
         if re.search(r"(?:^\s*|[;|&(!]\s*|\b(?:if|then|do|else|while)\s+)ls\s", line):
@@ -308,12 +373,11 @@ def shell_traps(root):
 
 def unmutated_crates(root):
     """The mutation gate finds tests that pass on broken code, where it looks."""
-    script = root / "checks/mutants.sh"
-    listed = set(re.findall(r"-p ([\w-]+)", script.read_text())) if script.is_file() else set()
+    listed = selected(root / "checks/mutants.sh", r"cargo mutants\b")
     for top in PRODUCT:
         for manifest in sorted((root / top).glob("*/Cargo.toml")):
-            if manifest.parent.name not in listed:
-                yield f"checks/mutants.sh: add -p {manifest.parent.name}"
+            if (name := package(manifest.parent)) not in listed:
+                yield f"checks/mutants.sh: add -p {name}"
 
 
 RULES = (undocumented_codes, undocumented_settings, undocumented_commands, missing_plan_files,
@@ -323,6 +387,10 @@ RULES = (undocumented_codes, undocumented_settings, undocumented_commands, missi
 
 def main():
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
+    # An empty tree breaks no rule, so a mistyped path would pass.
+    if missing := [name for name in ("Cargo.toml", "checks/verify.sh", "docs/lld") if not (root / name).exists()]:
+        print(f"consistency: {root} is not a Marrow checkout; it has no {missing[0]}", file=sys.stderr)
+        return 2
     errors = [error for rule in RULES for error in rule(root)]
     for error in errors:
         print(f"consistency: {error}", file=sys.stderr)

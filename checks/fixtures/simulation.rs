@@ -41,6 +41,15 @@ pub fn names_the_failure() {
     assert!(!matches!(typed("a"), Ok(1)));
     let fine: Result<u64, Failure> = Ok(1);
     assert!(!fine.is_err());
+    // Every failure stops these two.
+    assert!(match typed("a") {
+        Err(_) => false,
+        Ok(value) => value == 1,
+    });
+    assert!(match typed("a") {
+        Ok(value) => value == 1,
+        Err(_) => false,
+    });
 }
 // These errors carry nothing that a message could repeat.
 pub fn nothing_to_keep(lock: &std::sync::Mutex<u64>) -> Result<u64, Failure> {
@@ -121,6 +130,10 @@ pub fn vague() {
     assert!(result.is_err(), "accepted b"); // reject marrow_vague_failure
     assert!(typed("c").err().is_some()); // reject marrow_vague_failure
     assert!(matches!(typed("d"), Err(_))); // reject marrow_vague_failure
+    #[rustfmt::skip]
+    assert!(match typed("e") { Err(_) => true, Ok(value) => value == 1 }); // reject marrow_vague_failure
+    #[rustfmt::skip]
+    assert!(match typed("f") { Err(_) => { true } Ok(value) => value == 1 }); // reject marrow_vague_failure
 }
 
 #[cfg(feature = "invalid")]

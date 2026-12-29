@@ -328,6 +328,10 @@ Each has a stable code, a message, a hint and a file and line where known.
 | Two providers of one capability | `brick.competing_providers` | Built |
 | Impossible order | `schedule.unknown_system`, `schedule.unknown_brick`, `schedule.later_phase`, `schedule.fixed_phase`, `schedule.cycle` | Built |
 | Two systems send one event without an order | `ecs.ambiguous_order` | Built in the kernel |
+| One system asks to send the same event twice | `ecs.conflicting_access` | Built in the kernel |
+| Two systems of one brick share a name | `schedule.duplicate_system` | Built in the kernel |
+| The host imports one brick twice | `runtime.duplicate_brick` | Built in the kernel |
+| A brick subscribes to an event that it sends | `brick.sends_to_itself` | Built in the kernel |
 | Rust brick and manifest disagree | `brick.contract_mismatch` | Built |
 | An entity uses a brick the game did not import | `entity.unknown_brick` | Built in the kernel |
 | An entity subscribes to an event of a brick the game left out, or sends one during a tick | `entity.unknown_event` | Built in the kernel |

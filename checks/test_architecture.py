@@ -106,6 +106,8 @@ overflow-checks = true
             ('cpal = { version = "0.18", default-features = false }', False),
             ('cpal = { version = "=0.18.2" }', False),
             ('cpal = "=0.18.2"', False),
+            # Cargo turns the defaults back on when a list names them.
+            ('cpal = { version = "=0.18.2", default-features = false, features = ["default"] }', False),
         ):
             with self.subTest(line=line):
                 self.write("Cargo.toml", base.replace("[profile.release]", f"{line}\n[profile.release]"))
@@ -132,6 +134,15 @@ overflow-checks = true
         loud = {"dependencies": {"cpal": {"workspace": True, "default-features": True}}}
         self.assertEqual(list(unshared_pins("eng-audio", loud, pins)), [
             "eng-audio: remove default-features = true from cpal; the workspace pin turns them off"])
+        for loud in (
+            {"dependencies": {"cpal": {"workspace": True, "features": ["asio", "default"]}}},
+            {"target": {"cfg(unix)": {"dev-dependencies": {"cpal": {"workspace": True, "features": ["default"]}}}}},
+            {"dependencies": {"cpal": {"workspace": True}}, "features": {"sound": ["cpal/default"]}},
+            {"dependencies": {"cpal": {"workspace": True, "optional": True}}, "features": {"sound": ["cpal?/default"]}},
+        ):
+            with self.subTest(manifest=loud):
+                self.assertEqual(list(unshared_pins("eng-audio", loud, pins)), [
+                    "eng-audio: remove the feature \"default\" of cpal; the workspace pin turns it off"])
         self.assertEqual(list(unshared_pins("eng-audio", {"dependencies": {
             "cpal": {"workspace": True, "features": ["asio"]}}}, pins)), [])
         renamed = {"sound": {"package": "cpal", "version": "=0.18.2", "default-features": False}}
@@ -145,7 +156,8 @@ overflow-checks = true
                 self.assertEqual(list(unshared_pins("eng-audio", own, pins)),
                                  ["eng-audio: pin rodio in [workspace.dependencies] and inherit it"])
         self.assertEqual(list(unshared_pins("eng-audio", {"dependencies": {
-            "eng-core": {"path": "../eng-core"}, "toml": {"version": "1", "features": ["parse"]}}}, pins)), [])
+            "eng-core": {"path": "../eng-core"}, "toml": {"version": "1", "features": ["parse"]}},
+            "features": {"default": ["loud"], "loud": ["eng-core/default"]}}, pins)), [])
         self.assertEqual(list(unshared_pins("eng-gpu", {}, pins)), ["eng-gpu: inherit the workspace wgpu pin"])
 
     def test_winit_crate_must_inherit_workspace_pin(self):

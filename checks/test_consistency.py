@@ -1,6 +1,11 @@
+import contextlib
+import io
+import re
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import consistency
 
@@ -35,6 +40,49 @@ class Consistency(unittest.TestCase):
         self.assertLessEqual({"platform.no_adapter", "scene.invalid_format", "runtime.failed"}, codes)
         self.assertIn("tools/process/sync.sh", {place.split(":")[0] for place, _ in consistency.shell_text(ROOT)})
 
+    def test_only_a_checkout_can_pass(self):
+        # A mistyped path is an empty tree, and an empty tree breaks no rule.
+        for root, status in ((ROOT, 0), (self.root, 2), (self.root / "typo", 2)):
+            with (self.subTest(root=root), mock.patch("sys.argv", ["consistency.py", str(root)]),
+                  contextlib.redirect_stderr(io.StringIO()) as errors):
+                self.assertEqual(consistency.main(), status)
+                self.assertEqual("is not a Marrow checkout" in errors.getvalue(), status == 2)
+
+    def test_a_brick_crate_is_a_product_crate(self):
+        self.write("bricks/render-retro/Cargo.toml", '[package]\nname = "brick-render-retro"\n')
+        self.write("bricks/render-retro/src/lib.rs", """
+/// ```compile_fail
+/// ```
+#[allow(clippy::disallowed_methods)]
+fn f() { fail("retro.no_palette"); flag("--palette"); }
+""")
+        self.write("docs/plans/07.md", "- [x] Add `bricks/render-retro/src/palette.rs`\n")
+        for rule in (consistency.undocumented_codes, consistency.undocumented_settings,
+                     consistency.missing_plan_files, consistency.loose_compile_failures, consistency.silenced_bans):
+            with self.subTest(rule=rule.__name__):
+                self.assertEqual(len(self.check(rule)), 1)
+        # Cargo selects a package by its name, which need not be its folder's.
+        self.assertEqual(self.check(consistency.unmutated_crates), ["checks/mutants.sh: add -p brick-render-retro"])
+        self.assertEqual(self.check(consistency.unchecked_compile_failures),
+                         ["checks/verify.sh: add -p brick-render-retro to the nightly documentation tests"])
+
+    def test_a_ban_names_a_function_that_others_can_call(self):
+        access = (ROOT / "engine/eng-gpu/src/access.rs").read_text()
+        bans = tomllib.loads((ROOT / "clippy.toml").read_text())["disallowed-methods"]
+        gpu = [ban for ban in bans if ban["path"].startswith("wgpu::")]
+        self.assertEqual(len(gpu), 4)
+        for ban in gpu:
+            with self.subTest(ban=ban["path"]):
+                # A renderer brick gets GpuAccess and Frame, and nothing else of eng-gpu.
+                public = re.split(r"\binside eng-gpu\b", ban["reason"])[0]
+                names = re.findall(r"\beng_gpu::(\w+)::(\w+)", public)
+                self.assertTrue(names, ban["reason"])
+                for owner, name in names:
+                    blocks = re.findall(rf"^impl {owner}\b.*?^}}", access, re.M | re.S)
+                    self.assertIn(f"    pub fn {name}(", "".join(blocks))
+                for private in ("configure_surface", "acquire", "open_device"):
+                    self.assertNotIn(private, public)
+
     def test_every_error_code_is_documented(self):
         self.write("tools/eng-control/src/schema.rs", SCHEMA)
         self.write("engine/eng-gpu/src/lib.rs", '''
@@ -46,9 +94,10 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
         self.write("docs/lld/06-platform.md", "`platform.no_adapter_found`, `platform.*`\n")
         self.assertEqual(len(self.check(consistency.undocumented_codes)), 1)
         self.assertIn("`platform.no_adapter`", self.check(consistency.undocumented_codes)[0])
-        # A plan is history. Only the LLD counts.
-        self.write("docs/plans/06-platform.md", "`platform.no_adapter`\n")
-        self.assertEqual(len(self.check(consistency.undocumented_codes)), 1)
+        # Only the LLD counts: a plan is history, and the rest explains the design.
+        for page in ("docs/plans/06-platform.md", "docs/wiki/kernel.md", "docs/rust-guardrails.md", "README.md"):
+            self.write(page, "`platform.no_adapter`\n")
+            self.assertEqual(len(self.check(consistency.undocumented_codes)), 1, page)
         self.write("docs/lld/06-platform.md", "`platform.no_adapter`\n")
         self.assertEqual(self.check(consistency.undocumented_codes), [])
 
@@ -100,6 +149,8 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
         self.assertEqual(self.check(consistency.loose_compile_failures), [])
         # The code is compared only where verify.sh runs nightly.
         self.write("checks/verify.sh", 'cargo +"$nightly" test --doc -p eng-brick\ncargo test --doc -p eng-core\n')
+        self.assertEqual(len(self.check(consistency.unchecked_compile_failures)), 1)
+        self.write("checks/verify.sh", '# cargo +"$nightly" test --doc -p eng-core\n')
         self.assertEqual(len(self.check(consistency.unchecked_compile_failures)), 1)
         self.write("checks/verify.sh", 'cargo +"$nightly" test --doc -p eng-brick -p eng-core\n')
         self.assertEqual(self.check(consistency.unchecked_compile_failures), [])
@@ -193,6 +244,32 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
             ('grep -m 1 word "$file"', True),
             ('grep -A2 word "$file"', True),
             ('grep -f "$patterns" "$file"', True),
+            ('grep -e"$name" list', False),
+            ('grep -xe"$name" list', False),
+            ('grep -Fe"$name" list', True),
+            ('grep -e"a $name" list', False),
+            ('grep --regexp="a $name" list', False),
+            ('grep -m1 "$name" list', False),
+            ('grep -m1 word "$file"', True),
+            ('grep -- -x"$name" list', False),
+            ('grep -qE "^(a|$name)$" list', False),
+            ('grep -qE "a;b&$name" list', False),
+            ("grep -qE '^(a|b)$' \"$file\"", True),
+            ('grep -q word list | sed "s/$name//"', True),
+            ('found=$(grep -c word list) && echo "$name"', True),
+            ('grep -q \\\n    "$name" list', False),
+            ('grep -q word list # not "$name"', True),
+            # Only a command counts, not a message or a pattern that says grep.
+            ('echo "Missing grep" >&2; exit "$code"', True),
+            ('echo "Use grep $name to check the list"', True),
+            ('grep -F "grep $name" list', True),
+            ('echo "$(grep "$name" list)"', False),
+            ('if ! LC_ALL=C grep -q "$name" list; then', False),
+            ('find . -print0 | xargs -0 grep "$name"', False),
+            ('      - run: grep "$name" list', False),
+            ('(cd lints && grep "$name" list)', False),
+            ('grep -q "$(printf "a # b")$name" list', False),
+            ('name=${line%% #*}; grep -q "$name" list', False),
             ("for f in checks/*.sh; do echo \"$f\"; done", True),
             ('echo "$names" | grep -qx "$base" || rm -rf "$d"', False),
             ('echo "$names" | grep -qxF -- "$base" || rm -rf "$d"', True),
@@ -211,7 +288,19 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
         self.write("kernel/eng-core/Cargo.toml")
         self.assertEqual(self.check(consistency.unmutated_crates), [])
         self.write("engine/eng-gpu/Cargo.toml")
-        self.assertEqual(self.check(consistency.unmutated_crates), ["checks/mutants.sh: add -p eng-gpu"])
+        missing = ["checks/mutants.sh: add -p eng-gpu"]
+        self.assertEqual(self.check(consistency.unmutated_crates), missing)
+        # Only what the command really gets counts.
+        for script, expected in (("cargo mutants -p eng-core\n# was -p eng-gpu\n", missing),
+                                 ("cargo mutants -p eng-core # -p eng-gpu\n", missing),
+                                 ("cargo mutants -p eng-core\necho cargo mutants -p eng-gpu\n", missing),
+                                 ("cargo mutants -p eng-core -- --locked -p eng-gpu\n", missing),
+                                 ("cargo mutants -p eng-core && echo -p eng-gpu\n", missing),
+                                 ("echo \\\\\ncargo mutants -p eng-core -p eng-gpu\n", []),
+                                 ("cargo mutants --in-diff \"$diff\" \\\n    -p eng-core \\\n    -p eng-gpu\n", [])):
+            with self.subTest(script=script):
+                self.write("checks/mutants.sh", script)
+                self.assertEqual(self.check(consistency.unmutated_crates), expected)
 
 
 if __name__ == "__main__":

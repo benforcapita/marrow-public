@@ -604,6 +604,7 @@ they never need a review again?
 | Ben asked or directed | Outcome |
 | --- | --- |
 | "take all of those bugs and add them to the guardrails because everything that we were having troubles with should be part of a guardrail so it won't happen again" | Recorded as [D067](decisions.md#d067). The findings on PRs 10 to 52 and issues 45, 50 and 51 fall into [ten kinds](../rust-guardrails.md#mistakes-that-reviews-kept-finding). Nine gained a check, and one stays with the regression tests that came with its fixes. |
+| Sent a table of nine gaps in these checks, when asked whether to close them in a new PR | All nine held against the code and are closed on branch `guardrails/nine-findings`. Each has a regression case. [D067](decisions.md#d067) counts a code as documented only when an LLD has it, so the check now reads only those, and [LLD 02](../lld/02-brick-system.md#failures) gained the four codes that only the wiki listed. |
 
 **Evidence:** `checks/consistency.py` takes the root of another checkout. It rejects
 `7a3bf15` (`sync.sh` in PR 47), `cbaac93` (`bootstrap.sh` in PR 48) and `5d4b0ce`

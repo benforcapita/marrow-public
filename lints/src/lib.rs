@@ -1,5 +1,6 @@
 #![feature(default_field_values, rustc_private)]
 
+extern crate rustc_ast;
 extern crate rustc_errors;
 extern crate rustc_hir;
 extern crate rustc_lint;
@@ -9,6 +10,7 @@ extern crate rustc_session;
 extern crate rustc_span;
 
 use dylint_linting::{declare_lint, declare_lint_pass};
+use rustc_ast::LitKind;
 use rustc_hir::def::Res;
 use rustc_hir::def_id::{DefId, LOCAL_CRATE};
 use rustc_hir::intravisit::{self, Visitor};
@@ -267,7 +269,21 @@ fn accepts_any_error(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
                 || calls(cx, expr, "core::option::", "is_some")
                     && calls(cx, receiver, "core::result::", "err")
         }
-        ExprKind::Match(_, [arm, ..], _) => arm.guard.is_none() && is_any_err(arm.pat),
+        ExprKind::Match(_, [arm, ..], _) => {
+            arm.guard.is_none() && is_any_err(arm.pat) && is_true(arm.body)
+        }
+        _ => false,
+    }
+}
+
+/// Whether the expression is the literal `true`, as in `matches!`, in braces
+/// or not.
+fn is_true(expr: &Expr<'_>) -> bool {
+    match expr.kind {
+        ExprKind::Lit(lit) => matches!(lit.node, LitKind::Bool(true)),
+        ExprKind::Block(block, _) => {
+            block.stmts.is_empty() && block.expr.is_some_and(|tail| is_true(tail))
+        }
         _ => false,
     }
 }

@@ -9,10 +9,10 @@ disallowed-types = [
 # which also fails the build if a path here ever stops resolving. The callers
 # are listed in checks/consistency.py, so a new one is a visible decision.
 disallowed-methods = [
-    { path = "wgpu::Device::poll", reason = "it panics when the driver reports a lost device; GpuAccess::frame in eng-gpu finds and recovers a loss without polling" },
-    { path = "wgpu::Surface::configure", reason = "it panics when the device or the surface is lost; use configure_surface in eng-gpu/src/session.rs, which returns the error" },
-    { path = "wgpu::Surface::get_current_texture", reason = "it panics when the surface is not configured; use acquire in eng-gpu/src/access.rs" },
-    { path = "wgpu::Adapter::request_device", reason = "a device without loss and error handlers panics on the first reset; use open_device in eng-gpu/src/session.rs" },
+    { path = "wgpu::Device::poll", reason = "it panics when the driver reports a lost device; eng_gpu::GpuAccess::frame finds and recovers a loss without polling" },
+    { path = "wgpu::Surface::configure", reason = "it panics when the device or the surface is lost; draw in eng_gpu::GpuAccess::frame, which configures it, skips a frame that fails and returns an error that repeats; inside eng-gpu, use configure_surface in src/session.rs" },
+    { path = "wgpu::Surface::get_current_texture", reason = "it panics when the surface is not configured; draw to eng_gpu::Frame::target in eng_gpu::GpuAccess::frame; inside eng-gpu, use acquire in src/access.rs" },
+    { path = "wgpu::Adapter::request_device", reason = "a device without loss and error handlers panics on the first reset; take it from eng_gpu::Frame::device in eng_gpu::GpuAccess::frame; inside eng-gpu, use open_device in src/session.rs" },
     { path = "std::env::var", reason = "a second reader drifts from the first; use the setting's one parser, such as eng_platform::windowed::adapter_override_from_env" },
     { path = "std::env::var_os", reason = "a second reader drifts from the first; use the setting's one parser, such as eng_platform::windowed::adapter_override_from_env" },
     { path = "std::env::vars", reason = "it reads every setting past its one parser; name the setting, as eng_platform::windowed::adapter_override_from_env does" },

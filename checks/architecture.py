@@ -204,13 +204,14 @@ def loose_pins(pins):
         pin = pins.get(name)
         if (not isinstance(pin, dict)
                 or not re.fullmatch(r"=\d+\.\d+\.\d+", pin.get("version", ""))
-                or pin.get("default-features") is not False):
+                or pin.get("default-features") is not False
+                or "default" in pin.get("features", [])):
             reason = PINNED.get(name, (set(), ""))[1]
             yield f"pin workspace {name} to =X.Y.Z with default features off{reason}"
 
 
 def unshared_pins(name, manifest, pins):
-    """A member's own version would bypass the workspace pin."""
+    """A member's own version, or its features, would bypass the workspace pin."""
     tables = [manifest, *manifest.get("target", {}).values()]
     wanted = {pin for pin, (crates, _) in PINNED.items() if name in crates}
     inherited = {dep for dep, spec in manifest.get("dependencies", {}).items()
@@ -219,6 +220,7 @@ def unshared_pins(name, manifest, pins):
     # The workspace may pin a package under another name.
     known = {*PINNED, *pins} | {pin["package"] for pin in pins.values()
                                 if isinstance(pin, dict) and "package" in pin}
+    inherits, defaulted = set(), set()
     for table in tables:
         for section in ("dependencies", "dev-dependencies", "build-dependencies"):
             for dep, spec in table.get(section, {}).items():
@@ -226,10 +228,19 @@ def unshared_pins(name, manifest, pins):
                 own = isinstance(spec, str) or not (spec.get("workspace") is True or "path" in spec)
                 if isinstance(spec, dict) and spec.get("workspace") and spec.get("default-features"):
                     yield f"{name}: remove default-features = true from {dep}; the workspace pin turns them off"
+                if isinstance(spec, dict) and spec.get("workspace"):
+                    inherits.add(dep)
+                    if "default" in spec.get("features", []):
+                        defaulted.add(dep)
                 if own and real in known:
                     missing.add(real)
                 elif own and real not in RANGED:
                     yield f"{name}: pin {real} in [workspace.dependencies] and inherit it"
+    # Cargo turns the default features back on wherever a list names them.
+    listed = {part for parts in manifest.get("features", {}).values() for part in parts}
+    defaulted |= {dep for dep in inherits if {f"{dep}/default", f"{dep}?/default"} & listed}
+    for dep in sorted(defaulted):
+        yield f'{name}: remove the feature "default" of {dep}; the workspace pin turns it off'
     for dep in sorted(missing):
         yield f"{name}: inherit the workspace {dep} pin"
 
