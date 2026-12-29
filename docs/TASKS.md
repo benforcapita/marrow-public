@@ -20,12 +20,13 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#17-sce
 | System graph (step 04) | Built ([D057](wiki/decisions.md#d057)): `BrickStatus` + `resolve()` maturity guard, seven planned MVP brick manifests (`bricks/<name>/brick.toml`), pure-`std` SHA-256 + `test-results.json` staleness, `GraphModel`, JSON/HTML/Mermaid renderers, and `graph` command across CLI, JSON-RPC `eng serve`, and MCP with cross-adapter parity tests |
 | Scenes (step 05) | Built ([D058](wiki/decisions.md#d058)): `TypeRegistry`, `.scene.json` and `.prefab.json` files, nested prefabs with overrides, all-or-nothing startup spawning, saving, JSON Schema export, `start_scene` in `game.toml`, and scene checks in `eng check` |
 | Production bricks | Seven manifest-only planned MVP bricks (`render-retro`, `input`, `audio`, `collision`, `hud`, `tween`, `debug`); individual brick implementations start in steps 07–11 ([D033](wiki/decisions.md#d033), [D057](wiki/decisions.md#d057)) |
-| [Testing suite](wiki/kernel.md#the-testing-suite) | Six test bricks, three kinds of entity, six scenarios, four-adapter control parity suite, and cross-adapter graph parity suite, all passing. Run `cargo run -p testing-suite` |
-| Steps 06 to 15 | Not started. The kernel supports draw systems and host input for a tick, but there is no window, production renderer, device input or sound. |
+| [Testing suite](wiki/kernel.md#the-testing-suite) | Eight test bricks (including `testing-keys` and `testing-renderer`), four kinds of entity, six kernel scenarios, four offscreen GPU proofs, four-adapter control parity suite, and cross-adapter graph parity suite, all passing. Run `cargo run -p testing-suite` |
+| Platform & GPU (step 06) | In progress: PR 1 (`platform/06-pr1`) implements `eng-gpu`, `testing-keys`, `testing-renderer`, and the four offscreen GPU proofs; PR 2 (`platform/06-pr2`) adds `eng-platform` and the windowed lifecycle proof. |
+| Steps 07 to 15 | Not started. |
 
 **Pick up here:**
 
-**Step 06:** expand the [LLD 06: Platform and GPU](lld/06-platform.md) outline and get Ben's approval before planning it ([D046](wiki/decisions.md#d046)).
+**Step 06:** review and land PR 1 (`platform/06-pr1`), then PR 2 (`platform/06-pr2`) for `eng-platform` and the windowed lifecycle proof ([LLD 06](lld/06-platform.md), [D065](wiki/decisions.md#d065)).
 The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
 
 ## Before implementation

@@ -28,7 +28,7 @@ the host-side [control bus](lld/02-brick-system.md#control-bus), the shared
 [control API and CLI](lld/03-control-api.md) (`eng`, JSON-RPC `eng serve`, MCP, `inspect`, `ctl`),
 the deterministic [system graph](lld/04-system-graph.md) (`eng graph`, JSON/HTML/Mermaid, seven planned MVP manifests),
 and text [scenes and prefabs](lld/05-scenes.md) (`eng-scene`, checked by `eng check`).
-**Next:** write [LLD 06: Platform and GPU](lld/06-platform.md) for Ben's approval.
+**Next:** review Step 06 PR 1 (`eng-gpu` and offscreen GPU proofs) and PR 2 (`eng-platform` and windowed lifecycle proof) for [LLD 06: Platform and GPU](lld/06-platform.md).
 See [where we left off](TASKS.md#where-we-left-off). The other commands in the design
 documents describe targets, not necessarily installed features.
 

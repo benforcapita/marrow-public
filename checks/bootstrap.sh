@@ -14,3 +14,8 @@ rustup show active-toolchain
         cargo install --locked --root ../target/dev-tools cargo-dylint@6.7.0 dylint-link@6.7.0
     fi
 )
+if [ "$(uname -s)" = "Linux" ] && [ -z "${VK_DRIVER_FILES:-}" ]; then
+    if ! compgen -G "/usr/share/vulkan/icd.d/*.json" >/dev/null && ! compgen -G "/etc/vulkan/icd.d/*.json" >/dev/null; then
+        echo "Warning: no Vulkan ICD manifest found. Install mesa-vulkan-drivers and libvulkan1 for headless GPU tests." >&2
+    fi
+fi

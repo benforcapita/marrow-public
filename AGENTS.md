@@ -45,11 +45,11 @@ Never add an API, an example or a document that lets a brick reach an entity or 
 ## Architecture summary
 
 - **Kernel crates:** `eng-core` (runtime, ECS, scheduler, events, errors) and `eng-brick` (the runtime's brick import: contract, manifests, registry, dependency and capability resolution, control bus).
-- **Outside the kernel:** `eng-scene` (text scenes and prefabs, JSON schemas), `eng-assets` (loading, watching, hot reload, packing), `eng-script` (Narrow host, later), `eng-control` (command set, JSON-RPC, MCP), `eng-platform` (`winit`, `wgpu`, input, audio device). `eng-cli` is the shell (`eng`).
+- **Outside the kernel:** `eng-scene` (text scenes and prefabs, JSON schemas), `eng-assets` (loading, watching, hot reload, packing), `eng-script` (Narrow host, later), `eng-control` (command set, JSON-RPC, MCP), `eng-gpu` (`wgpu` session custody, `GpuAccess` handoff, frame bookkeeping), `eng-platform` (`winit`, input, audio device). `eng-cli` is the shell (`eng`).
 - **ECS:** use standalone `bevy_ecs` in `eng-core`. Do not depend on full Bevy.
 - **ECS adapter layer (Option B):** Bevy stores entities and runs schedules behind Marrow-owned types. Never expose Bevy types, queries or the world. A system can ask only for `Tick`, `Reader` and `Writer`. Only `eng-core::ecs::adapter` imports `bevy_ecs`. Pin it exactly and isolate upgrades to the pin, adapter and its tests. See [LLD 01a](docs/lld/01a-ecs-adapter.md).
 - **Brick contract:** each brick has a `brick.toml` declaring name, version, `provides` (capabilities), its systems and their order, events, and controls. It never names another brick; only the game orders bricks against each other. A host write control validates typed parameters and queues the brick's declared event for its assigned tick. Bricks cannot call controls ([D043](docs/wiki/decisions.md#d043)).
-- **Rendering:** the first renderer brick, `render-retro`, draws low-resolution 2D sprites and tilemaps and low-poly PS1/PS2-style 3D in one pipeline, into a small offscreen target (for example 320x180 or 320x240) upscaled by a whole number with nearest-neighbour sampling. It covers 2D games, 2.5D side-scrollers and simple 3D platformers. It is swappable: a higher-end renderer can later provide the same `renderer` capability. Entities say what to draw by sending the renderer's events; nothing outside a renderer brick may call `wgpu`.
+- **Rendering:** the first renderer brick, `render-retro`, draws low-resolution 2D sprites and tilemaps and low-poly PS1/PS2-style 3D in one pipeline, into a small offscreen target (for example 320x180 or 320x240) upscaled by a whole number with nearest-neighbour sampling. It covers 2D games, 2.5D side-scrollers and simple 3D platformers. It is swappable: a higher-end renderer can later provide the same `renderer` capability. Entities say what to draw by sending the renderer's events; only `eng-gpu` (device custody and frame bookkeeping) and renderer bricks (drawing calls) may call `wgpu` ([D064](docs/wiki/decisions.md#d064), [D065](docs/wiki/decisions.md#d065)).
 - **System graph:** `eng graph` writes `graph.json`, a read-only HTML page and Mermaid text showing the kernel, the bricks a game uses, how they connect and each brick's status (planned, LLD written, in progress, implemented, tests passing or failing). Planned bricks get manifests with status `planned`, so the graph is also the development tracker.
 - **Export:** `eng build --target windows|macos|linux|web` generates a runner that links exactly the bricks a game lists, packs assets, and builds per platform on native CI runners.
 
@@ -106,6 +106,9 @@ Run `bash checks/bootstrap.sh` in each new checkout or worktree, and after toolc
 Run `bash checks/verify.sh` before committing and after any subsequent edits.
 CI runs the same entry point. It covers workspace formatting, Clippy, Dylint,
 dependency rules, positive and negative fixtures, Rust tests and doctests.
+On Linux hosts without a GPU, offscreen GPU tests require a software Vulkan
+driver (`mesa-vulkan-drivers` and `libvulkan1`, with `VK_DRIVER_FILES` set to
+the lavapipe ICD manifest when needed, as CI does).
 Also run the sample and visual checks below; the script does not yet run them.
 Report failed, unavailable and pending CI checks separately from passes.
 For new gaps or repeated mistakes, include the cause, permanent protection

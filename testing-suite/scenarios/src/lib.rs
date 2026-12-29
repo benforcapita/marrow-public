@@ -3,6 +3,7 @@
 //! through `link`, as a real game does.
 
 mod entities;
+pub mod gpu;
 
 use eng_brick::{GameManifest, LinkedGame, LinkedRuntime, NativeBrick, link};
 use eng_core::{Event, FrameCount, Phase, Slot};
@@ -46,6 +47,22 @@ pub const ALL: &[Scenario] = &[
     Scenario {
         name: "a failing entity stops the game",
         run: failing_entity,
+    },
+    Scenario {
+        name: "input moves what the frame shows",
+        run: gpu::input_moves_the_frame,
+    },
+    Scenario {
+        name: "a simulation-only run never touches the GPU",
+        run: gpu::simulation_only_never_touches_the_gpu,
+    },
+    Scenario {
+        name: "a missing adapter fails closed offscreen",
+        run: gpu::a_missing_adapter_fails_closed,
+    },
+    Scenario {
+        name: "the frame survives device loss",
+        run: gpu::the_frame_survives_device_loss,
     },
 ];
 

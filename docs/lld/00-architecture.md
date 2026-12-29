@@ -31,6 +31,7 @@ A native-only project needs neither Narrow path.
 | `eng-core` | Standalone `bevy_ecs` (only inside the private adapter, [LLD 01a](01a-ecs-adapter.md)), clock, event and diagnostic primitives | Other Marrow crates, game features, compilers, devices or CLI parsing |
 | `eng-brick` | Core registration slots, manifests, typed controls and capability resolution | Concrete providers or a game-specific list of bricks |
 | `eng-scene`, `eng-assets` | Reflected data, schemas and asset identities | Concrete gameplay types or a renderer implementation |
+| `eng-gpu` | `wgpu` adapter/device custody, `GpuAccess` handoff, frame bookkeeping and readback ([D065](../wiki/decisions.md#d065)) | Kernel types, windowing, game rules or drawing passes |
 | `eng-platform` | Host lifecycle, device and raw input interfaces | Action mapping, game rules or rendering passes |
 | `eng-script` | Schema bindings, brick API and development interpreter | Game internals or release code generation at runtime |
 | `eng-control` | Public engine operations and brick controls | CLI parsing or separate implementations per transport |
@@ -38,9 +39,9 @@ A native-only project needs neither Narrow path.
 | `eng-cli` and build tooling | Shared commands, project resolution, asset preparation, Narrow tooling and Cargo | A second scheduler, resolver or set of control handlers |
 
 The runner is where concrete providers are selected and linked. It passes
-registrations into the kernel, never the reverse. Only renderer bricks issue
-`wgpu` calls. LLD 06 must detail the device handoff without leaking GPU
-operations into other bricks.
+registrations into the kernel, never the reverse. Only `eng-gpu` (custody and
+frame bookkeeping) and renderer bricks (drawing calls) name `wgpu`
+([LLD 06](06-platform.md), [D065](../wiki/decisions.md#d065)).
 
 ## What ships
 

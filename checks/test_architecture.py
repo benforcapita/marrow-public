@@ -21,7 +21,8 @@ def graph(*edges, members=("eng-cli", "eng-core")):
     return {
         "workspace_members": list(members),
         "packages": [
-            {"id": name, "name": name, "source": "registry" if name in ("bevy", "bevy_ecs") else None}
+            {"id": name, "name": name,
+             "source": "registry" if name in ("bevy", "bevy_ecs", "wgpu") else None}
             for name in nodes
         ],
         "resolve": {"nodes": [{"id": name, "deps": deps} for name, deps in nodes.items()]},
@@ -41,6 +42,7 @@ class Wiring(unittest.TestCase):
         self.write("Cargo.toml", """
 [workspace.dependencies]
 bevy_ecs = { version = "=0.20.1", default-features = false }
+wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulkan", "wgsl"] }
 [profile.release]
 overflow-checks = true
 """)
@@ -59,6 +61,40 @@ overflow-checks = true
               patch("architecture.subprocess.check_output", side_effect=["host: fixture\n", json.dumps(metadata)])):
             status = main()
         return status, stderr.getvalue()
+
+    def test_wgpu_workspace_pin_is_enforced(self):
+        for label, wgpu_line in (
+            ("non-exact version", 'wgpu = { version = "31.0.1", default-features = false }'),
+            ("default features enabled", 'wgpu = { version = "=31.0.1" }'),
+        ):
+            with self.subTest(case=label):
+                self.write("Cargo.toml", f"""
+[workspace.dependencies]
+bevy_ecs = {{ version = "=0.20.1", default-features = false }}
+{wgpu_line}
+[profile.release]
+overflow-checks = true
+""")
+                status, diagnostic = self.run_main()
+                self.assertEqual(status, 1)
+                self.assertIn("pin workspace wgpu to =X.Y.Z with default features off", diagnostic)
+
+    def test_wgpu_crate_must_inherit_workspace_pin(self):
+        manifest = self.write("engine/eng-gpu/Cargo.toml", """
+[package]
+name = "eng-gpu"
+[dependencies]
+wgpu = "=31.0.1"
+[lints]
+workspace = true
+""")
+        metadata = graph(("eng-gpu", "wgpu", None), members=("eng-gpu",))
+        for package in metadata["packages"]:
+            if package["name"] == "eng-gpu":
+                package["manifest_path"] = str(manifest)
+        status, diagnostic = self.run_main(metadata)
+        self.assertEqual(status, 1)
+        self.assertIn("inherit the workspace wgpu pin", diagnostic)
 
     def test_main_reports_each_checker_violation(self):
         manifest = self.write("cli/Cargo.toml", "[lints]\nworkspace = true\n")
@@ -259,6 +295,70 @@ class Boundaries(unittest.TestCase):
                     members=("eng-cli",),
                 )))
                 self.assertTrue(any(f"eng-cli -> {hop}" in error for error in errors))
+
+    def test_eng_gpu_is_kernel_free(self):
+        accepted = list(violations(graph(
+            ("eng-gpu", "wgpu", None),
+            members=("eng-gpu",),
+        )))
+        self.assertEqual(accepted, [])
+        for forbidden in ("eng-core", "eng-brick", "testing-environment", "eng-control"):
+            with self.subTest(forbidden=forbidden):
+                errors = list(violations(graph(
+                    ("eng-gpu", forbidden, None),
+                    members=("eng-gpu",),
+                )))
+                self.assertTrue(any(f"eng-gpu -> {forbidden}" in error for error in errors))
+        reverse = list(violations(graph(
+            ("eng-core", "eng-gpu", None),
+            members=("eng-core",),
+        )))
+        self.assertTrue(any("eng-core -> eng-gpu" in error for error in reverse))
+
+    def test_gpu_access_reaches_renderer_bricks_only(self):
+        edges = [
+            ("testing-renderer", "eng-core", None),
+            ("testing-renderer", "eng-brick", None),
+            ("testing-renderer", "eng-gpu", None),
+            ("testing-renderer", "wgpu", None),
+            ("testing-keys", "eng-core", None),
+            ("testing-keys", "eng-brick", None),
+            ("testing-keys", "testing-environment", None),
+            ("testing-suite", "eng-gpu", None),
+            ("eng-gpu", "wgpu", None),
+        ]
+        members = ("testing-renderer", "testing-keys", "testing-suite", "eng-gpu")
+        self.assertEqual(list(violations(graph(*edges, members=members))), [])
+        for beggar in ("testing-spawner", "testing-weapon", "testing-collision",
+                       "testing-screen", "testing-faulty", "testing-checker", "testing-keys"):
+            with self.subTest(brick=beggar):
+                errors = list(violations(graph(
+                    (beggar, "eng-gpu", None),
+                    members=(beggar,),
+                )))
+                self.assertTrue(any(f"{beggar} -> eng-gpu" in error for error in errors))
+
+    def test_only_the_gpu_layer_and_renderers_name_wgpu(self):
+        for allowed in ("eng-gpu", "testing-renderer"):
+            with self.subTest(allowed=allowed):
+                errors = list(violations(graph(
+                    (allowed, "wgpu", None),
+                    members=(allowed,),
+                )))
+                self.assertEqual(errors, [])
+        for forbidden in ("testing-spawner", "testing-keys", "testing-suite",
+                          "eng-cli", "eng-control", "eng-core", "eng-brick", "eng-scene"):
+            with self.subTest(forbidden=forbidden):
+                errors = list(violations(graph(
+                    (forbidden, "wgpu", None),
+                    members=(forbidden,),
+                )))
+                self.assertTrue(any(f"{forbidden} -> wgpu" in error for error in errors))
+                subcrate = list(violations(graph(
+                    (forbidden, "wgpu-core", None),
+                    members=(forbidden,),
+                )))
+                self.assertTrue(any(f"{forbidden} -> wgpu-core" in error for error in subcrate))
 
     def test_eng_control_and_cli_boundaries(self):
         self.assertEqual(

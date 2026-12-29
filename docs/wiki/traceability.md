@@ -570,3 +570,24 @@ starting with `narrow-lang` — develops the same way?
 | Second review round: `--check` vouched for more than it checked, removed plugins were never removed, reverting an override lost the carried pin, cache prefixes collided (`pstack` vs `pstack-extra`), and the bundled tests passed even when sync copied nothing | `--check` now verifies files, not just pin records: per-plugin skills present, no extras, process copies identical in tracked mode. Copies are staged and renamed atomically; cache entries must match repository + subdirectory + commit (hex-hash validated, doubt means fetch); `pins.json` is never overwritten by overrides while `vendored.json` records what was installed; instruction files (`AGENTS.md`/`GEMINI.md`/`CLAUDE.md`) are purged from every copy. `checks/test_process.py` runs 13 offline regression tests in `checks/verify.sh`, including a local-git fetch path and the PROCESS.md mirror guard. D063 updated; Ben confirmed "Whole plugins are OK". |
 
 **Next:** [where we left off](../TASKS.md#where-we-left-off).
+
+## 19 Platform and GPU (design)
+
+**28 December 2026 | branch `platform/06-pr1` | main at 5bf10bd**
+
+**Question:** how does step 06 give renderer bricks live GPU access for drawing
+without breaking [D036](decisions.md#d036)–[D042](decisions.md#d042), and what
+does the build carry as proof that it works?
+
+| Ben asked or directed | Outcome |
+| --- | --- |
+| The GPU brick interfaces with the computer for GPU state and sends it to the renderer; settings are entities; no drawing calls in the platform | Reassessed on its own terms: events can carry knowledge about the GPU but never the GPU itself, so the renderer needs live access regardless — the only legal channel is a captured `Copy` handle. |
+| Clarified: the renderer calls a function exposed by the GPU brick to get access to GPU resources; the GPU brick is an interface, not the owner of GPU state | As two bricks this is the one excluded shape: a direct brick-to-brick crate dependency is the keystone violation of [D036](decisions.md#d036)/[D038](decisions.md#d038). The same physical separation is legal today with the GPU layer as an engine crate. |
+| Corrected: not a direct call — the game runtime calls the GPU brick's function, receives the answer and passes it into the renderer brick | The runtime-mediated handoff: legal with no contract changes, provided the answer's type lives in an engine crate both sides may depend on. Mediation happens once, at composition, before `link()`; no host interposes mid-draw. Recorded as [D064](decisions.md#d064). |
+| Asked for an entire GPU entity that saves information from the GPU, alongside the handoff | Mechanically legal — entities are the architecture's memory — but the candid verdict: it conflicts with determinism (machine-dependent values in world state break replay purity) and with "lightest possible", no MVP consumer uses it, and deferring it costs nothing. Not selected. |
+| "I need proof that the runtime-mediated GPU handoff works. I want it actually in the build" — committed fixtures, not a spike; preserve the runtime-mediated separation | The step 06 proof lives in the testing suite: offscreen readback of a known pattern on a software adapter in CI, device input controlling events through harness-level injection (`run_with_input`), windowed lifecycle, device-loss recovery and simulation-only immunity. Written into the expanded [LLD 06](../lld/06-platform.md). |
+| Scope answers: "control events" means device input events; audio is define-only; input is capture-as-data | [D064](decisions.md#d064). The proof's injection is harness-level; production injection (input brick raw event types and action mapping) stays in step 08. |
+| Approved [LLD 06](../lld/06-platform.md) with its recommendation for Q1 | Recorded [D065](decisions.md#d065): the GPU layer ships as the engine crate `engine/eng-gpu`; brick promotion stays cheap the moment it earns systems, events or a second backend. Drafted [plan 06](../plans/06-platform.md). |
+| Approved [plan 06](../plans/06-platform.md) in chat on 2026-12-28 | Authorized the two-PR stack ([D046](decisions.md#d046)); PR 1 (`platform/06-pr1`) implements `eng-gpu`, `testing-keys`, `testing-renderer`, and the four offscreen GPU proofs. |
+
+**Next:** Ben approves PR 1 (`platform/06-pr1`), then PR 2 (`platform/06-pr2`) lands `eng-platform` and the windowed lifecycle proof.

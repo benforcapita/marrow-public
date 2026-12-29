@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "engine/eng-gpu",
     "engine/eng-scene",
     "kernel/eng-brick",
     "kernel/eng-core",
@@ -14,6 +15,10 @@ resolver = "3"
 
 [workspace.dependencies]
 bevy_ecs = { version = "=0.20.1", default-features = false, features = ["std"] }
+# 31.0.1 (2026-12-05): newest stable past the 7-day bar at implementation;
+# MSRV 1.87 is below the pinned toolchain 1.97.1. Minimized to native backends
+# (Vulkan, Metal, DX12) and WGSL; CI runs Vulkan on Mesa's lavapipe driver.
+wgpu = { version = "=31.0.1", default-features = false, features = ["std", "dx12", "metal", "vulkan", "wgsl"] }
 
 [workspace.package]
 edition = "2024"

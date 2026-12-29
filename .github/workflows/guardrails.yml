@@ -25,6 +25,21 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
+      # Install Mesa's software Vulkan driver (lavapipe) and pin VK_DRIVER_FILES
+      # to its manifest so GPU tests run on a runner with no hardware GPU.
+      # Resolve the filename from the package because Ubuntu 24.04 updates
+      # renamed lvp_icd.x86_64.json to lvp_icd.json.
+      - name: Install lavapipe Vulkan driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+          dpkg-query -W -f='mesa-vulkan-drivers=${Version}\n' mesa-vulkan-drivers
+          icd=$(dpkg -L mesa-vulkan-drivers | grep -E '/lvp_icd(\.[^/]+)?\.json$' | head -n 1 || true)
+          test -n "$icd" && test -f "$icd" || {
+            echo "lavapipe ICD manifest not found in mesa-vulkan-drivers" >&2
+            exit 1
+          }
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
       # Bootstrap compiles the Dylint tools once; reuse them until their
       # versions or toolchains change.
       - uses: actions/cache@v4

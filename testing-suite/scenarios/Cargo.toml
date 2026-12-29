@@ -14,6 +14,9 @@ testing-collision = { path = "../bricks/collision" }
 testing-screen = { path = "../bricks/screen" }
 testing-spawner = { path = "../bricks/spawner" }
 testing-weapon = { path = "../bricks/weapon" }
+testing-keys = { path = "../bricks/keys" }
+testing-renderer = { path = "../bricks/renderer" }
+eng-gpu = { path = "../../engine/eng-gpu" }
 
 [dev-dependencies]
 eng-cli = { path = "../../tools/eng-cli" }

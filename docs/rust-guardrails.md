@@ -26,7 +26,15 @@ kernel's macros, in host crates too. The project lints, `unsafe_code` and
 `clippy::disallowed_types` are `forbid`, so source cannot allow them, and the
 project lints also report inside macros from other crates ([D053](wiki/decisions.md#d053)).
 
-The architecture check restricts direct `bevy_ecs` edges to `eng-core`.
+The architecture check restricts direct `bevy_ecs` edges to `eng-core`, and
+restricts direct `wgpu` (and `wgpu-*`) edges to `eng-gpu` and renderer bricks,
+enforcing exact `=X.Y.Z` pins with `default-features = false` in workspace
+`Cargo.toml` ([LLD 06](lld/06-platform.md), [D065](wiki/decisions.md#d065)).
+On Linux hosts without a hardware GPU, headless GPU tests require Mesa's
+software Vulkan driver (`mesa-vulkan-drivers` and `libvulkan1`, with
+`VK_DRIVER_FILES` pointing at the lavapipe ICD manifest when needed); CI
+installs and configures it automatically, and `checks/bootstrap.sh` warns when
+no Vulkan ICD manifest is present.
 The pinned lint toolchain runs Cargo's `-Zpublic-dependency` check with
 `exported_private_dependencies` denied in `eng-core`. If a Bevy type leaks,
 wrap it inside `ecs::adapter` and expose only a Marrow type. Stable builds

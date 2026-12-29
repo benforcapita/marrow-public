@@ -10,16 +10,23 @@ from pathlib import Path
 
 
 TEST_BRICKS = {f"testing-{name}" for name in
-               ("spawner", "weapon", "collision", "screen", "faulty", "checker")}
+               ("spawner", "weapon", "collision", "screen", "faulty", "checker", "keys")}
+# Only the GPU layer and renderer bricks may name wgpu (LLD 06); other crates
+# reaching it would be drawing outside a renderer.
+GPU_CRATES = {"eng-gpu", "testing-renderer"}
 ALLOWED_LOCAL = {
     "eng-core": set(), "eng-brick": {"eng-core"}, "eng-scene": {"eng-core"},
+    "eng-gpu": set(),
     "eng-control": {"eng-core", "eng-brick", "eng-scene"},
     "eng-cli": {"eng-control", "eng-core", "eng-brick", "eng-scene"},
     "testing-environment": {"eng-core"},
     # Test bricks are real bricks: they link through eng-brick, and connect
     # through the kernel, never through each other.
     **{name: {"eng-core", "eng-brick", "testing-environment"} for name in TEST_BRICKS},
-    "testing-suite": {"eng-core", "eng-brick", "eng-scene", "testing-environment", *TEST_BRICKS},
+    # The renderer fixture is the one test brick that receives GPU access.
+    "testing-renderer": {"eng-core", "eng-brick", "eng-gpu"},
+    "testing-suite": {"eng-core", "eng-brick", "eng-scene", "eng-gpu", "testing-environment",
+                      *TEST_BRICKS, "testing-renderer"},
 }
 FORBIDDEN_DIRECT = {
     "eng-cli": {"eng-core", "eng-brick", "eng-scene"},
@@ -42,6 +49,9 @@ def violations(metadata):
             if dep_name in FORBIDDEN_DIRECT.get(name, ()):
                 yield (f"architecture.forbidden_edge: {name} -> {dep_name}: "
                        "route eng-cli through eng-control instead of kernel and engine crates directly")
+            if (dep_name == "wgpu" or dep_name.startswith("wgpu-")) and name not in GPU_CRATES:
+                yield (f"architecture.forbidden_edge: {name} -> {dep_name}: "
+                       "only eng-gpu and renderer bricks may name wgpu (LLD 06)")
         pending = [(root, [name])]
         seen = set()
         while pending:
@@ -185,11 +195,20 @@ def main():
     ecs = root["workspace"]["dependencies"]["bevy_ecs"]
     if not re.fullmatch(r"=\d+\.\d+\.\d+", ecs["version"]) or ecs.get("default-features") is not False:
         errors.append("pin workspace bevy_ecs to =X.Y.Z with default features off (LLD 01a)")
+    wgpu = root["workspace"]["dependencies"].get("wgpu")
+    if (not isinstance(wgpu, dict)
+            or not re.fullmatch(r"=\d+\.\d+\.\d+", wgpu.get("version", ""))
+            or wgpu.get("default-features") is not False):
+        errors.append("pin workspace wgpu to =X.Y.Z with default features off (LLD 06)")
     for package in graph["packages"]:
         if package["id"] in graph["workspace_members"]:
             manifest = tomllib.loads(Path(package["manifest_path"]).read_text())
             if package["name"] == "eng-core" and manifest["dependencies"]["bevy_ecs"].get("workspace") is not True:
                 errors.append("eng-core: inherit the workspace bevy_ecs pin")
+            if package["name"] in GPU_CRATES:
+                wgpu_dep = manifest.get("dependencies", {}).get("wgpu")
+                if not isinstance(wgpu_dep, dict) or wgpu_dep.get("workspace") is not True:
+                    errors.append(f"{package['name']}: inherit the workspace wgpu pin")
             if manifest.get("lints", {}).get("workspace") is not True:
                 errors.append(f"{package['name']}: inherit [lints] workspace = true")
     for error in errors:
