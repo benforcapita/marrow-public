@@ -22,7 +22,7 @@ def graph(*edges, members=("eng-cli", "eng-core")):
         "workspace_members": list(members),
         "packages": [
             {"id": name, "name": name,
-             "source": "registry" if name in ("bevy", "bevy_ecs", "wgpu") else None}
+             "source": "registry" if name in ("bevy", "bevy_ecs", "wgpu", "winit") else None}
             for name in nodes
         ],
         "resolve": {"nodes": [{"id": name, "deps": deps} for name, deps in nodes.items()]},
@@ -43,6 +43,7 @@ class Wiring(unittest.TestCase):
 [workspace.dependencies]
 bevy_ecs = { version = "=0.20.1", default-features = false }
 wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulkan", "wgsl"] }
+winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"] }
 [profile.release]
 overflow-checks = true
 """)
@@ -72,12 +73,48 @@ overflow-checks = true
 [workspace.dependencies]
 bevy_ecs = {{ version = "=0.20.1", default-features = false }}
 {wgpu_line}
+winit = {{ version = "=0.30.13", default-features = false, features = ["rwh_06"] }}
 [profile.release]
 overflow-checks = true
 """)
                 status, diagnostic = self.run_main()
                 self.assertEqual(status, 1)
                 self.assertIn("pin workspace wgpu to =X.Y.Z with default features off", diagnostic)
+
+    def test_winit_workspace_pin_is_enforced(self):
+        for label, winit_line in (
+            ("non-exact version", 'winit = { version = "0.30.13", default-features = false }'),
+            ("default features enabled", 'winit = { version = "=0.30.13" }'),
+        ):
+            with self.subTest(case=label):
+                self.write("Cargo.toml", f"""
+[workspace.dependencies]
+bevy_ecs = {{ version = "=0.20.1", default-features = false }}
+wgpu = {{ version = "=31.0.1", default-features = false, features = ["std", "vulkan", "wgsl"] }}
+{winit_line}
+[profile.release]
+overflow-checks = true
+""")
+                status, diagnostic = self.run_main()
+                self.assertEqual(status, 1)
+                self.assertIn("pin workspace winit to =X.Y.Z with default features off", diagnostic)
+
+    def test_winit_crate_must_inherit_workspace_pin(self):
+        manifest = self.write("engine/eng-platform/Cargo.toml", """
+[package]
+name = "eng-platform"
+[dependencies]
+winit = "=0.30.13"
+[lints]
+workspace = true
+""")
+        metadata = graph(("eng-platform", "winit", None), members=("eng-platform",))
+        for package in metadata["packages"]:
+            if package["name"] == "eng-platform":
+                package["manifest_path"] = str(manifest)
+        status, diagnostic = self.run_main(metadata=metadata)
+        self.assertEqual(status, 1)
+        self.assertIn("inherit the workspace winit pin", diagnostic)
 
     def test_wgpu_crate_must_inherit_workspace_pin(self):
         manifest = self.write("engine/eng-gpu/Cargo.toml", """
@@ -314,6 +351,49 @@ class Boundaries(unittest.TestCase):
             members=("eng-core",),
         )))
         self.assertTrue(any("eng-core -> eng-gpu" in error for error in reverse))
+
+    def test_eng_platform_edges_are_exactly_the_gpu_crate(self):
+        accepted = list(violations(graph(
+            ("eng-platform", "eng-gpu", None),
+            ("eng-platform", "winit", None),
+            members=("eng-platform",),
+        )))
+        self.assertEqual(accepted, [])
+        for forbidden in ("eng-brick", "eng-control", "testing-environment", "testing-renderer"):
+            with self.subTest(forbidden=forbidden):
+                errors = list(violations(graph(
+                    ("eng-platform", forbidden, None),
+                    members=("eng-platform",),
+                )))
+                self.assertTrue(any(f"eng-platform -> {forbidden}" in error for error in errors))
+        for consumer in ("testing-suite",):
+            with self.subTest(consumer=consumer):
+                errors = list(violations(graph(
+                    (consumer, "eng-platform", None),
+                    members=(consumer,),
+                )))
+                self.assertEqual(errors, [])
+        for stranger in ("testing-renderer", "eng-cli", "eng-control"):
+            with self.subTest(stranger=stranger):
+                errors = list(violations(graph(
+                    (stranger, "eng-platform", None),
+                    members=(stranger,),
+                )))
+                self.assertTrue(any(f"{stranger} -> eng-platform" in error for error in errors))
+
+    def test_only_the_platform_layer_names_winit(self):
+        accepted = list(violations(graph(
+            ("eng-platform", "winit", None),
+            members=("eng-platform",),
+        )))
+        self.assertEqual(accepted, [])
+        for beggar in ("eng-gpu", "testing-renderer", "testing-suite", "eng-cli"):
+            with self.subTest(beggar=beggar):
+                errors = list(violations(graph(
+                    (beggar, "winit", None),
+                    members=(beggar,),
+                )))
+                self.assertTrue(any(f"{beggar} -> winit" in error for error in errors))
 
     def test_gpu_access_reaches_renderer_bricks_only(self):
         edges = [

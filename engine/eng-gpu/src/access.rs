@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use crate::GpuError;
-use crate::session::{Inner, recreate_gpu, try_lock_inner};
+use crate::session::{Inner, Target, recreate_gpu, try_lock_inner};
 
 /// Live GPU access, handed once from the host to a renderer brick's
 /// constructor. Copy and fixed: it is a reference to the host-held session,
@@ -20,19 +20,41 @@ impl GpuAccess {
     pub(crate) fn new(inner: &'static Mutex<Inner>) -> Self {
         Self { inner }
     }
+
+    /// The target's current size, or nothing when dormant or closed. Pure
+    /// read: no frame opens and nothing is submitted. `(0, 0)` means suspended.
+    pub fn target_size(&self) -> Option<(u32, u32)> {
+        try_lock_inner(self.inner)
+            .ok()
+            .and_then(|guard| guard.gpu.as_ref().map(|gpu| (gpu.width, gpu.height)))
+    }
+
+    /// Number of frames that actually submitted (and presented when windowed)
+    /// on this session so far. Pure read; used by proofs to verify presentation
+    /// across lifecycle transitions.
+    pub fn presented_frames(&self) -> u64 {
+        try_lock_inner(self.inner)
+            .ok()
+            .map(|guard| guard.presented_frames)
+            .unwrap_or(0)
+    }
 }
 
 /// One open frame. Exists only inside [`GpuAccess::frame`]'s scope. Renderer
-/// bricks issue drawing calls through it; the scope's end submits the work.
+/// bricks issue drawing calls through it; the scope's end submits the work
+/// and presents a windowed frame.
 pub struct Frame<'a> {
     gpu: &'a mut crate::session::Gpu,
     encoder: wgpu::CommandEncoder,
+    surface_texture: Option<wgpu::SurfaceTexture>,
 }
 
 impl GpuAccess {
     /// Opens a frame. The closure never runs when the session is dormant,
-    /// suspended or zero-sized: nothing draws and nothing crashes, returning
-    /// `Ok(false)`. Returns `Ok(true)` when a frame ran and submitted.
+    /// closed, suspended, zero-sized, or when a windowed surface skips
+    /// acquisition: nothing draws and nothing crashes, returning `Ok(false)`.
+    /// Returns `Ok(true)` when a frame ran, submitted, and (when windowed)
+    /// presented.
     ///
     /// If the device was lost since the previous frame, `eng-gpu` recreates it
     /// automatically before invoking `draw` and invalidates stored pipelines
@@ -41,8 +63,9 @@ impl GpuAccess {
     /// `Ok(false)` and leaves the loss flag set so the next frame recovers
     /// silently without failing the runtime.
     ///
-    /// Non-reentrant: calling `frame`, `resize`, `readback`, or `recreate` on
-    /// the same session from inside `draw` returns `platform.reentrant_frame`.
+    /// Non-reentrant: calling `frame`, `resize`, `readback`, `recreate`, or
+    /// `close` on the same session from inside `draw` returns
+    /// `platform.reentrant_frame`.
     ///
     /// Valid usage:
     ///
@@ -86,19 +109,101 @@ impl GpuAccess {
         if gpu.width == 0 || gpu.height == 0 {
             return Ok(false);
         }
+        let surface_texture = if matches!(gpu.target, Target::Windowed { .. }) {
+            match acquire(gpu) {
+                Some(texture) => Some(texture),
+                None => return Ok(false),
+            }
+        } else {
+            None
+        };
         let encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("eng-gpu frame"),
             });
-        let mut frame = Frame { gpu, encoder };
+        let mut frame = Frame {
+            gpu,
+            encoder,
+            surface_texture,
+        };
         draw(&mut frame);
         let commands = frame.encoder.finish();
         frame.gpu.queue.submit([commands]);
         if frame.gpu.lost.load(Ordering::Acquire) {
             return Ok(false);
         }
+        if let Some(texture) = frame.surface_texture.take() {
+            // Note: wgpu's SurfaceTexture::present returns () without reporting
+            // compositor errors, so presented_frames counts present() calls.
+            frame.gpu.queue.present(texture);
+        }
+        guard.presented_frames = guard.presented_frames.saturating_add(1);
         Ok(true)
+    }
+}
+
+/// Configures a surface inside a validation error scope so a concurrent
+/// device or surface loss never panics before the next frame can recover.
+fn configure_surface(
+    device: &wgpu::Device,
+    lost: &std::sync::atomic::AtomicBool,
+    surface: &wgpu::Surface<'_>,
+    config: &wgpu::SurfaceConfiguration,
+) -> bool {
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    surface.configure(device, config);
+    let error = crate::session::block_on(scope.pop());
+    error.is_none() && !lost.load(Ordering::Acquire)
+}
+
+/// Acquires the window's next texture. An outdated surface is reconfigured
+/// once and retried; a lost surface is recreated from the retained window
+/// handle and reconfigured once; occlusion, timeout and validation failures
+/// skip the frame, which is what wgpu prescribes.
+fn acquire(gpu: &mut crate::session::Gpu) -> Option<wgpu::SurfaceTexture> {
+    let Target::Windowed {
+        surface,
+        config,
+        recreate_surface,
+    } = &mut gpu.target
+    else {
+        return None;
+    };
+    match surface.get_current_texture() {
+        wgpu::CurrentSurfaceTexture::Success(texture)
+        | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => Some(texture),
+        wgpu::CurrentSurfaceTexture::Outdated => {
+            if gpu.width == 0 || gpu.height == 0 {
+                return None;
+            }
+            if !configure_surface(&gpu.device, &gpu.lost, surface, config) {
+                return None;
+            }
+            match surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(texture)
+                | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => Some(texture),
+                _ => None,
+            }
+        }
+        wgpu::CurrentSurfaceTexture::Lost => {
+            if gpu.width == 0 || gpu.height == 0 {
+                return None;
+            }
+            let Ok(fresh) = recreate_surface(&gpu.instance) else {
+                return None;
+            };
+            *surface = fresh;
+            if !configure_surface(&gpu.device, &gpu.lost, surface, config) {
+                return None;
+            }
+            match surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(texture)
+                | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => Some(texture),
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 
@@ -125,24 +230,37 @@ impl Frame<'_> {
     /// A fresh view of the target this frame draws into. Owned, so taking a
     /// view never borrows the frame and the encoder stays free to use.
     pub fn target(&self) -> wgpu::TextureView {
-        self.gpu
-            .target
+        self.target_texture()
             .create_view(&wgpu::TextureViewDescriptor::default())
     }
 
-    /// The target texture itself, for direct pixel uploads.
+    /// The target texture itself, for direct pixel uploads. In a windowed
+    /// frame this is the acquired surface texture.
     ///
     /// Ordering warning: `queue.write_texture` executes before this frame's
     /// encoder commands regardless of call order, so a render pass using
     /// `LoadOp::Clear` in the same frame will erase any upload to this texture.
     /// Upload in a separate frame or draw instead.
     pub fn target_texture(&self) -> &wgpu::Texture {
-        &self.gpu.target
+        match &self.surface_texture {
+            Some(texture) => &texture.texture,
+            None => match &self.gpu.target {
+                Target::Offscreen(texture) => texture,
+                Target::Windowed { .. } => unreachable!("a windowed frame always acquires"),
+            },
+        }
     }
 
     /// The target's size in pixels this frame.
     pub fn size(&self) -> (u32, u32) {
         (self.gpu.width, self.gpu.height)
+    }
+
+    /// The target's texel format: fixed `Rgba8Unorm` offscreen, a non-sRGB
+    /// surface format when windowed (matching offscreen color math where the
+    /// surface supports it). Pipelines must be built against this.
+    pub fn format(&self) -> wgpu::TextureFormat {
+        self.gpu.format
     }
 
     /// Looks up a stored render pipeline, creating it the first time. The

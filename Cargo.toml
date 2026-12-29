@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "engine/eng-gpu",
+    "engine/eng-platform",
     "engine/eng-scene",
     "kernel/eng-brick",
     "kernel/eng-core",
@@ -19,6 +20,13 @@ bevy_ecs = { version = "=0.20.1", default-features = false, features = ["std"] }
 # MSRV 1.87 is below the pinned toolchain 1.97.1. Minimized to native backends
 # (Vulkan, Metal, DX12) and WGSL; CI runs Vulkan on Mesa's lavapipe driver.
 wgpu = { version = "=31.0.1", default-features = false, features = ["std", "dx12", "metal", "vulkan", "wgsl"] }
+# 0.30.13 (2026-03-02): newest stable past the 7-day bar at implementation
+# (the 0.31 line is still beta). Default features off: rwh_06 matches wgpu 31's
+# raw-window-handle version; x11 is the xvfb proof's display backend on CI and
+# wayland + wayland-dlopen covers Linux desktops without requiring libwayland-dev
+# at build time. wayland-csd-adwaita is omitted intentionally to keep the
+# dependency tree minimal (compositors that need CSD can opt in later).
+winit = { version = "=0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 
 [workspace.package]
 edition = "2024"

@@ -25,14 +25,15 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
-      # Install Mesa's software Vulkan driver (lavapipe) and pin VK_DRIVER_FILES
-      # to its manifest so GPU tests run on a runner with no hardware GPU.
-      # Resolve the filename from the package because Ubuntu 24.04 updates
-      # renamed lvp_icd.x86_64.json to lvp_icd.json.
-      - name: Install lavapipe Vulkan driver
+      # Install Mesa's software Vulkan driver (lavapipe), pin VK_DRIVER_FILES
+      # to its manifest so GPU tests run on a runner with no hardware GPU,
+      # and install xvfb plus libxkbcommon-x11-0 for winit's X11 backend in the
+      # windowed proof. Resolve the filename from the package because Ubuntu
+      # 24.04 updates renamed lvp_icd.x86_64.json to lvp_icd.json.
+      - name: Install lavapipe Vulkan driver and xvfb
         run: |
           sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 xvfb libxkbcommon-x11-0
           dpkg-query -W -f='mesa-vulkan-drivers=${Version}\n' mesa-vulkan-drivers
           icd=$(dpkg -L mesa-vulkan-drivers | grep -E '/lvp_icd(\.[^/]+)?\.json$' | head -n 1 || true)
           test -n "$icd" && test -f "$icd" || {
@@ -58,3 +59,9 @@ jobs:
           key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - run: bash checks/bootstrap.sh
       - run: bash checks/verify.sh
+      # The windowed proof needs a main-thread display: the suite binary,
+      # never cargo test's worker threads, under a virtual one. The software
+      # adapter keeps it deterministic on a GPU-less runner; the second run
+      # proves ENG_GPU_ADAPTER=none fails closed with platform.no_adapter.
+      - run: xvfb-run --auto-servernum bash -c 'source checks/env.sh && ENG_WINDOWED_PROOF=1 ENG_GPU_ADAPTER=software cargo run -p testing-suite'
+      - run: xvfb-run --auto-servernum bash -c 'source checks/env.sh && ENG_WINDOWED_PROOF=1 ENG_GPU_ADAPTER=none cargo run -p testing-suite'

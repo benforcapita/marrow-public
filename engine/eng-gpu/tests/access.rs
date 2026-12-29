@@ -190,6 +190,52 @@ fn resizing_a_dormant_session_is_a_no_op() -> Result<(), GpuError> {
 }
 
 #[test]
+fn the_host_can_read_the_target_size_without_opening_a_frame() -> Result<(), String> {
+    let session = match Session::create(
+        &Mode::Offscreen {
+            width: 64,
+            height: 36,
+        },
+        AdapterOverride::Auto,
+    ) {
+        Ok(session) => session,
+        Err(error) => return Err(format!("no adapter available: {error:?}")),
+    };
+    let access = session.access();
+    if access.target_size() != Some((64, 36)) {
+        return Err(format!("size was {:?}", access.target_size()));
+    }
+    session
+        .resize(32, 18)
+        .map_err(|error| format!("resize failed: {error:?}"))?;
+    if access.target_size() != Some((32, 18)) {
+        return Err(format!(
+            "after resize the size was {:?}",
+            access.target_size()
+        ));
+    }
+    session
+        .resize(0, 0)
+        .map_err(|error| format!("suspend resize failed: {error:?}"))?;
+    if access.target_size() != Some((0, 0)) {
+        return Err(format!("suspended size was {:?}", access.target_size()));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_dormant_session_has_no_target_size() -> Result<(), String> {
+    let session = match Session::create(&Mode::Dormant, AdapterOverride::None) {
+        Ok(session) => session,
+        Err(error) => return Err(format!("dormant creation failed: {error:?}")),
+    };
+    if session.access().target_size().is_some() {
+        return Err("a dormant session reported a target size".into());
+    }
+    Ok(())
+}
+
+#[test]
 fn recreate_on_a_healthy_device_invalidates_pipelines_and_rebuilds_them() -> Result<(), GpuError> {
     let session = Session::create(&OFFSCREEN, AdapterOverride::Auto)?;
     let access = session.access();

@@ -86,3 +86,19 @@ fn an_oversize_target_is_rejected_on_create_and_resize() -> Result<(), GpuError>
     }
     Ok(())
 }
+
+#[test]
+fn close_releases_gpu_state_and_subsequent_frames_are_noops() -> Result<(), GpuError> {
+    let session = Session::create(&OFFSCREEN, AdapterOverride::Auto)?;
+    let access = session.access();
+    assert_eq!(access.target_size(), Some((64, 36)));
+    session.close()?;
+    assert_eq!(access.target_size(), None);
+    let mut ran = false;
+    let drawn = access.frame(|_| {
+        ran = true;
+    })?;
+    assert!(!drawn);
+    assert!(!ran);
+    Ok(())
+}

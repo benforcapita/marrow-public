@@ -15,15 +15,15 @@ injection, preserving the runtime-mediated GPU handoff.
 | Part | State |
 | --- | --- |
 | [Open decisions for Ben](#open-decisions-for-ben) | Settled — Q1=B ([D065](../wiki/decisions.md#d065)) |
-| [Boundary and scope](#boundary-and-scope) | Approved |
-| [Run modes](#run-modes) | Approved |
-| [Window lifecycle and pacing](#window-lifecycle-and-pacing) | Approved |
-| [The runtime-mediated GPU handoff](#the-runtime-mediated-gpu-handoff) | Approved |
-| [Raw input capture](#raw-input-capture) | Approved |
+| [Boundary and scope](#boundary-and-scope) | Implemented |
+| [Run modes](#run-modes) | Implemented |
+| [Window lifecycle and pacing](#window-lifecycle-and-pacing) | Implemented |
+| [The runtime-mediated GPU handoff](#the-runtime-mediated-gpu-handoff) | Implemented |
+| [Raw input capture](#raw-input-capture) | Implemented |
 | [Audio device boundary](#audio-device-boundary-define-only) | Approved — define only |
-| [Software adapter and unsupported-host diagnostics](#software-adapter-and-unsupported-host-diagnostics) | Approved |
-| [Failure cases and diagnostic codes](#failure-cases-and-diagnostic-codes) | Approved |
-| [Proof](#proof) | Approved |
+| [Software adapter and unsupported-host diagnostics](#software-adapter-and-unsupported-host-diagnostics) | Implemented |
+| [Failure cases and diagnostic codes](#failure-cases-and-diagnostic-codes) | Implemented |
+| [Proof](#proof) | Implemented — proofs committed in the testing suite |
 
 ## Open decisions for Ben
 
@@ -74,7 +74,7 @@ binary size are recorded in the PR per LLD 00's verification section.
 
 Architecture rules (`checks/architecture.py`):
 
-- `ALLOWED_LOCAL["eng-platform"] = {"eng-core", "eng-gpu"}`.
+- `ALLOWED_LOCAL["eng-platform"] = {"eng-gpu"}`.
 - `ALLOWED_LOCAL["eng-gpu"] = {}`: the GPU layer is kernel-free.
 - `testing-suite` gains edges to `eng-platform` and `eng-gpu`; the new
   `testing-renderer` fixture brick gets its own `ALLOWED_LOCAL` entry including
@@ -111,8 +111,10 @@ changes hands:
   ticks through `run_with_input` and draws once per redraw request.
 - Focus and resize reconfigure the surface. Zero-size and minimized windows
   suspend presentation: frame scopes become no-ops and nothing crashes.
-- A close request finishes the in-flight tick, drops surface and window, emits
-  the final JSON run report and exits 0.
+- A close request finishes the in-flight tick, drops the surface and window
+  (`Session::close()` releases the GPU surface, window handle, device and
+  pipelines while the leaked mutex cell stays safe as dormant), emits the
+  final JSON run report and exits 0.
 - A failed runtime stops the loop the way headless failure stops a run: the
   first error wins and there is no resume.
 
@@ -205,10 +207,15 @@ One stable namespace, `platform.*`:
 - `platform.invalid_target` — an offscreen target smaller than 1x1 or larger
   than the device's `max_texture_dimension_2d` limit was requested.
 - `platform.reentrant_frame` — a GPU session operation (`frame`, `resize`,
-  `readback`, or `recreate`) was called from inside an active `GpuAccess::frame`
-  closure.
+  `readback`, `recreate`, or `close`) was called from inside an active
+  `GpuAccess::frame` closure.
 - `platform.invalid_adapter_override` — `ENG_GPU_ADAPTER` was neither `auto`,
-  `software` nor `none`. Raised by the host crate that parses the variable.
+  `software` nor `none` (or was not valid UTF-8). Raised by the host crate
+  that parses the variable.
+- `platform.run_failed` — the event loop exited without closing cleanly, or a
+  caller hook chose this code (caller hooks `compose`, `turn`, and `draw`
+  return a structured `PlatformError` and preserve their underlying code, such
+  as `platform.device_lost`).
 - `platform.unsupported_host` — the host cannot support the requested mode.
 
 ## Proof
@@ -234,9 +241,13 @@ Committed in the testing suite and run in CI — in the build, not a spike:
 4. **Device-loss recovery.** Forced session recreation mid-run; the next frame
    is byte-identical to the pre-loss frame.
 5. **Windowed lifecycle on a windowed host.** Open, resize, zero-size
-   suspension, close-request clean shutdown, final JSON report, exit 0. Linux
-   CI runs it under xvfb with scripted injection; real keyboard capture is
-   verified locally on macOS.
+   suspension, re-show, close-request clean shutdown, final JSON report, exit 0.
+   Gated by `ENG_WINDOWED_PROOF=1` (unset or `0` skips cleanly); Linux CI runs
+   it under `xvfb-run` (requiring `xvfb` and `libxkbcommon-x11-0` for winit's
+   X11 backend) with `ENG_GPU_ADAPTER=software` for the lifecycle proof and
+   `ENG_GPU_ADAPTER=none` to verify `platform.no_adapter` fail-closed behavior.
+   Real keyboard capture is verified on macOS (pending manual pass or Ben's
+   sign-off).
 6. **Input capture as data.** Scripted input translates into the documented
    raw types exactly.
 

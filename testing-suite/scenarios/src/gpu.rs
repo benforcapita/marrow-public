@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use eng_brick::{GameManifest, LinkedGame, LinkedRuntime, link};
 use eng_core::{FrameCount, InspectValue, Me, SystemError};
-use eng_gpu::{AdapterOverride, Mode, Session};
+use eng_gpu::{AdapterOverride, GpuAccess, Mode, Session};
 use testing_keys::{self as keys, Key};
 use testing_renderer::{self as renderer, Paint, Refresh};
 
@@ -86,19 +86,23 @@ fn define(game: &mut LinkedGame) {
     });
 }
 
-/// Composes the handoff exactly as a runner would: create the session, pass
-/// the access into the renderer constructor, link, initialize.
-fn gpu_game(mode: &Mode, adapter: AdapterOverride) -> Result<(LinkedRuntime, Session), String> {
-    let session = Session::create(mode, adapter).map_err(text)?;
-    let access = session.access();
+/// Composes the handoff exactly as a runner would: the access goes into the
+/// renderer's constructor, then link, define, initialize.
+pub fn compose_game(access: &GpuAccess) -> Result<LinkedRuntime, String> {
     let bricks = vec![
         keys::brick().map_err(text)?,
-        renderer::brick(&access).map_err(text)?,
+        renderer::brick(access).map_err(text)?,
     ];
     let manifest = GameManifest::parse("game.toml", GPU_GAME).map_err(text)?;
     let mut linked = link(&manifest, &bricks).map_err(text)?;
     define(&mut linked);
-    let runtime = linked.initialize().map_err(text)?;
+    linked.initialize().map_err(text)
+}
+
+/// Creates a session for `mode` and composes the fixture game on it.
+fn gpu_game(mode: &Mode, adapter: AdapterOverride) -> Result<(LinkedRuntime, Session), String> {
+    let session = Session::create(mode, adapter).map_err(text)?;
+    let runtime = compose_game(&session.access())?;
     Ok((runtime, session))
 }
 
@@ -252,4 +256,392 @@ pub fn the_frame_survives_device_loss() -> Verdict {
         return Err("the frame changed across device loss".into());
     }
     Ok(())
+}
+
+/// What the windowed probe observed, shared by the harness hooks. Harness
+/// plumbing, not brick state: bricks still hold nothing.
+#[derive(Default)]
+struct WindowProbe {
+    turns_with_ticks: u64,
+    draws: u64,
+    presented: u64,
+    sizes_presented: Vec<(u32, u32)>,
+    suspended_turns: u64,
+    saw_suspended: bool,
+    presented_at_suspend: Option<u64>,
+    presented_during_suspension: u64,
+    presented_after_reshow: u64,
+}
+
+/// Whether the windowed proof is enabled in this process (`ENG_WINDOWED_PROOF=1`).
+pub fn windowed_proof_enabled() -> bool {
+    matches!(
+        std::env::var("ENG_WINDOWED_PROOF").ok().as_deref(),
+        Some("1" | "true")
+    )
+}
+
+/// Translates a kernel [`eng_core::RuntimeError`] into a structured
+/// [`eng_platform::error::PlatformError`], preserving the inner `cause`'s code
+/// and hint (for example `platform.device_lost` from a failing draw system)
+/// rather than flattening it to `runtime.system_failed`.
+pub fn runtime_error_to_platform(
+    error: eng_core::RuntimeError,
+) -> eng_platform::error::PlatformError {
+    if let Some(cause) = error.cause {
+        eng_platform::error::PlatformError::new(cause.code, cause.message, cause.hint)
+    } else {
+        eng_platform::error::PlatformError::new(error.code, error.message, error.hint)
+    }
+}
+
+/// The windowed proof: a real window, scripted resize, zero-size suspension
+/// and re-show, scripted key presses that move the marker, a scripted clean
+/// close and a final JSON report. Runs only when `ENG_WINDOWED_PROOF` is `1`
+/// or `true` — CI sets `ENG_WINDOWED_PROOF=1` under xvfb — and skips cleanly
+/// otherwise (including `ENG_WINDOWED_PROOF=0`). When `ENG_GPU_ADAPTER=none`,
+/// proves the windowed path fails closed with `platform.no_adapter`.
+pub fn windowed_lifecycle() -> Verdict {
+    if !windowed_proof_enabled() {
+        return Ok(());
+    }
+    use eng_platform::error::PlatformError;
+    use eng_platform::input::{RawInput, RawKey, RawKeyCode};
+    use eng_platform::windowed::{PilotCommand, WindowedHooks, run_windowed};
+    use std::sync::{Arc, Mutex};
+
+    let hook_error = |message: String| {
+        PlatformError::new(
+            "platform.run_failed",
+            message,
+            "Fix the failing runtime step in the windowed proof.",
+        )
+    };
+    let runtime_error = runtime_error_to_platform;
+
+    if std::env::var("ENG_GPU_ADAPTER").ok().as_deref() == Some("none") {
+        let result = run_windowed(
+            "marrow windowed missing-adapter proof",
+            640,
+            360,
+            WindowedHooks::new(
+                move |access| compose_game(access).map_err(hook_error),
+                |_, _, _| Ok(()),
+                |_| Ok(()),
+                |_| String::new(),
+                |_| vec![PilotCommand::Close],
+            ),
+        );
+        return match result {
+            Ok(report) => Err(format!(
+                "windowed run succeeded with ENG_GPU_ADAPTER=none: {report}"
+            )),
+            Err(error) if error.code == "platform.no_adapter" => Ok(()),
+            Err(error) => Err(format!(
+                "expected platform.no_adapter under ENG_GPU_ADAPTER=none, got {}: {}",
+                error.code, error.message
+            )),
+        };
+    }
+
+    let probe = Arc::new(Mutex::new(WindowProbe::default()));
+    let access_slot: Arc<Mutex<Option<GpuAccess>>> = Arc::new(Mutex::new(None));
+
+    let compose = {
+        let access_slot = Arc::clone(&access_slot);
+        move |access: &GpuAccess| {
+            *access_slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(*access);
+            compose_game(access).map_err(hook_error)
+        }
+    };
+    let turn = {
+        let probe = Arc::clone(&probe);
+        let access_slot = Arc::clone(&access_slot);
+        move |runtime: &mut LinkedRuntime, ticks: u32, inputs: &[RawInput]| {
+            {
+                let mut probe = probe.lock().unwrap_or_else(|p| p.into_inner());
+                probe.turns_with_ticks += 1;
+                let access = *access_slot.lock().unwrap_or_else(|p| p.into_inner());
+                let size = access.and_then(|access| access.target_size());
+                let presented_now = access.map_or(0, |a| a.presented_frames());
+                if size == Some((0, 0)) {
+                    if !probe.saw_suspended {
+                        probe.presented_at_suspend = Some(presented_now);
+                    }
+                    probe.suspended_turns += 1;
+                    probe.saw_suspended = true;
+                    if let Some(start) = probe.presented_at_suspend
+                        && presented_now > start
+                    {
+                        probe.presented_during_suspension += presented_now - start;
+                    }
+                }
+            }
+            // Drained inputs land on the first due tick of the batch, once.
+            let mut unspent = Some(inputs);
+            runtime
+                .run_with_input(FrameCount(u64::from(ticks)), |_, input| {
+                    let Some(batch) = unspent.take() else {
+                        return;
+                    };
+                    for raw in batch {
+                        let RawInput::Key(key) = raw else {
+                            continue;
+                        };
+                        let code = match key.code {
+                            RawKeyCode::ArrowLeft => 0,
+                            RawKeyCode::ArrowRight => 1,
+                            RawKeyCode::ArrowUp => 2,
+                            RawKeyCode::ArrowDown => 3,
+                            _ => continue,
+                        };
+                        input.send(Key {
+                            code,
+                            pressed: key.pressed,
+                        });
+                    }
+                })
+                .map_err(runtime_error)
+                .map(drop)
+        }
+    };
+    let draw = {
+        let probe = Arc::clone(&probe);
+        let access_slot = Arc::clone(&access_slot);
+        move |runtime: &mut LinkedRuntime| {
+            let access = *access_slot.lock().unwrap_or_else(|p| p.into_inner());
+            let before = access.map_or(0, |a| a.presented_frames());
+            runtime.draw().map_err(runtime_error)?;
+            let after = access.map_or(0, |a| a.presented_frames());
+            let mut probe = probe.lock().unwrap_or_else(|p| p.into_inner());
+            probe.draws += 1;
+            if after > before {
+                probe.presented += after - before;
+                if let Some(size) = access.and_then(|a| a.target_size()) {
+                    probe.sizes_presented.push(size);
+                    if probe.saw_suspended && size == (640, 360) {
+                        probe.presented_after_reshow += after - before;
+                    }
+                }
+            }
+            Ok(())
+        }
+    };
+    let close = {
+        let probe = Arc::clone(&probe);
+        move |runtime: &LinkedRuntime| {
+            let marker = runtime
+                .inspect()
+                .ok()
+                .and_then(|snapshots| {
+                    snapshots
+                        .into_iter()
+                        .find(|snapshot| snapshot.kind == "fixture")
+                })
+                .and_then(|fixture| match fixture.values.get("x") {
+                    Some(InspectValue::I64(x)) => Some(*x),
+                    _ => None,
+                });
+            let probe = probe.lock().unwrap_or_else(|p| p.into_inner());
+            let sizes = probe
+                .sizes_presented
+                .iter()
+                .map(|(w, h)| format!("[{w},{h}]"))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(
+                "{{\"turns\":{},\"draws\":{},\"presented\":{},\"presented_after_reshow\":{},\"sizes_presented\":[{}],\"suspended_turns\":{},\"marker_x\":{}}}",
+                probe.turns_with_ticks,
+                probe.draws,
+                probe.presented,
+                probe.presented_after_reshow,
+                sizes,
+                probe.suspended_turns,
+                marker.map_or_else(|| "null".into(), |x| x.to_string()),
+            )
+        }
+    };
+    let mut stage = 0u32;
+    let pilot = move |frames: u64| {
+        // Scripted in frames (fixed ticks), so host event clustering can
+        // never squeeze a stage out of existence.
+        let command = match stage {
+            // Real resize through the window manager.
+            0 if frames >= 10 => PilotCommand::Resize {
+                width: 320,
+                height: 180,
+            },
+            // Zero-size suspension and re-show, scripted at the host-fact
+            // boundary: X11 cannot produce a literal zero-size window event.
+            1 if frames >= 20 => PilotCommand::HostResize {
+                width: 0,
+                height: 0,
+            },
+            2 if frames >= 30 => PilotCommand::HostResize {
+                width: 640,
+                height: 360,
+            },
+            3 if frames >= 40 => PilotCommand::Input(RawInput::Key(RawKey {
+                code: RawKeyCode::ArrowRight,
+                pressed: true,
+            })),
+            4 if frames >= 41 => PilotCommand::Input(RawInput::Key(RawKey {
+                code: RawKeyCode::ArrowRight,
+                pressed: false,
+            })),
+            5 if frames >= 60 => PilotCommand::Close,
+            _ => return vec![],
+        };
+        stage += 1;
+        vec![command]
+    };
+
+    let report = run_windowed(
+        "marrow windowed proof",
+        640,
+        360,
+        WindowedHooks::new(compose, turn, draw, close, pilot),
+    )
+    .map_err(text)?;
+    println!("{report}");
+
+    let probe = probe.lock().unwrap_or_else(|p| p.into_inner());
+    if probe.presented == 0 {
+        return Err("no frame was ever presented".into());
+    }
+    if !probe.sizes_presented.contains(&(640, 360)) {
+        return Err("no frame was presented at the opening size 640x360".into());
+    }
+    if !probe.sizes_presented.contains(&(320, 180)) {
+        return Err("the scripted resize to 320x180 never reached a presented frame".into());
+    }
+    if probe.suspended_turns == 0 {
+        return Err("zero-size suspension never arrived from the host".into());
+    }
+    if probe.presented_during_suspension != 0 {
+        return Err(format!(
+            "presented {} frame(s) during zero-size suspension",
+            probe.presented_during_suspension
+        ));
+    }
+    if probe.presented_after_reshow == 0 {
+        return Err("no 640x360 frame was presented after re-show from suspension".into());
+    }
+    if !report.ends_with("\"marker_x\":2}") {
+        return Err(format!(
+            "the scripted key press did not move the marker: {report}"
+        ));
+    }
+    if let Some(access) = *access_slot.lock().unwrap_or_else(|p| p.into_inner())
+        && access.target_size().is_some()
+    {
+        return Err("session GPU state was not released on clean close".into());
+    }
+
+    // Verify the failure path releases the GPU session cleanly in a fresh
+    // process (winit only allows one EventLoop per process).
+    if let Ok(exe) = std::env::current_exe()
+        && exe.file_stem().and_then(|s| s.to_str()) == Some("testing-suite")
+    {
+        let output = std::process::Command::new(exe)
+            .arg("--windowed-fail-check")
+            .output()
+            .map_err(text)?;
+        if !output.status.success() {
+            return Err(format!(
+                "windowed failure-cleanup check failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Runs a windowed session whose `turn` hook fails mid-run with
+/// `platform.device_lost` and verifies that `run_windowed` propagates that
+/// exact error code and releases the GPU session before returning.
+pub fn windowed_failure_releases_session() -> Verdict {
+    use eng_platform::error::PlatformError;
+    use eng_platform::windowed::{WindowedHooks, run_windowed};
+    use std::sync::{Arc, Mutex};
+
+    let hook_error = |message: String| {
+        PlatformError::new(
+            "platform.run_failed",
+            message,
+            "Fix the failing runtime step in the windowed proof.",
+        )
+    };
+    let failed_access: Arc<Mutex<Option<GpuAccess>>> = Arc::new(Mutex::new(None));
+    let failed_compose = {
+        let failed_access = Arc::clone(&failed_access);
+        move |access: &GpuAccess| {
+            *failed_access.lock().unwrap_or_else(|p| p.into_inner()) = Some(*access);
+            compose_game(access).map_err(hook_error)
+        }
+    };
+    let failed_run = run_windowed(
+        "marrow windowed failure-cleanup proof",
+        320,
+        180,
+        WindowedHooks::new(
+            failed_compose,
+            |_, _, _| {
+                Err(PlatformError::new(
+                    "platform.device_lost",
+                    "simulated unrecoverable hook failure",
+                    "Restart the run.",
+                ))
+            },
+            |_| Ok(()),
+            |_| String::new(),
+            |_| vec![],
+        ),
+    );
+    match failed_run {
+        Err(error) if error.code == "platform.device_lost" => {}
+        other => {
+            return Err(format!(
+                "expected platform.device_lost from failing hook, got {other:?}"
+            ));
+        }
+    }
+    if let Some(access) = *failed_access.lock().unwrap_or_else(|p| p.into_inner())
+        && access.target_size().is_some()
+    {
+        return Err("session GPU state was not released on mid-run hook failure".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_error_preserves_inner_cause_code_and_hint() -> Result<(), String> {
+        let mut builder = eng_core::RuntimeBuilder::new();
+        builder.import("failing", |brick| {
+            brick.draw("fail", |_: eng_core::Tick| {
+                Err(SystemError::new(
+                    "platform.device_lost",
+                    "unrecoverable GPU loss",
+                    "Restart the run; the graphics device could not be recovered.",
+                ))
+            });
+        });
+        let mut runtime = builder.initialize().map_err(text)?;
+        let _ = runtime.run(FrameCount(1));
+        let Err(err) = runtime.draw() else {
+            return Err("draw unexpectedly succeeded".into());
+        };
+        assert_eq!(err.code, "runtime.system_failed");
+        let mapped = runtime_error_to_platform(err);
+        assert_eq!(mapped.code, "platform.device_lost");
+        assert_eq!(
+            mapped.hint,
+            "Restart the run; the graphics device could not be recovered."
+        );
+        Ok(())
+    }
 }

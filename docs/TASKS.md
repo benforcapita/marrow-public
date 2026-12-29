@@ -9,7 +9,7 @@ not claims about what works today.
 
 ## Where we left off
 
-**27 December 2026: step 05 is implemented across a 2-PR stack. `eng-scene` loads, checks and saves text scenes and prefabs, and `eng check` validates them.**
+**28 December 2026: step 06 is implemented across a 2-PR stack (`platform/06-pr1` for `eng-gpu` and offscreen proofs; `platform/06-pr2` for `eng-platform` and the windowed lifecycle proof), awaiting Ben's approval.**
 Update this section whenever work stops. The [trace](wiki/traceability.md#17-scenes-prefabs-and-reflection-design) has the reasoning and evidence.
 
 | Part | State |
@@ -21,7 +21,7 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#17-sce
 | Scenes (step 05) | Built ([D058](wiki/decisions.md#d058)): `TypeRegistry`, `.scene.json` and `.prefab.json` files, nested prefabs with overrides, all-or-nothing startup spawning, saving, JSON Schema export, `start_scene` in `game.toml`, and scene checks in `eng check` |
 | Production bricks | Seven manifest-only planned MVP bricks (`render-retro`, `input`, `audio`, `collision`, `hud`, `tween`, `debug`); individual brick implementations start in steps 07–11 ([D033](wiki/decisions.md#d033), [D057](wiki/decisions.md#d057)) |
 | [Testing suite](wiki/kernel.md#the-testing-suite) | Eight test bricks (including `testing-keys` and `testing-renderer`), four kinds of entity, six kernel scenarios, four offscreen GPU proofs, four-adapter control parity suite, and cross-adapter graph parity suite, all passing. Run `cargo run -p testing-suite` |
-| Platform & GPU (step 06) | In progress: PR 1 (`platform/06-pr1`) implements `eng-gpu`, `testing-keys`, `testing-renderer`, and the four offscreen GPU proofs; PR 2 (`platform/06-pr2`) adds `eng-platform` and the windowed lifecycle proof. |
+| Platform & GPU (step 06) | In review (awaiting Ben's approval): PR 1 (`platform/06-pr1`) implements `eng-gpu`, `testing-keys`, `testing-renderer`, and the four offscreen GPU proofs; PR 2 (`platform/06-pr2`) adds `eng-platform` and the windowed lifecycle proof. |
 | Steps 07 to 15 | Not started. |
 
 **Pick up here:**
@@ -105,8 +105,8 @@ Needs: 01, 02.
 
 Needs: 01.
 
-- [ ] Define `eng-platform` window, device, input and audio lifecycles. Keep drawing in the renderer brick.
-- [ ] Verify window creation and offscreen readback without a display, including a software adapter on Linux CI.
+- [x] Define `eng-platform` window, device, input and audio lifecycles. Keep drawing in the renderer brick.
+- [x] Verify window creation and offscreen readback without a display, including a software adapter on Linux CI.
 
 ### 07. [`render-retro`](lld/07-render-retro.md)
 

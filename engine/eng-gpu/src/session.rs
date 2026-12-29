@@ -1,7 +1,9 @@
 //! Session creation and custody. A session is created once per run mode by
 //! the host and lives for the process; the access handle renderer bricks
 //! capture borrows the leaked inner state, the way the testing environment
-//! shares its log.
+//! shares its log. Calling [`Session::close`] releases the GPU objects
+//! (surface, window handle, device, pipelines) cleanly while keeping the
+//! leaked mutex cell safe to observe as dormant.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,7 +22,7 @@ pub enum Mode {
 }
 
 /// Overrides adapter selection. The host reads `ENG_GPU_ADAPTER` and passes
-/// the parsed value here; parsing lands with the host crate that consumes it.
+/// the parsed value here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdapterOverride {
     /// Hardware preferred, software fallback allowed.
@@ -31,10 +33,30 @@ pub enum AdapterOverride {
     None,
 }
 
+pub(crate) type SurfaceFactory = Box<
+    dyn Fn(&wgpu::Instance) -> Result<wgpu::Surface<'static>, wgpu::CreateSurfaceError>
+        + Send
+        + Sync,
+>;
+
+/// What a frame draws into: a texture the host owns, or the surface of a
+/// window the host owns. The texture is rebuilt on resize; the surface is
+/// reconfigured in place, or recreated from `recreate_surface` if lost.
+pub(crate) enum Target {
+    Offscreen(wgpu::Texture),
+    Windowed {
+        surface: wgpu::Surface<'static>,
+        config: wgpu::SurfaceConfiguration,
+        recreate_surface: SurfaceFactory,
+    },
+}
+
 pub(crate) struct Gpu {
+    pub(crate) instance: wgpu::Instance,
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
-    pub(crate) target: wgpu::Texture,
+    pub(crate) target: Target,
+    pub(crate) format: wgpu::TextureFormat,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) software: bool,
@@ -45,6 +67,7 @@ pub(crate) struct Gpu {
 pub(crate) struct Inner {
     pub(crate) gpu: Option<Gpu>,
     pub(crate) adapter: AdapterOverride,
+    pub(crate) presented_frames: u64,
 }
 
 /// The host-held GPU session. Custody of device objects lives here; renderer
@@ -70,8 +93,86 @@ impl Session {
                 Some(open_gpu(adapter, *width, *height)?)
             }
         };
-        let inner = Box::leak(Box::new(Mutex::new(Inner { gpu, adapter })));
+        let inner = Box::leak(Box::new(Mutex::new(Inner {
+            gpu,
+            adapter,
+            presented_frames: 0,
+        })));
         Ok(Self { inner })
+    }
+
+    /// Creates a session whose target is a window's surface. The host owns
+    /// the window and passes it as an `Arc` so the surface outlives the
+    /// event loop's borrowing rules. Zero size is rejected: a hidden window
+    /// starts at 1x1 and resizes down, never the other way.
+    pub fn create_windowed<W>(
+        window: Arc<W>,
+        width: u32,
+        height: u32,
+        adapter: AdapterOverride,
+    ) -> Result<Self, GpuError>
+    where
+        Arc<W>: Into<wgpu::SurfaceTarget<'static>>,
+        W: Send + Sync + 'static,
+    {
+        if width == 0 || height == 0 {
+            return Err(GpuError::new(
+                "platform.invalid_target",
+                format!("A windowed target must open at least 1x1, not {width}x{height}."),
+                "Open the window with a positive size; resize down later.",
+            ));
+        }
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let surface = instance
+            .create_surface(Arc::clone(&window))
+            .map_err(|error| {
+                GpuError::new(
+                    "platform.window_failed",
+                    format!("The window cannot provide a drawing surface: {error}."),
+                    "Create the window on the main thread before opening the session.",
+                )
+            })?;
+        let recreate_surface: SurfaceFactory =
+            Box::new(move |inst| inst.create_surface(Arc::clone(&window)));
+        let (selected, device, queue, software, lost) =
+            open_device(&instance, adapter, Some(&surface))?;
+        let limit = device.limits().max_texture_dimension_2d;
+        let width = width.min(limit);
+        let height = height.min(limit);
+        let config = surface_config(&surface, &selected, width, height)?;
+        surface.configure(&device, &config);
+        let format = config.format;
+        let gpu = Gpu {
+            instance,
+            device,
+            queue,
+            target: Target::Windowed {
+                surface,
+                config,
+                recreate_surface,
+            },
+            format,
+            width,
+            height,
+            software,
+            lost,
+            pipelines: BTreeMap::new(),
+        };
+        let inner = Box::leak(Box::new(Mutex::new(Inner {
+            gpu: Some(gpu),
+            adapter,
+            presented_frames: 0,
+        })));
+        Ok(Self { inner })
+    }
+
+    /// Releases the GPU objects (surface, window handle, device, pipelines)
+    /// cleanly on shutdown. Subsequent frames through any captured `GpuAccess`
+    /// behave as dormant no-ops.
+    pub fn close(&self) -> Result<(), GpuError> {
+        let mut inner = try_lock_inner(self.inner)?;
+        inner.gpu = None;
+        Ok(())
     }
 
     /// Whether the session's adapter is a software implementation.
@@ -81,7 +182,7 @@ impl Session {
     }
 
     /// Maximum 2D texture dimension supported by the active device, or `None`
-    /// when the session is dormant.
+    /// when the session is dormant or closed.
     pub fn texture_dimension_limit(&self) -> Result<Option<u32>, GpuError> {
         let inner = try_lock_inner(self.inner)?;
         Ok(inner
@@ -97,16 +198,30 @@ impl Session {
     }
 
     /// Changes the target size. Zero width or height suspends drawing:
-    /// frames open as no-ops until a positive size returns. A dormant
-    /// session records nothing. Positive sizes above the device's 2D texture
-    /// limit fail with `platform.invalid_target` and leave the current target
-    /// unchanged.
+    /// frames open as no-ops until a positive size returns, and a windowed
+    /// surface is never configured to zero, which wgpu forbids. A dormant or
+    /// closed session records nothing. Positive sizes above the device's 2D
+    /// texture limit fail with `platform.invalid_target` and leave the current
+    /// target unchanged.
     pub fn resize(&self, width: u32, height: u32) -> Result<(), GpuError> {
         let mut inner = try_lock_inner(self.inner)?;
         if let Some(gpu) = inner.gpu.as_mut() {
             if width > 0 && height > 0 {
                 validate_target_size(&gpu.device, width, height)?;
-                gpu.target = target_texture(&gpu.device, width, height);
+                match &mut gpu.target {
+                    Target::Offscreen(_) => {
+                        gpu.target = Target::Offscreen(target_texture(&gpu.device, width, height));
+                    }
+                    Target::Windowed {
+                        surface, config, ..
+                    } => {
+                        config.width = width;
+                        config.height = height;
+                        // No frame can be open here: the host resizes strictly
+                        // between frames, so no surface texture is alive.
+                        surface.configure(&gpu.device, config);
+                    }
+                }
             }
             gpu.width = width;
             gpu.height = height;
@@ -142,6 +257,14 @@ impl Session {
                 "The target is suspended at zero size; there is nothing to read.",
             ));
         }
+        let target = match &gpu.target {
+            Target::Offscreen(texture) => texture,
+            Target::Windowed { .. } => {
+                return Err(readback_no_target(
+                    "A windowed target presents to the window; it cannot be read back.",
+                ));
+            }
+        };
         let width = gpu.width as usize;
         let height = gpu.height as usize;
         let row_bytes = width * 4;
@@ -159,7 +282,7 @@ impl Session {
             });
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
-                texture: &gpu.target,
+                texture: target,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
@@ -246,8 +369,8 @@ impl Session {
     }
 
     /// Recreates the device after loss or suspension. Stored pipelines are
-    /// invalidated; frames rebuild them lazily on next use. A dormant session
-    /// has nothing to recreate. Failure is unrecoverable loss.
+    /// invalidated; frames rebuild them lazily on next use. A dormant or
+    /// closed session has nothing to recreate. Failure is unrecoverable loss.
     pub fn recreate(&self) -> Result<(), GpuError> {
         let mut inner = try_lock_inner(self.inner)?;
         let adapter = inner.adapter;
@@ -267,25 +390,58 @@ pub(crate) fn try_lock_inner(
         Err(TryLockError::WouldBlock) => Err(GpuError::new(
             "platform.reentrant_frame",
             "GPU session is already locked by an active frame or another thread.",
-            "Finish the active GpuAccess::frame closure (and serialize session calls across threads) before calling frame, resize, readback, or recreate.",
+            "Finish the active GpuAccess::frame closure (and serialize session calls across threads) before calling frame, resize, readback, recreate, or close.",
         )),
     }
 }
 
 pub(crate) fn recreate_gpu(gpu: &mut Gpu, adapter: AdapterOverride) -> Result<(), GpuError> {
-    let (device, queue, software, lost) = open_device(adapter).map_err(|cause| {
-        GpuError::new(
-            "platform.device_lost",
-            format!(
-                "The graphics device could not be recreated: {}",
-                cause.message
-            ),
-            "Restart the run; the adapter no longer provides a device.",
-        )
-    })?;
+    let fresh_surface = match &gpu.target {
+        Target::Offscreen(_) => None,
+        Target::Windowed {
+            recreate_surface, ..
+        } => Some(recreate_surface(&gpu.instance).map_err(|error| {
+            GpuError::new(
+                "platform.window_failed",
+                format!("The window surface could not be recreated: {error}."),
+                "Restart the run; the window can no longer provide a drawing surface.",
+            )
+        })?),
+    };
+    let (selected, device, queue, software, lost) =
+        open_device(&gpu.instance, adapter, fresh_surface.as_ref()).map_err(|cause| {
+            GpuError::new(
+                "platform.device_lost",
+                format!(
+                    "The graphics device could not be recreated: {}",
+                    cause.message
+                ),
+                "Restart the run; the adapter no longer provides a device.",
+            )
+        })?;
     if gpu.width > 0 && gpu.height > 0 {
         validate_target_size(&device, gpu.width, gpu.height)?;
-        gpu.target = target_texture(&device, gpu.width, gpu.height);
+    }
+    match &mut gpu.target {
+        Target::Offscreen(_) => {
+            if gpu.width > 0 && gpu.height > 0 {
+                gpu.target = Target::Offscreen(target_texture(&device, gpu.width, gpu.height));
+            }
+        }
+        Target::Windowed {
+            surface, config, ..
+        } => {
+            if let Some(fresh) = fresh_surface {
+                *surface = fresh;
+            }
+            let new_config =
+                surface_config(surface, &selected, gpu.width.max(1), gpu.height.max(1))?;
+            gpu.format = new_config.format;
+            *config = new_config;
+            if gpu.width > 0 && gpu.height > 0 {
+                surface.configure(&device, config);
+            }
+        }
     }
     gpu.device = device;
     gpu.queue = queue;
@@ -295,10 +451,50 @@ pub(crate) fn recreate_gpu(gpu: &mut Gpu, adapter: AdapterOverride) -> Result<()
     Ok(())
 }
 
+/// Computes a surface configuration for `(width, height)`, picking an 8-bit
+/// non-sRGB format (`Bgra8Unorm` or `Rgba8Unorm`) so windowed color values
+/// match offscreen `Rgba8Unorm`, and requesting `AutoVsync` to avoid tearing.
+fn surface_config(
+    surface: &wgpu::Surface<'_>,
+    adapter: &wgpu::Adapter,
+    width: u32,
+    height: u32,
+) -> Result<wgpu::SurfaceConfiguration, GpuError> {
+    let mut config = surface
+        .get_default_config(adapter, width, height)
+        .ok_or_else(|| {
+            GpuError::new(
+                "platform.unsupported_host",
+                "The adapter cannot draw into this window's surface.",
+                "Update the graphics driver or run offscreen.",
+            )
+        })?;
+    let caps = surface.get_capabilities(adapter);
+    let format = [
+        wgpu::TextureFormat::Bgra8Unorm,
+        wgpu::TextureFormat::Rgba8Unorm,
+    ]
+    .into_iter()
+    .find(|wanted| caps.formats.contains(wanted))
+    .ok_or_else(|| {
+        GpuError::new(
+            "platform.unsupported_host",
+            format!(
+                "The window surface offers no 8-bit non-sRGB format (available: {:?}).",
+                caps.formats
+            ),
+            "Update the graphics driver or run offscreen.",
+        )
+    })?;
+    config.format = format;
+    config.present_mode = wgpu::PresentMode::AutoVsync;
+    Ok(config)
+}
+
 /// Drives a wgpu future to completion. Native adapter/device requests resolve
 /// inline without external wakeups, so a no-op waker is enough and no async
 /// runtime dependency is needed.
-fn block_on<F: Future>(future: F) -> F::Output {
+pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
     let waker = std::task::Waker::noop();
     let mut context = std::task::Context::from_waker(waker);
     let mut pinned = std::pin::pin!(future);
@@ -345,11 +541,21 @@ fn target_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Textu
 fn open_candidate(
     instance: &wgpu::Instance,
     fallback: bool,
-) -> Result<(wgpu::Device, wgpu::Queue, bool, Arc<AtomicBool>), GpuError> {
+    compatible: Option<&wgpu::Surface<'_>>,
+) -> Result<
+    (
+        wgpu::Adapter,
+        wgpu::Device,
+        wgpu::Queue,
+        bool,
+        Arc<AtomicBool>,
+    ),
+    GpuError,
+> {
     let selected = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         force_fallback_adapter: fallback,
-        compatible_surface: None,
+        compatible_surface: compatible,
         apply_limit_buckets: false,
     }))
     .map_err(|error| {
@@ -371,20 +577,30 @@ fn open_candidate(
     device.set_device_lost_callback(move |_reason, _message| {
         flag.store(true, Ordering::Release);
     });
-    Ok((device, queue, software, lost))
+    Ok((selected, device, queue, software, lost))
 }
 
 fn open_device(
+    instance: &wgpu::Instance,
     adapter: AdapterOverride,
-) -> Result<(wgpu::Device, wgpu::Queue, bool, Arc<AtomicBool>), GpuError> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    compatible: Option<&wgpu::Surface<'_>>,
+) -> Result<
+    (
+        wgpu::Adapter,
+        wgpu::Device,
+        wgpu::Queue,
+        bool,
+        Arc<AtomicBool>,
+    ),
+    GpuError,
+> {
     match adapter {
         AdapterOverride::None => Err(no_adapter(
             "No graphics adapter satisfies the request (disabled by AdapterOverride::None).",
         )),
-        AdapterOverride::Software => open_candidate(&instance, true),
-        AdapterOverride::Auto => open_candidate(&instance, false).or_else(|hw_err| {
-            open_candidate(&instance, true).map_err(|sw_err| {
+        AdapterOverride::Software => open_candidate(instance, true, compatible),
+        AdapterOverride::Auto => open_candidate(instance, false, compatible).or_else(|hw_err| {
+            open_candidate(instance, true, compatible).map_err(|sw_err| {
                 if hw_err.code == "platform.unsupported_host" {
                     GpuError::new(
                         "platform.unsupported_host",
@@ -400,13 +616,16 @@ fn open_device(
 }
 
 fn open_gpu(adapter: AdapterOverride, width: u32, height: u32) -> Result<Gpu, GpuError> {
-    let (device, queue, software, lost) = open_device(adapter)?;
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let (_selected, device, queue, software, lost) = open_device(&instance, adapter, None)?;
     validate_target_size(&device, width, height)?;
-    let target = target_texture(&device, width, height);
+    let target = Target::Offscreen(target_texture(&device, width, height));
     Ok(Gpu {
+        instance,
         device,
         queue,
         target,
+        format: wgpu::TextureFormat::Rgba8Unorm,
         width,
         height,
         software,

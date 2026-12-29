@@ -34,7 +34,10 @@ On Linux hosts without a hardware GPU, headless GPU tests require Mesa's
 software Vulkan driver (`mesa-vulkan-drivers` and `libvulkan1`, with
 `VK_DRIVER_FILES` pointing at the lavapipe ICD manifest when needed); CI
 installs and configures it automatically, and `checks/bootstrap.sh` warns when
-no Vulkan ICD manifest is present.
+no Vulkan ICD manifest is present. The windowed lifecycle proof is gated by
+`ENG_WINDOWED_PROOF=1` (unset or `0` skips cleanly) and runs on Linux CI under
+`xvfb-run` (requiring `xvfb` and `libxkbcommon-x11-0` for winit's X11 backend)
+with both `ENG_GPU_ADAPTER=software` and `ENG_GPU_ADAPTER=none`.
 The pinned lint toolchain runs Cargo's `-Zpublic-dependency` check with
 `exported_private_dependencies` denied in `eng-core`. If a Bevy type leaks,
 wrap it inside `ecs::adapter` and expose only a Marrow type. Stable builds

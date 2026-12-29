@@ -17,6 +17,7 @@ testing-weapon = { path = "../bricks/weapon" }
 testing-keys = { path = "../bricks/keys" }
 testing-renderer = { path = "../bricks/renderer" }
 eng-gpu = { path = "../../engine/eng-gpu" }
+eng-platform = { path = "../../engine/eng-platform" }
 
 [dev-dependencies]
 eng-cli = { path = "../../tools/eng-cli" }

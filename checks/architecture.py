@@ -14,9 +14,13 @@ TEST_BRICKS = {f"testing-{name}" for name in
 # Only the GPU layer and renderer bricks may name wgpu (LLD 06); other crates
 # reaching it would be drawing outside a renderer.
 GPU_CRATES = {"eng-gpu", "testing-renderer"}
+# Only the platform layer may name winit (LLD 06); other crates reaching it
+# would be owning windows outside the one lifecycle owner.
+PLATFORM_CRATES = {"eng-platform"}
 ALLOWED_LOCAL = {
     "eng-core": set(), "eng-brick": {"eng-core"}, "eng-scene": {"eng-core"},
     "eng-gpu": set(),
+    "eng-platform": {"eng-gpu"},
     "eng-control": {"eng-core", "eng-brick", "eng-scene"},
     "eng-cli": {"eng-control", "eng-core", "eng-brick", "eng-scene"},
     "testing-environment": {"eng-core"},
@@ -25,8 +29,8 @@ ALLOWED_LOCAL = {
     **{name: {"eng-core", "eng-brick", "testing-environment"} for name in TEST_BRICKS},
     # The renderer fixture is the one test brick that receives GPU access.
     "testing-renderer": {"eng-core", "eng-brick", "eng-gpu"},
-    "testing-suite": {"eng-core", "eng-brick", "eng-scene", "eng-gpu", "testing-environment",
-                      *TEST_BRICKS, "testing-renderer"},
+    "testing-suite": {"eng-core", "eng-brick", "eng-scene", "eng-gpu", "eng-platform",
+                      "testing-environment", *TEST_BRICKS, "testing-renderer"},
 }
 FORBIDDEN_DIRECT = {
     "eng-cli": {"eng-core", "eng-brick", "eng-scene"},
@@ -52,6 +56,9 @@ def violations(metadata):
             if (dep_name == "wgpu" or dep_name.startswith("wgpu-")) and name not in GPU_CRATES:
                 yield (f"architecture.forbidden_edge: {name} -> {dep_name}: "
                        "only eng-gpu and renderer bricks may name wgpu (LLD 06)")
+            if dep_name == "winit" and name not in PLATFORM_CRATES:
+                yield (f"architecture.forbidden_edge: {name} -> winit: "
+                       "only eng-platform may name winit (LLD 06)")
         pending = [(root, [name])]
         seen = set()
         while pending:
@@ -200,6 +207,11 @@ def main():
             or not re.fullmatch(r"=\d+\.\d+\.\d+", wgpu.get("version", ""))
             or wgpu.get("default-features") is not False):
         errors.append("pin workspace wgpu to =X.Y.Z with default features off (LLD 06)")
+    winit = root["workspace"]["dependencies"].get("winit")
+    if (not isinstance(winit, dict)
+            or not re.fullmatch(r"=\d+\.\d+\.\d+", winit.get("version", ""))
+            or winit.get("default-features") is not False):
+        errors.append("pin workspace winit to =X.Y.Z with default features off (LLD 06)")
     for package in graph["packages"]:
         if package["id"] in graph["workspace_members"]:
             manifest = tomllib.loads(Path(package["manifest_path"]).read_text())
@@ -209,6 +221,10 @@ def main():
                 wgpu_dep = manifest.get("dependencies", {}).get("wgpu")
                 if not isinstance(wgpu_dep, dict) or wgpu_dep.get("workspace") is not True:
                     errors.append(f"{package['name']}: inherit the workspace wgpu pin")
+            if package["name"] in PLATFORM_CRATES:
+                winit_dep = manifest.get("dependencies", {}).get("winit")
+                if not isinstance(winit_dep, dict) or winit_dep.get("workspace") is not True:
+                    errors.append(f"{package['name']}: inherit the workspace winit pin")
             if manifest.get("lints", {}).get("workspace") is not True:
                 errors.append(f"{package['name']}: inherit [lints] workspace = true")
     for error in errors:

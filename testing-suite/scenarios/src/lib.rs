@@ -64,6 +64,10 @@ pub const ALL: &[Scenario] = &[
         name: "the frame survives device loss",
         run: gpu::the_frame_survives_device_loss,
     },
+    Scenario {
+        name: "a window survives resize, suspension and a clean close",
+        run: gpu::windowed_lifecycle,
+    },
 ];
 
 const TICKS: u64 = 70;

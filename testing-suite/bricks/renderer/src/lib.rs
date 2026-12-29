@@ -51,7 +51,7 @@ fn fs_main(input: VertexOut) -> @location(0) vec4f {
 }
 ";
 
-fn paint_quads(device: &wgpu::Device) -> wgpu::RenderPipeline {
+fn paint_quads(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("paint-quads"),
         source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -87,7 +87,7 @@ fn paint_quads(device: &wgpu::Device) -> wgpu::RenderPipeline {
             entry_point: Some("fs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &[Some(wgpu::ColorTargetState {
-                format: wgpu::TextureFormat::Rgba8Unorm,
+                format,
                 blend: None,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
@@ -160,7 +160,9 @@ pub fn brick(access: &GpuAccess) -> Result<NativeBrick, ManifestError> {
                         frame.queue().write_buffer(&buffer, 0, &bytes);
                         Some(buffer)
                     };
-                    let pipeline = frame.pipeline("paint-quads", paint_quads);
+                    let format = frame.format();
+                    let pipeline =
+                        frame.pipeline("paint-quads", |device| paint_quads(device, format));
                     let view = frame.target();
                     let mut pass = frame
                         .encoder()

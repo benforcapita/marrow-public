@@ -79,12 +79,30 @@ fn main() -> ExitCode {
     if std::env::args().any(|arg| arg == "--offscreen-check") {
         return offscreen_check();
     }
+    if std::env::args().any(|arg| arg == "--windowed-fail-check") {
+        return match testing_suite::gpu::windowed_failure_releases_session() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match testing_suite::watch() {
         Ok(pictures) => println!("{}", pictures.join("\n")),
         Err(error) => println!("The fight stopped: {error}"),
     }
     let mut failed = false;
     for scenario in testing_suite::ALL {
+        if scenario.name == "a window survives resize, suspension and a clean close"
+            && !testing_suite::gpu::windowed_proof_enabled()
+        {
+            println!(
+                "skipped {} (set ENG_WINDOWED_PROOF=1 to run)",
+                scenario.name
+            );
+            continue;
+        }
         match (scenario.run)() {
             Ok(()) => println!("ok      {}", scenario.name),
             Err(error) => {

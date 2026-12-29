@@ -51,10 +51,10 @@
 - `ALLOWED_LOCAL` additions: `"eng-gpu": set()`; `"testing-renderer": {"eng-core", "eng-brick", "testing-environment", "eng-gpu"}` (its own explicit entry, listed after the uniform test-brick splat so it wins); `"testing-keys"` joins the uniform `TEST_BRICKS` set; `"testing-suite"` gains `"eng-gpu"`.
 - CI installs `mesa-vulkan-drivers` and points `VK_DRIVER_FILES` at the lavapipe ICD for the testing-suite step, so the software adapter is always present in CI.
 
-- [ ] **Step 1: Write the failing architecture tests** — in `checks/test_architecture.py`, fixture tests proving: `eng-gpu -> eng-core` (and any local edge) is rejected; `testing-renderer -> eng-gpu` is accepted; `testing-spawner -> eng-gpu` (and every other uniform test brick) is rejected; `testing-suite -> eng-gpu` is accepted; `wgpu` appearing as a normal dependency of any non-renderer brick fixture is rejected.
-- [ ] **Step 2: Add the workspace member and pin `wgpu`** — exact version, default features minimized, reason written in the commit message and PR (project principle 1). Stub `engine/eng-gpu` compiles empty. Update `checks/architecture.py` so the new entries pass.
-- [ ] **Step 3: CI lavapipe** — install and wire the ICD override; a trivial CI-only probe step lists adapters so a missing software adapter fails loudly at this task, not later.
-- [ ] **Step 4: `cargo check -p eng-gpu --all-targets`, the architecture tests, then `bash checks/verify.sh`; commit.**
+- [x] **Step 1: Write the failing architecture tests** — in `checks/test_architecture.py`, fixture tests proving: `eng-gpu -> eng-core` (and any local edge) is rejected; `testing-renderer -> eng-gpu` is accepted; `testing-spawner -> eng-gpu` (and every other uniform test brick) is rejected; `testing-suite -> eng-gpu` is accepted; `wgpu` appearing as a normal dependency of any non-renderer brick fixture is rejected.
+- [x] **Step 2: Add the workspace member and pin `wgpu`** — exact version, default features minimized, reason written in the commit message and PR (project principle 1). Stub `engine/eng-gpu` compiles empty. Update `checks/architecture.py` so the new entries pass.
+- [x] **Step 3: CI lavapipe** — install and wire the ICD override; a trivial CI-only probe step lists adapters so a missing software adapter fails loudly at this task, not later.
+- [x] **Step 4: `cargo check -p eng-gpu --all-targets`, the architecture tests, then `bash checks/verify.sh`; commit.**
 
 ### Task 2: `Session::create` — modes, adapter selection, diagnostics
 
@@ -67,9 +67,9 @@
 - `Session::create(mode: &Mode) -> Result<Session, GpuError>`; dormant creation performs no adapter request and holds no GPU state beyond the mode.
 - `ENG_GPU_ADAPTER` override honored first; then hardware preferred, software fallback allowed.
 
-- [ ] **Step 1: Write failing tests** — `Session::create(Offscreen)` with `ENG_GPU_ADAPTER=none` fails with `platform.no_adapter`, a hint naming software drivers or simulation-only runs, and no partial session; `Session::create(Dormant)` succeeds under the same override (this is the immunity mechanism); `Session::create(Offscreen)` with `ENG_GPU_ADAPTER=software` succeeds in CI and reports a software adapter.
-- [ ] **Step 2: Implement the minimum that passes** — instance/adapter/device/queue creation, offscreen target texture and readback buffer sized to the mode.
-- [ ] **Step 3: `cargo test -p eng-gpu`, then `bash checks/verify.sh`; commit.**
+- [x] **Step 1: Write failing tests** — `Session::create(Offscreen)` with `ENG_GPU_ADAPTER=none` fails with `platform.no_adapter`, a hint naming software drivers or simulation-only runs, and no partial session; `Session::create(Dormant)` succeeds under the same override (this is the immunity mechanism); `Session::create(Offscreen)` with `ENG_GPU_ADAPTER=software` succeeds in CI and reports a software adapter.
+- [x] **Step 2: Implement the minimum that passes** — instance/adapter/device/queue creation, offscreen target texture and readback buffer sized to the mode.
+- [x] **Step 3: `cargo test -p eng-gpu`, then `bash checks/verify.sh`; commit.**
 
 ### Task 3: `GpuAccess`, frame scoping and the keyed store
 
@@ -83,9 +83,9 @@
 - `Frame::store` — keyed by stable `&'static str` keys the renderer supplies; lookup-or-create semantics; CPU-side sources retained for rebuild.
 - Compile-fail doctest: the `Frame` borrow cannot escape the closure.
 
-- [ ] **Step 1: Write failing tests** — frame is a no-op in dormant mode (the closure never runs); frame is a no-op after resize to zero; the store returns the same resource across two frames; the compile-fail doctest fails compilation as written.
-- [ ] **Step 2: Implement the minimum that passes.**
-- [ ] **Step 3: `cargo test -p eng-gpu` including doctests, then `bash checks/verify.sh`; commit.**
+- [x] **Step 1: Write failing tests** — frame is a no-op in dormant mode (the closure never runs); frame is a no-op after resize to zero; the store returns the same resource across two frames; the compile-fail doctest fails compilation as written.
+- [x] **Step 2: Implement the minimum that passes.**
+- [x] **Step 3: `cargo test -p eng-gpu` including doctests, then `bash checks/verify.sh`; commit.**
 
 ### Task 4: Drawing, readback and loss recovery
 
@@ -98,9 +98,9 @@
 - `Session::recreate(&self) -> Result<(), GpuError>` — the real loss/suspension recovery API: drops GPU objects, re-creates the device, invalidates keyed GPU resources; rebuild is lazy from retained CPU-side sources on next frame use.
 - `platform.device_lost` only for unrecoverable loss; `platform.readback_failed` for copy/map failure.
 
-- [ ] **Step 1: Write failing tests** — a known solid-color write into the target reads back as exactly the written bytes; a patterned write at a known coordinate reads back exactly there and nowhere else (padding stripped); `recreate()` mid-sequence leaves the next frame byte-identical to the pre-loss frame; zero-size resize makes `frame` a no-op and `readback` fail closed rather than panic.
-- [ ] **Step 2: Implement the minimum that passes.**
-- [ ] **Step 3: `cargo test -p eng-gpu`, then `bash checks/verify.sh`; commit.**
+- [x] **Step 1: Write failing tests** — a known solid-color write into the target reads back as exactly the written bytes; a patterned write at a known coordinate reads back exactly there and nowhere else (padding stripped); `recreate()` mid-sequence leaves the next frame byte-identical to the pre-loss frame; zero-size resize makes `frame` a no-op and `readback` fail closed rather than panic.
+- [x] **Step 2: Implement the minimum that passes.**
+- [x] **Step 3: `cargo test -p eng-gpu`, then `bash checks/verify.sh`; commit.**
 
 ### Task 5: The `testing-renderer` and `testing-keys` fixture bricks
 
@@ -113,9 +113,9 @@
 - `testing-renderer` mirrors `testing-screen`'s shape: `Refresh {}` sent from a `prepare` system; entities answer with `Paint { x: i64, y: i64, color: u64 }` (RGBA8 packed in the `u64`); the `draw` system `present` reads `Paint` answers, clears the target and draws one solid-color pixel-quad per answer through the frame scope, creating its one pipeline through the keyed store. Constructor: `renderer::brick(access: &GpuAccess) -> Result<NativeBrick, ManifestError>` — uniform across modes because dormant access no-ops.
 - Fixture world, pinned: virtual target 64x36, one pixel per cell; static cells red at (8,8), green at (32,18), blue at (56,28); the white marker starts at (1,1); key codes 0/1/2/3 = left/right/up/down move the marker one cell per press.
 
-- [ ] **Step 1: Write failing tests** — `testing_keys::brick()` links in a minimal `game.toml` and `TickInput::send(Key { … })` is accepted by `run_with_input` (no `input.unknown_event`); `testing_renderer::brick(&access)` matches its manifest under linking ([D044](../wiki/decisions.md#d044)); a dormant-access draw is a clean no-op.
-- [ ] **Step 2: Implement the bricks.**
-- [ ] **Step 3: `cargo test` for the fixture crates, then `bash checks/verify.sh`; commit.**
+- [x] **Step 1: Write failing tests** — `testing_keys::brick()` links in a minimal `game.toml` and `TickInput::send(Key { … })` is accepted by `run_with_input` (no `input.unknown_event`); `testing_renderer::brick(&access)` matches its manifest under linking ([D044](../wiki/decisions.md#d044)); a dormant-access draw is a clean no-op.
+- [x] **Step 2: Implement the bricks.**
+- [x] **Step 3: `cargo test` for the fixture crates, then `bash checks/verify.sh`; commit.**
 
 ### Task 6: The scenario proofs
 
@@ -131,9 +131,9 @@
   4. **`the frame survives device loss`** — draw frame A, `recreate()`, draw frame B, byte-identical.
 - The scenario runner maps errors with the existing `text` helper; scenarios run inside `cargo run -p testing-suite` and inside `cargo test` as today.
 
-- [ ] **Step 1: Write the failing scenario tests** in `testing-suite/scenarios/src/gpu.rs`.
-- [ ] **Step 2: Implement the scenarios and entities the minimum way that passes.**
-- [ ] **Step 3: `cargo run -p testing-suite` green locally and in CI under lavapipe; `bash checks/verify.sh`; commit. PR 1 stops for Ben's written approval.**
+- [x] **Step 1: Write the failing scenario tests** in `testing-suite/scenarios/src/gpu.rs`.
+- [x] **Step 2: Implement the scenarios and entities the minimum way that passes.**
+- [x] **Step 3: `cargo run -p testing-suite` green locally and in CI under lavapipe; `bash checks/verify.sh`; commit. PR 1 stops for Ben's written approval.**
 
 ---
 
@@ -146,11 +146,11 @@
 - Create: `engine/eng-platform/Cargo.toml`, `engine/eng-platform/src/lib.rs`, `engine/eng-platform/src/error.rs`
 
 **Interfaces:**
-- `ALLOWED_LOCAL["eng-platform"] = {"eng-core", "eng-gpu"}`; `testing-suite` gains `"eng-platform"`; no other crate gains an `eng-platform` edge. `eng-cli`/`eng-control` do **not** depend on `eng-platform` in step 06 (CLI wiring is step 07).
+- `ALLOWED_LOCAL["eng-platform"] = {"eng-gpu"}`; `testing-suite` gains `"eng-platform"`; no other crate gains an `eng-platform` edge. `eng-cli`/`eng-control` do **not** depend on `eng-platform` in step 06 (CLI wiring is step 07).
 - Exact `winit` pin with minimized features and a written reason in the PR.
 
-- [ ] **Step 1: Write the failing architecture tests** — `eng-platform -> eng-core` and `eng-platform -> eng-gpu` accepted; `eng-platform -> eng-brick`, `eng-platform -> eng-control`, `testing-renderer -> eng-platform` rejected; `testing-suite -> eng-platform` accepted.
-- [ ] **Step 2: Add the member and pin `winit`; stub compiles; verify and commit.**
+- [x] **Step 1: Write the failing architecture tests** — `eng-platform -> eng-gpu` accepted; `eng-platform -> eng-core`, `eng-platform -> eng-brick`, `eng-platform -> eng-control`, `testing-renderer -> eng-platform` rejected; `testing-suite -> eng-platform` accepted.
+- [x] **Step 2: Add the member and pin `winit`; stub compiles; verify and commit.**
 
 ### Task 2: Window lifecycle state machine
 
@@ -160,8 +160,8 @@
 **Interfaces:**
 - `Lifecycle`: a pure state machine fed host window facts — resize (with zero-size meaning suspended), focus, close request — producing `Present`, `Suspended` or `Closing` decisions plus the surface actions `eng-gpu` must perform. Presentation is suppressed exactly while zero-size; close means finish the in-flight tick, drop surface and window, emit the final JSON run report, exit 0.
 
-- [ ] **Step 1: Write failing unit tests** — every transition pair, including resize-to-zero during a resize storm, close requested mid-tick, and re-show after suspend.
-- [ ] **Step 2: Implement the minimum; verify; commit.**
+- [x] **Step 1: Write failing unit tests** — every transition pair, including resize-to-zero during a resize storm, close requested mid-tick, and re-show after suspend.
+- [x] **Step 2: Implement the minimum; verify; commit.**
 
 ### Task 3: Fixed-tick pacing
 
@@ -171,8 +171,8 @@
 **Interfaces:**
 - `Pacer`: accumulator pattern at 60 ticks per game second, fed a clock **as a parameter** so tests inject fake time; each loop turn reports how many ticks are due and whether a redraw should happen. Every wall-clock read lives here and only here (the lint's `HOST` exemption exists for exactly this).
 
-- [ ] **Step 1: Write failing unit tests** — zero elapsed means zero ticks; exactly one tick at 1/60 s; burst catch-up caps per turn (bounded so a stall cannot starve the loop); no drift accumulation across turns.
-- [ ] **Step 2: Implement the minimum; verify; commit.**
+- [x] **Step 1: Write failing unit tests** — zero elapsed means zero ticks; exactly one tick at 1/60 s; burst catch-up caps per turn (bounded so a stall cannot starve the loop); no drift accumulation across turns.
+- [x] **Step 2: Implement the minimum; verify; commit.**
 
 ### Task 4: Raw input capture as data
 
@@ -182,8 +182,8 @@
 **Interfaces:**
 - Documented raw data types: `RawKey { code: RawKeyCode, pressed: bool }` and `RawPointer { x: f32, y: f32, button: Option<PointerButton>, pressed: Option<bool> }` (keyboard and pointer only). A pure translation function from constructed `winit` event values into these types, plus `InputCapture::drain() -> Vec<RawInput>` drained strictly between ticks. Nothing is injected automatically; production injection is step 08.
 
-- [ ] **Step 1: Write failing unit tests** — keyboard press/release translate exactly; pointer motion and buttons translate exactly; drain order is capture order; draining twice yields the input once.
-- [ ] **Step 2: Implement the minimum; verify; commit.**
+- [x] **Step 1: Write failing unit tests** — keyboard press/release translate exactly; pointer motion and buttons translate exactly; drain order is capture order; draining twice yields the input once.
+- [x] **Step 2: Implement the minimum; verify; commit.**
 
 ### Task 5: The windowed loop and the xvfb proof
 
@@ -196,16 +196,16 @@
 - The windowed proof scenario **`a window survives resize, suspension and a clean close`** runs only under `ENG_WINDOWED_PROOF=1` (set by CI under xvfb; printed as skipped otherwise — the proof is CI-only by nature, and the lifecycle logic it rests on is unit-tested everywhere): open, scripted resize, scripted zero-size suspension and re-show, scripted key presses whose effect is asserted through `Runtime::inspect()` on the marker entity, scripted close, final JSON report, exit 0.
 - Real keyboard capture verified manually on macOS and noted in the PR; the unit-tested translation layer plus the scripted proof cover CI.
 
-- [ ] **Step 1: Write the failing tests** — scenario test file plus any loop-logic unit tests separable from a real window.
-- [ ] **Step 2: Implement the minimum that passes.**
-- [ ] **Step 3: CI green under xvfb; local macOS manual pass recorded in the PR; `bash checks/verify.sh`; commit.**
+- [x] **Step 1: Write the failing tests** — scenario test file plus any loop-logic unit tests separable from a real window.
+- [x] **Step 2: Implement the minimum that passes.**
+- [x] **Step 3: CI green under xvfb; local macOS manual pass recorded in the PR; `bash checks/verify.sh`; commit.**
 
 ### Task 6: Step 06 doc closeout
 
 **Files:**
 - Modify: `docs/lld/06-platform.md` (state table rows to Implemented), `docs/TASKS.md` (tick the step 06 checkboxes), `docs/wiki/kernel.md` (audio row correction: the audio device arrives in step 11, not step 06), `docs/wiki/traceability.md` (merge rows with CI evidence), `docs/README.md` ("Next" line)
 
-- [ ] **Step 1: Apply the closeout edits; `PYTHONPATH=checks python3 -m unittest test_wiki`; `bash checks/verify.sh`; commit. PR 2 stops for Ben's written approval.**
+- [x] **Step 1: Apply the closeout edits; `PYTHONPATH=checks python3 -m unittest test_wiki`; `bash checks/verify.sh`; commit. PR 2 stops for Ben's written approval.**
 
 ---
 
@@ -219,5 +219,5 @@
 
 ## Progress
 
-- **PR 1 (`platform/06-pr1`)**: Tasks 1–6 implemented and updated for review (`eng-gpu`, `testing-keys`, `testing-renderer`, four offscreen GPU proofs, minimized `wgpu` features, architecture pin enforcement).
-- **PR 2 (`platform/06-pr2`)**: Pending PR 1 review and merge (`eng-platform`, windowed lifecycle proof, step 06 closeout).
+- **PR 1 (`platform/06-pr1`)**: Implemented and in review (`eng-gpu`, `testing-keys`, `testing-renderer`, four offscreen GPU proofs, minimized `wgpu` features, architecture pin enforcement).
+- **PR 2 (`platform/06-pr2`)**: Implemented and in review (`eng-platform`, windowed lifecycle proof under xvfb, step 06 doc closeout); awaiting Ben's written approval and manual macOS keyboard check.

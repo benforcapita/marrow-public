@@ -230,7 +230,7 @@ The phases are suggestions. The default list and order are still [open](../READM
 | [`render-retro`](../lld/07-render-retro.md) | `draw` | Asks entities to show themselves, draws the answers | Planned. Needs the GPU device (step 06). |
 | [`hud`](../lld/11d-hud.md) | `draw` | Draws what entities send it | Planned |
 | [`debug`](../lld/11e-debug.md) | `draw` | Draws what entities send it | Planned |
-| [`audio`](../lld/11b-audio.md) | `draw` | Reads events such as a hit | Planned. Needs the audio device (step 06). |
+| [`audio`](../lld/11b-audio.md) | `draw` | Reads events such as a hit | Planned. Needs the audio device (step 11; defined in step 06). |
 
 Choosing bricks from `game.toml`, versions and `brick.toml` are
 [step 02](../lld/02-brick-system.md). That step builds shared
