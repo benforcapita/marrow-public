@@ -6,6 +6,8 @@ Every rule here comes from mistakes that reviews kept finding
     python3 checks/consistency.py path/to/checkout
 """
 
+import hashlib
+import json
 import re
 import sys
 import tomllib
@@ -19,6 +21,10 @@ FILE_SUFFIXES = {"toml", "rs", "json", "html", "mmd", "md", "txt", "lock", "sh"}
 FLAG = re.compile(r'"(--[a-z][a-z-]*)"')
 # Recorded before the rule: the words were not kept, and nobody may invent them.
 UNQUOTED_APPROVALS = {"D030", "D031", "D032", "D050", "D054", "D059"}
+# Designs from before the rule, and two parts of designs that are still outlines.
+BEFORE_VISION_CHECK = {"00", "01", "01a", "02", "03", "04", "05", "06", "10a", "15a"}
+# The parts of AGENTS.md whose list items every design is compared with.
+ARCHITECTURE = ("The rule everything follows", "Design principles", "Architecture summary", "Rules for brick code")
 IN_CHAT = r"\bin (?:chat|a call)\b"
 # The functions that may make a call banned in clippy.toml. A new one belongs
 # here only when it cannot call one of these.
@@ -140,6 +146,137 @@ def built_before_approval(root):
                 if built:
                     yield (f"{page.relative_to(root)}: {plan.name} awaits approval, but {built[0]} exists; "
                            "get the approval and record it")
+
+
+def section(text, title):
+    """The part of a page under one level-two heading."""
+    found = re.search(rf"^## {re.escape(title)}\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    return found[1] if found else ""
+
+
+def vision(root):
+    """The text of the vision check and the names of its rules."""
+    agents = root / "AGENTS.md"
+    text = section(agents.read_text(), "Vision check") if agents.is_file() else ""
+    return text, re.findall(r"^\| (V\d+) \|", text, re.M)
+
+
+def open_designs(root):
+    """The designs that must fit the vision: every LLD that is more than an outline."""
+    for page in sorted((root / "docs/lld").glob("*.md")):
+        number = page.name.split("-")[0]
+        outline = re.search(r"^\*\*Outline\.\*\*", page.read_text(), re.M)
+        if number not in BEFORE_VISION_CHECK and not (
+                outline and not list((root / "docs/plans").glob(f"{number}-*.md"))):
+            yield page
+
+
+def statements(root):
+    """What every design is compared with: each architecture rule in AGENTS.md
+    and each decision in force about the engine. Nobody has to remember to list a new one."""
+    def plain(text):
+        return re.sub(r"\*\*|\s*\((?:\[[^\]]*\]\([^)]*\)[, ]*(?:to )?)+\)", "", text)
+
+    def unlink(text):
+        return re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", plain(text)).strip()
+    agents = (root / "AGENTS.md").read_text() if (root / "AGENTS.md").is_file() else ""
+    for title in ARCHITECTURE:
+        if heading := re.search(rf"^## ({re.escape(title)}.*?)\s*$", agents, re.M):
+            for number, item in enumerate(re.findall(r"^(?:- |\d+\. )(.+)$", section(agents, heading[1]), re.M), 1):
+                yield f"{title.lower().replace(' ', '-')}-{number}", unlink(item)
+    log = root / "docs/wiki/decisions.md"
+    text = log.read_text() if log.is_file() else ""
+    # The topic table marks the decisions about how we work, not what we build.
+    working = {name for row in re.findall(r"^\| Development \|.*$", text, re.M) for name in re.findall(r"\(#(d\d+)\)", row)}
+    for record in text.split("\n## ")[1:]:
+        name = record.split("\n", 1)[0].strip()
+        fields = dict(re.findall(r"^- \*\*(\w+):\*\* (.+)$", record, re.M))
+        if fields.get("Status") in ("Accepted", "Implemented") and name.lower() not in working:
+            yield name, unlink(f"{fields['Title']}. {fields['Decision']}")
+
+
+def reviewed_text(design):
+    """What the reviewer reads: the design without its status in bold, which only
+    approval changes, and without the author's own answers, which would lead it."""
+    text = re.sub(r"^\*\*(?:Draft|Approved|Implemented|Outline|Revised)\b[^*]*\*\*", "", design, count=1, flags=re.M)
+    return re.sub(r"^## Vision check\s*$.*?(?=^## |\Z)", "", text, flags=re.M | re.S)
+
+
+def fingerprint(root, page):
+    """Names everything a review answers: the rules, the questions, the
+    architecture, the decisions in force and the design."""
+    parts = (vision(root)[0], (root / "checks/vision_questions.toml").read_text(),
+             json.dumps(list(statements(root))), reviewed_text(page.read_text()))
+    return hashlib.sha256("\0".join(parts).encode()).hexdigest()
+
+
+def verdict(chance, statement=False):
+    """A vision question uses TypeSafe's first thresholds. One architecture rule
+    or decision is a noisier question: designs that Ben approved reach 0.9."""
+    conflict, doubt = (0.9, 0.7) if statement else (0.7, 0.3)
+    return "conflicts" if chance >= conflict else "unsure" if chance > doubt else "fits"
+
+
+def unreviewed_designs(root):
+    """An independent model read this very text and found no conflict."""
+    questions = root / "checks/vision_questions.toml"
+    names = {question["name"] for question in tomllib.loads(questions.read_text())["question"]} if questions.is_file() else set()
+    compared = {name for name, _ in statements(root)}
+    for page in open_designs(root):
+        try:
+            record = json.loads((root / "docs/reviews" / f"{page.stem}.json").read_text())
+            fits = (names and record["fingerprint"] == fingerprint(root, page) and set(record["answers"]) == names | compared
+                    and all(verdict(answer["chance"], name in compared) != "conflicts"
+                            for name, answer in record["answers"].items()))
+        except (OSError, ValueError, KeyError, TypeError):
+            fits = False
+        if not fits:
+            yield (f"{page.relative_to(root)}: run `checks/vision review` on the present text and "
+                   "fix what it flags; its answer belongs in docs/reviews")
+
+
+def unfit_designs(root):
+    """A design says how it meets each rule of the vision before Ben reads it."""
+    _, rules = vision(root)
+    if not rules:
+        yield "AGENTS.md: the Vision check table is missing, so no design can be checked"
+        return
+    for page in open_designs(root):
+        answers = re.findall(r"^\| (V\d+) \| (.+) \|$", section(page.read_text(), "Vision check"), re.M)
+        for rule in rules:
+            given = [answer for name, answer in answers if name == rule]
+            words = re.sub(r"\[[^\]]*\]\([^)]*\)", "", given[0]).split() if given else []
+            if len(given) != 1 or len(words) < 5 or "](" not in given[0]:
+                yield (f"{page.relative_to(root)}: answer {rule} once under `## Vision check`: say how the design "
+                       "meets the rule in AGENTS.md and link the part that shows it, or start with `Asks Ben:`")
+
+
+def asking_renderers(root):
+    """Entities ask to be drawn. A brick that draws has nothing to say (D069)."""
+    for manifest in [*sorted((root / "bricks").glob("*/brick.toml")), *sorted((root / "testing-suite/bricks").glob("*/brick.toml"))]:
+        systems = tomllib.loads(manifest.read_text()).get("systems", {})
+        if any(system.get("phase") == "draw" for system in systems.values()):
+            for event in [event for system in systems.values() for event in system.get("sends", [])]:
+                yield (f"{manifest.relative_to(root)}: do not send {event}; a brick that draws only reads "
+                       "the requests that entities send (D069)")
+
+
+def removed_gates(root):
+    """This script and its tests each fail when the other stops running."""
+    script, workflow = root / "checks/verify.sh", root / ".github/workflows/guardrails.yml"
+    lines = [line.strip() for _, line in script_lines(script)] if script.is_file() else []
+    if "python3 checks/consistency.py" not in lines or "set -euo pipefail" not in lines:
+        yield "checks/verify.sh: run `python3 checks/consistency.py` on a line of its own"
+    for name in ("test_consistency", "test_vision_review"):
+        if not any(re.fullmatch(rf"PYTHONPATH=checks python3 -m unittest\b[^|;&]* {name}\b[^|;&]*", line)
+                   for line in lines):
+            yield f"checks/verify.sh: keep {name} in the unittest line"
+    text = "\n".join(line for _, line in script_lines(workflow)) if workflow.is_file() else ""
+    if not (re.search(r"^  pull_request:\s*$(?!\n    )", text, re.M)
+            and re.search(r"^ +- run: bash checks/verify\.sh\s*$", text, re.M)
+            and not re.search(r"^\s*(?:- )?(?:continue-on-error|if):", text, re.M)):
+        yield (".github/workflows/guardrails.yml: run `bash checks/verify.sh` on every pull_request, "
+               "with no condition and no continue-on-error")
 
 
 def loose_compile_failures(root):
@@ -381,7 +518,8 @@ def unmutated_crates(root):
 
 
 RULES = (undocumented_codes, undocumented_settings, undocumented_commands, missing_plan_files,
-         built_before_approval, loose_compile_failures, unchecked_compile_failures,
+         built_before_approval, unfit_designs, unreviewed_designs, asking_renderers, removed_gates,
+         loose_compile_failures, unchecked_compile_failures,
          silenced_bans, unsourced_approvals, shell_traps, unmutated_crates)
 
 

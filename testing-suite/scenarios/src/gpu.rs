@@ -1,7 +1,7 @@
 //! The GPU fixture: a small game drawn through the runtime-mediated handoff.
 //! The host creates the session, passes the access into the renderer's
 //! constructor and never touches a pixel itself; the harness injects `Key`
-//! events and the fixture entity answers `Refresh` with `Paint`.
+//! events and the fixture entity asks for its cells with `Paint`.
 
 use std::collections::BTreeMap;
 
@@ -9,7 +9,7 @@ use eng_brick::{GameManifest, LinkedGame, LinkedRuntime, link};
 use eng_core::{FrameCount, InspectValue, Me, SystemError};
 use eng_gpu::{AdapterOverride, GpuAccess, Mode, Session};
 use testing_keys::{self as keys, Key};
-use testing_renderer::{self as renderer, Paint, Refresh};
+use testing_renderer::{self as renderer, Paint};
 
 const WIDTH: usize = 64;
 const HEIGHT: usize = 36;
@@ -36,7 +36,7 @@ fn text<E: std::fmt::Debug>(error: E) -> String {
 }
 
 /// The one entity of the fixture world. It holds the marker, moves it on key
-/// presses and paints the static cells plus the marker when the renderer asks.
+/// presses and asks for the static cells plus the marker on every tick.
 struct Fixture {
     x: i64,
     y: i64,
@@ -56,7 +56,7 @@ impl Fixture {
         Ok(())
     }
 
-    fn paint(&mut self, _: &Refresh, me: &mut Me) -> Outcome {
+    fn paint(&self, me: &mut Me) -> Outcome {
         for (x, y, color) in [
             (8, 8, RED),
             (32, 18, GREEN),
@@ -82,7 +82,7 @@ fn define(game: &mut LinkedGame) {
                 ])
             })
             .on(Fixture::key)
-            .on(Fixture::paint);
+            .every_tick(Fixture::paint);
     });
 }
 

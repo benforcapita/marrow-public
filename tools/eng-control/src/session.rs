@@ -7,6 +7,7 @@ use eng_brick::{ControlDescriptor, LinkedRuntime};
 use eng_core::Tick;
 use serde_json::{Value, json};
 
+use crate::capture::{Order, TakePicture, capture_within, no_renderer};
 use crate::codec;
 use crate::dispatch::{
     Request, dispatch_offline, expect_object, missing_run_frames_error, optional_non_null_str,
@@ -54,8 +55,18 @@ pub struct SessionHandle {
 impl SessionHandle {
     /// Starts a live session in the `Paused` state at tick `0`.
     pub fn start(runtime: LinkedRuntime) -> Self {
+        Self::spawn(runtime, None)
+    }
+
+    /// Starts a live session that can `capture`: `take` returns the picture of
+    /// the latest draw.
+    pub fn start_with_pictures(runtime: LinkedRuntime, take: TakePicture) -> Self {
+        Self::spawn(runtime, Some(take))
+    }
+
+    fn spawn(runtime: LinkedRuntime, take: Option<TakePicture>) -> Self {
         let (tx, rx) = mpsc::channel();
-        thread::spawn(move || run_worker(runtime, rx));
+        thread::spawn(move || run_worker(runtime, take, rx));
         Self { tx }
     }
 
@@ -122,7 +133,7 @@ fn descriptors_to_info(descriptors: &[ControlDescriptor]) -> Vec<ControlInfo> {
 /// cannot monopolize a single-stream transport indefinitely.
 pub const MAX_STEP_FRAMES: u64 = 10_000;
 
-fn run_worker(mut runtime: LinkedRuntime, rx: Receiver<SessionMsg>) {
+fn run_worker(mut runtime: LinkedRuntime, mut take: Option<TakePicture>, rx: Receiver<SessionMsg>) {
     let mut state = if runtime.is_failed() {
         SessionState::Failed
     } else {
@@ -143,6 +154,7 @@ fn run_worker(mut runtime: LinkedRuntime, rx: Receiver<SessionMsg>) {
                         Ok(msg) => {
                             let (response, stop) = handle_message(
                                 &mut runtime,
+                                &mut take,
                                 &mut state,
                                 &mut last_error,
                                 &msg.request,
@@ -185,6 +197,7 @@ fn run_worker(mut runtime: LinkedRuntime, rx: Receiver<SessionMsg>) {
                 };
                 let (response, stop) = handle_message(
                     &mut runtime,
+                    &mut take,
                     &mut state,
                     &mut last_error,
                     &msg.request,
@@ -202,6 +215,7 @@ fn run_worker(mut runtime: LinkedRuntime, rx: Receiver<SessionMsg>) {
 
 fn handle_message(
     runtime: &mut LinkedRuntime,
+    take: &mut Option<TakePicture>,
     state: &mut SessionState,
     last_error: &mut Option<EngineError>,
     request: &Request,
@@ -230,6 +244,10 @@ fn handle_message(
         ),
         "run" => (
             handle_run(runtime, state, last_error, &request.params, rx, deferred),
+            false,
+        ),
+        "capture" => (
+            handle_capture(runtime, take, state, last_error, &request.params),
             false,
         ),
         "pause" => (handle_pause(runtime, state, &request.params), false),
@@ -439,6 +457,28 @@ fn handle_run(
     };
     let (ran, tick) = run_bounded_ticks(runtime, state, last_error, frames, rx, deferred)?;
     Ok(json!({ "frames": ran, "tick": tick }))
+}
+
+/// Finishes once started: a `pause` or `shutdown` that arrives waits for it.
+fn handle_capture(
+    runtime: &mut LinkedRuntime,
+    take: &mut Option<TakePicture>,
+    state: &mut SessionState,
+    last_error: &mut Option<EngineError>,
+    params: &Value,
+) -> Result<Value, EngineError> {
+    require_paused(*state, "capture")?;
+    let order = Order::parse(params)?;
+    let take = take.as_mut().ok_or_else(no_renderer)?;
+    let limit = Some(MAX_STEP_FRAMES);
+    let shots = capture_within(runtime, take, &order.frames, &order.out, limit);
+    if let Err(error) = &shots
+        && runtime.is_failed()
+    {
+        *last_error = Some(error.clone());
+        *state = SessionState::Failed;
+    }
+    shots
 }
 
 fn handle_pause(

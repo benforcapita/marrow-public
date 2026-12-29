@@ -44,6 +44,7 @@ entity. Storage and system execution are left to Bevy.
 | System registration | `register(slot, name, system)` with ordering by brick and system name | One schedule per slot: the declared order, then names (LLD 01) |
 | Events | Marrow's own double-buffered events from LLD 01 | Not Bevy events; a private typed store |
 | Reactions | `Kind::on(event)`, with the entity's own values, the event and `Me` | A private lookup of that one entity |
+| Speaking | `Kind::every_tick`, after all reactions, with the entity's own values to read but not change, and `Me` ([D073](../wiki/decisions.md#d073)) | The same lookup, handed on as a shared reference |
 
 ## Adapter depth
 

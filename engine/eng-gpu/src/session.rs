@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use crate::GpuError;
 use crate::access::GpuAccess;
+use crate::picture::{Picture, PictureTextures, no_picture};
 
 /// How the host runs: no GPU at all, or a headless offscreen target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +67,9 @@ pub(crate) struct Gpu {
     pub(crate) loss_streak: u32,
     pub(crate) clean_frames: u32,
     pub(crate) pipelines: BTreeMap<&'static str, Arc<wgpu::RenderPipeline>>,
+    pub(crate) textures: BTreeMap<String, Arc<wgpu::Texture>>,
+    pub(crate) buffers: BTreeMap<String, Arc<wgpu::Buffer>>,
+    pub(crate) picture: Option<PictureTextures>,
 }
 
 pub(crate) struct Inner {
@@ -174,6 +178,9 @@ impl Session {
             loss_streak: 0,
             clean_frames: 0,
             pipelines: BTreeMap::new(),
+            textures: BTreeMap::new(),
+            buffers: BTreeMap::new(),
+            picture: None,
         };
         let inner = Box::leak(Box::new(Mutex::new(Inner {
             gpu: Some(gpu),
@@ -256,9 +263,7 @@ impl Session {
     /// Reads the offscreen target back as tightly packed RGBA8 bytes,
     /// `width * height * 4`, padding stripped. Synchronous: the device is
     /// polled until the copy completes. Returns `platform.device_lost` if the
-    /// device is already known lost; note that in wgpu 31.0.1 an in-flight
-    /// Vulkan device loss discovered during `Device::poll(Wait)` panics
-    /// inside wgpu before returning.
+    /// device was lost before or during the copy.
     pub fn readback(&self) -> Result<Vec<u8>, GpuError> {
         let inner = try_lock_inner(self.inner)?;
         let gpu = match inner.gpu.as_ref() {
@@ -269,13 +274,7 @@ impl Session {
                 ));
             }
         };
-        if gpu.lost.load(Ordering::Acquire) {
-            return Err(GpuError::new(
-                "platform.device_lost",
-                "The graphics device was lost before readback could run.",
-                "Draw the next frame or call recreate() before reading back.",
-            ));
-        }
+        reject_lost(gpu)?;
         if gpu.width == 0 || gpu.height == 0 {
             return Err(readback_no_target(
                 "The target is suspended at zero size; there is nothing to read.",
@@ -289,88 +288,29 @@ impl Session {
                 ));
             }
         };
-        let width = gpu.width as usize;
-        let height = gpu.height as usize;
-        let row_bytes = width * 4;
-        let padded = row_bytes.div_ceil(256) * 256;
-        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("eng-gpu readback"),
-            size: (padded * height) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("eng-gpu readback"),
-            });
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: target,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded as u32),
-                    rows_per_image: Some(gpu.height),
-                },
-            },
-            wgpu::Extent3d {
-                width: gpu.width,
-                height: gpu.height,
-                depth_or_array_layers: 1,
-            },
-        );
-        gpu.queue.submit([encoder.finish()]);
-        if gpu.lost.load(Ordering::Acquire) {
+        read_texture(gpu, target)
+    }
+
+    /// Reads back the picture that the latest frame drew, in a window or
+    /// offscreen, before any enlarging. `platform.no_picture` if it drew none.
+    pub fn picture(&self) -> Result<Picture, GpuError> {
+        let inner = try_lock_inner(self.inner)?;
+        let gpu = inner.gpu.as_ref().ok_or_else(no_picture)?;
+        reject_lost(gpu)?;
+        if gpu.width == 0 || gpu.height == 0 {
             return Err(GpuError::new(
-                "platform.device_lost",
-                "The graphics device was lost while submitting the readback copy.",
-                "Recreate the session or draw the next frame to recover the device before reading back.",
+                "platform.no_picture",
+                "The window is minimized or has no size, so nothing was drawn.",
+                "Show the window again and draw the tick before reading its picture.",
             ));
         }
-        let (sender, receiver) = std::sync::mpsc::channel();
-        buffer.map_async(wgpu::MapMode::Read, .., move |result| {
-            drop(sender.send(result));
-        });
-        if let Err(error) = wait_idle(&gpu.device) {
-            return Err(readback_device_failed(format!(
-                "The device could not finish the readback copy: {error}."
-            )));
-        }
-        match receiver.recv() {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                return Err(readback_device_failed(format!(
-                    "The readback buffer could not be mapped: {error}."
-                )));
-            }
-            Err(error) => {
-                return Err(readback_device_failed(format!(
-                    "The readback completion signal was lost: {error}."
-                )));
-            }
-        }
-        let mapped = match buffer.slice(..).get_mapped_range() {
-            Ok(mapped) => mapped,
-            Err(error) => {
-                return Err(readback_device_failed(format!(
-                    "The readback bytes could not be read: {error}."
-                )));
-            }
-        };
-        let mut bytes = vec![0u8; row_bytes * height];
-        for row in 0..height {
-            bytes[row * row_bytes..(row + 1) * row_bytes]
-                .copy_from_slice(&mapped[row * padded..row * padded + row_bytes]);
-        }
-        drop(mapped);
-        buffer.unmap();
-        Ok(bytes)
+        let textures = gpu.picture.as_ref().filter(|picture| picture.drawn);
+        let color = &textures.ok_or_else(no_picture)?.color;
+        Ok(Picture {
+            width: color.width(),
+            height: color.height(),
+            rgba: read_texture(gpu, color)?,
+        })
     }
 
     /// Destroys the active device in an orderly way and polls once so wgpu
@@ -386,8 +326,8 @@ impl Session {
         Ok(())
     }
 
-    /// Recreates the device after loss or suspension. Stored pipelines are
-    /// invalidated; frames rebuild them lazily on next use. A dormant or
+    /// Recreates the device after loss or suspension. Stored pipelines,
+    /// textures and buffers are invalidated; frames rebuild them on next use. A dormant or
     /// closed session has nothing to recreate. Failure is unrecoverable loss.
     pub fn recreate(&self) -> Result<(), GpuError> {
         let mut inner = try_lock_inner(self.inner)?;
@@ -400,6 +340,142 @@ impl Session {
         gpu.clean_frames = 0;
         Ok(())
     }
+}
+
+fn reject_lost(gpu: &Gpu) -> Result<(), GpuError> {
+    if gpu.lost.load(Ordering::Acquire) {
+        return Err(GpuError::new(
+            "platform.device_lost",
+            "The graphics device was lost before readback could run.",
+            "Draw the next frame or call recreate() before reading back.",
+        ));
+    }
+    Ok(())
+}
+
+/// A copy that stopped because the device is gone says so, and the caller can
+/// draw again. Any other failure would only repeat itself.
+fn copy_failed(lost: &AtomicBool, message: String) -> GpuError {
+    if lost.load(Ordering::Acquire) {
+        return GpuError::new(
+            "platform.device_lost",
+            message,
+            "Draw the next frame or call recreate() before reading back.",
+        );
+    }
+    readback_device_failed(message)
+}
+
+/// Waits for the device. When Vulkan first notices a lost device here, wgpu
+/// 31.0.1 panics instead of returning an error (`Device::poll` in its
+/// `wgpu_core` backend). That panic ends here and marks the device as lost; the
+/// next frame replaces it.
+fn finish<T, E: std::fmt::Display>(
+    lost: &AtomicBool,
+    wait: impl FnOnce() -> Result<T, E>,
+) -> Result<(), GpuError> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(wait)) {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(error)) => Err(copy_failed(
+            lost,
+            format!("The device could not finish the readback copy: {error}."),
+        )),
+        Err(cause) => {
+            lost.store(true, Ordering::Release);
+            let text = cause.downcast_ref::<String>().map(String::as_str);
+            let text = text.or_else(|| cause.downcast_ref::<&str>().copied());
+            let cause = text.unwrap_or("wgpu gave no reason");
+            Err(copy_failed(
+                lost,
+                format!("The graphics device was lost during the readback copy: {cause}"),
+            ))
+        }
+    }
+}
+
+/// Copies an RGBA8 texture into bytes and strips the row padding.
+fn read_texture(gpu: &Gpu, texture: &wgpu::Texture) -> Result<Vec<u8>, GpuError> {
+    let width = texture.width() as usize;
+    let height = texture.height() as usize;
+    let row_bytes = width * 4;
+    let padded = row_bytes.div_ceil(256) * 256;
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("eng-gpu readback"),
+        size: (padded * height) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("eng-gpu readback"),
+        });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded as u32),
+                rows_per_image: Some(texture.height()),
+            },
+        },
+        wgpu::Extent3d {
+            width: texture.width(),
+            height: texture.height(),
+            depth_or_array_layers: 1,
+        },
+    );
+    gpu.queue.submit([encoder.finish()]);
+    if gpu.lost.load(Ordering::Acquire) {
+        return Err(GpuError::new(
+            "platform.device_lost",
+            "The graphics device was lost while submitting the readback copy.",
+            "Recreate the session or draw the next frame to recover the device before reading back.",
+        ));
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+        drop(sender.send(result));
+    });
+    finish(&gpu.lost, || wait_idle(&gpu.device))?;
+    match receiver.recv() {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            return Err(copy_failed(
+                &gpu.lost,
+                format!("The readback buffer could not be mapped: {error}."),
+            ));
+        }
+        Err(error) => {
+            return Err(copy_failed(
+                &gpu.lost,
+                format!("The readback completion signal was lost: {error}."),
+            ));
+        }
+    }
+    let mapped = match buffer.slice(..).get_mapped_range() {
+        Ok(mapped) => mapped,
+        Err(error) => {
+            return Err(copy_failed(
+                &gpu.lost,
+                format!("The readback bytes could not be read: {error}."),
+            ));
+        }
+    };
+    let mut bytes = vec![0u8; row_bytes * height];
+    for row in 0..height {
+        bytes[row * row_bytes..(row + 1) * row_bytes]
+            .copy_from_slice(&mapped[row * padded..row * padded + row_bytes]);
+    }
+    drop(mapped);
+    buffer.unmap();
+    Ok(bytes)
 }
 
 pub(crate) fn try_lock_inner(
@@ -482,6 +558,9 @@ pub(crate) fn recreate_gpu(gpu: &mut Gpu, adapter: AdapterOverride) -> Result<()
     gpu.software = software;
     gpu.lost = lost;
     gpu.pipelines.clear();
+    gpu.textures.clear();
+    gpu.buffers.clear();
+    gpu.picture = None;
     Ok(())
 }
 
@@ -582,7 +661,11 @@ pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
-fn validate_target_size(device: &wgpu::Device, width: u32, height: u32) -> Result<(), GpuError> {
+pub(crate) fn validate_target_size(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+) -> Result<(), GpuError> {
     let limit = device.limits().max_texture_dimension_2d;
     if width > limit || height > limit {
         return Err(GpuError::new(
@@ -594,7 +677,7 @@ fn validate_target_size(device: &wgpu::Device, width: u32, height: u32) -> Resul
     Ok(())
 }
 
-fn target_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
+pub(crate) fn target_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("eng-gpu target"),
         size: wgpu::Extent3d {
@@ -608,6 +691,7 @@ fn target_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Textu
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
         texture_binding_view_dimension: None,
@@ -726,6 +810,9 @@ fn open_gpu(adapter: AdapterOverride, width: u32, height: u32) -> Result<Gpu, Gp
         loss_streak: 0,
         clean_frames: 0,
         pipelines: BTreeMap::new(),
+        textures: BTreeMap::new(),
+        buffers: BTreeMap::new(),
+        picture: None,
     })
 }
 
@@ -751,4 +838,42 @@ fn no_adapter(message: impl Into<String>) -> GpuError {
         message,
         "Install software Vulkan drivers or run simulation-only.",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Wait = fn() -> Result<(), String>;
+
+    /// A real loss inside wgpu cannot be staged, so this stands in for its three
+    /// ways to end.
+    #[test]
+    fn a_device_lost_while_waiting_is_named_and_never_unwinds() {
+        #[expect(
+            clippy::panic,
+            reason = "It stands in for the panic in wgpu's Device::poll."
+        )]
+        let panics: Wait = || panic!("Error in {}: lost", "Device::poll");
+        let fails: Wait = || Err("timeout".into());
+        for (wait, lost, code, lost_after) in [
+            (panics, false, "platform.device_lost", true),
+            (fails, true, "platform.device_lost", true),
+            (fails, false, "platform.readback_failed", false),
+        ] {
+            let flag = AtomicBool::new(lost);
+            let error = finish(&flag, wait).err();
+            assert_eq!(error.as_ref().map(|error| error.code), Some(code));
+            assert_eq!(flag.load(Ordering::Acquire), lost_after);
+            let message = error.map(|error| error.message).unwrap_or_default();
+            assert!(
+                message.contains("timeout") || message.contains("Device::poll"),
+                "{message}"
+            );
+        }
+        assert_eq!(
+            finish(&AtomicBool::new(false), || Ok::<_, String>(())),
+            Ok(())
+        );
+    }
 }

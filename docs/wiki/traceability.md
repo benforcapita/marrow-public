@@ -590,8 +590,7 @@ does the build carry as proof that it works?
 | Approved [LLD 06](../lld/06-platform.md) with its recommendation for Q1 | Recorded [D065](decisions.md#d065): the GPU layer ships as the engine crate `engine/eng-gpu`; brick promotion stays cheap the moment it earns systems, events or a second backend. Drafted [plan 06](../plans/06-platform.md). |
 | Approved [plan 06](../plans/06-platform.md) in chat on 2026-12-28 | Built and merged in two PRs ([D046](decisions.md#d046)). PR 1 ([PR 48](https://github.com/benforcapita/marrow-engine/pull/48), branch `platform/06-pr1`): `eng-gpu` (session, `Copy` access, frame scoping, keyed store, padding-exact readback, device-loss recovery), the `testing-keys`/`testing-renderer` fixture bricks, and four committed scenario proofs. PR 2 ([PR 49](https://github.com/benforcapita/marrow-engine/pull/49), branch `platform/06-pr2`): `eng-platform` — lifecycle state machine, fixed-tick pacing with injected clock, raw input capture as data, and `run_windowed` with a pilot seam — plus the windowed lifecycle proof under xvfb (`ENG_WINDOWED_PROOF=1`). Deviations recorded in each PR body: `Session::create(mode, adapter)` signature, `store.rs` folded into `access.rs`, `Frame::pipeline()` naming, `WindowedHooks` replacing the seven-argument call, pilot scripting in frames rather than loop turns, and zero-size suspension scripted as a host fact because X11 requires positive dimensions. |
 | Directed batching open Issues [#51](https://github.com/benforcapita/marrow-engine/issues/51) (Step 06 follow-ups) and [#50](https://github.com/benforcapita/marrow-engine/issues/50) (`tools/process/sync.sh` follow-ups) into one PR from fresh `main` (2026-12-29) | Built on [PR 52](https://github.com/benforcapita/marrow-engine/pull/52) (branch `fix/issues-50-51`): suppressed uncaptured wgpu errors only while `lost` is set (keeping live-device errors loud), tracked `configured` across resize/recovery/acquire with retry-and-escalate (`platform.window_failed`), added the 3-loss / 60-clean-frame escalation limit ([D066](decisions.md#d066)), fixed all five `sync.sh` gaps with offline regression tests, and updated Step 06/wiki docs. |
-
-| Directed closing step 06 completely: run the pending manual macOS keyboard pass and open a PR for the closeout (2026-12-29) | Ran `cargo run -p testing-suite -- --manual-keyboard` (a permanent harness flag added for the pass) on macOS: three real arrow-key presses through the OS event path moved the marker exactly from (1,1) to (3,2), the window's close button shut the run down through the lifecycle, the final JSON report printed `{"marker_x":3,"marker_y":2}` and the process exited 0. The scripted windowed proof (`ENG_WINDOWED_PROOF=1`) also passed locally on macOS the same day. One false alarm resolved along the way: the window looks black because the 64x36 fixture world renders unscaled into the 640x360 surface (each cell is one pixel; integer upscaling is render-retro's job in step 07), verified by a green-clear bisect. |
+| Directed closing step 06 completely: run the pending manual macOS keyboard pass and open a PR for the closeout (2026-12-29) | Ran `cargo run -p testing-suite -- --manual-keyboard` (a permanent harness flag added for the pass) on macOS: three arrow-key events, injected at the macOS level by the agent's computer-control tool rather than typed by hand, moved the marker exactly from (1,1) to (3,2), the window's close button shut the run down through the lifecycle, the final JSON report printed `{"marker_x":3,"marker_y":2}` and the process exited 0. The scripted windowed proof (`ENG_WINDOWED_PROOF=1`) also passed locally on macOS the same day. One false alarm resolved along the way: the window looks black because the 64x36 fixture world renders unscaled into the 640x360 surface (each cell is one pixel; integer upscaling is render-retro's job in step 07), verified by a green-clear bisect. |
 
 **Next:** step 07 ([`render-retro`](../lld/07-render-retro.md)) follows.
 
@@ -610,3 +609,41 @@ they never need a review again?
 **Evidence:** `checks/consistency.py` takes the root of another checkout. It rejects
 `7a3bf15` (`sync.sh` in PR 47), `cbaac93` (`bootstrap.sh` in PR 48) and `5d4b0ce`
 (plan 06 built while it awaited approval), and accepts this tree.
+
+## 21 `render-retro` (design)
+
+**29 December 2026 | branch `docs/07-render-retro-lld` | main at 33e9a91**
+
+**Question:** how do entities put pictures, tilemaps and low-poly 3D on the
+screen when a brick remembers nothing and an event holds only single values?
+
+| Ben asked or directed | Outcome |
+| --- | --- |
+| "merge it, now lets see whats the next step", then "lets continue" | Merged [PR 56](https://github.com/benforcapita/marrow-engine/pull/56), which closed step 06, and started the design of step 07. |
+| Agreed to option A for both questions: "yes. continue" | Recorded as [D068](decisions.md#d068): a read-only content library, and `capture` through the testing suite until step 15. [LLD 07](../lld/07-render-retro.md) is written on that basis and open for Ben's review, with the smaller choices listed at its end. |
+| Corrected the draft, in which the renderer asked and entities answered: "i want each tick the games entities to tell the renderer what it looks right now", "the renderer is a brick", "its a system that should be agnostic" | Recorded as [D069](decisions.md#d069). An entity sends a draw request on each tick it wants to be seen, and the renderer draws whatever arrives. A trial showed that this needs one kernel addition, `every_tick`, which waits for Ben's approval with the LLD. |
+| "i want a constent check if we write lld that fit the vision and the overwol archhitecture, so i should not constenly check it again" | Recorded as [D070](decisions.md#d070): ten rules in `AGENTS.md` that every design must answer, enforced by `checks/consistency.py`. The check first rejected LLD 07 on all ten. Answering them showed that the two test bricks which taught the wrong pattern should be converted. |
+| "i need you to make sure the check is always there" | The script and its tests now guard each other: removing a rule, the script, its tests or the CI step fails. GitHub refuses required checks for this private repository on the free plan, so blocking a merge stays open for Ben. |
+| "yes i aprove the renderer redesgin", and "the independent reviewer should use typesafe jet model", as "a small service cli [...] that you will use in the lld step" | Recorded as [D071](decisions.md#d071) and [D072](decisions.md#d072). `checks/vision` asks Jev, and a design without a current review fails the checks. |
+| "comparing it to the general architecture and previous decidions so what i will get is the best version that fit my vision" | `checks/vision` compares a design with each architecture rule and each decision in force, and `checks/vision compare` tries the alternatives before one is chosen. |
+
+| "if it works, restart all the design and planing of step 07 and give me the new output using this reviewer" | On ten designs with known answers Jev flagged the right vision rule in all ten, the real mistake included. Its answers on single decisions were noisier, so three answers are taken, a decision needs 0.9 to block, and decisions about how we work are left out. Four short drafts were compared; only "entities ask, through `every_tick`" had no conflict. [LLD 07](../lld/07-render-retro.md) and [plan 07](../plans/07-render-retro.md) were written again from it. [D071](decisions.md#d071) is superseded. |
+| "yes, start to build it" | [D073](decisions.md#d073) approves both. PR 1 starts on branch `render/07-pr1`. |
+
+**Checked while designing:** with a trial `every_tick`, the first picture is at
+tick 2, so the exit check captures frames 2, 60 and 120 instead of 1, 60 and 120.
+One draw system can read twelve event types when they are grouped in tuples.
+
+**Built in PR 1:** tasks 1 to 8 of the plan, with these changes to it. The 3D events
+arrive with the code that draws them. Maps draw their visible tiles as quads
+instead of stored chunks. `Frame::picture` returns an error for a size that the
+device cannot hold. In `fight.txt`, an entity that was hit is no longer drawn in
+the tick it leaves, because it now asks only after its reactions.
+
+**Reviews of [PR 57](https://github.com/benforcapita/marrow-engine/pull/57):** thirteen findings, all fixed. The pivot of a
+sprite is a point between pixels, and the documents now say so. A device lost
+during a copy is drawn again, also where wgpu panics. Every failed capture names
+its frame. `test_wiki` checks the links of all documents, and an edit during a
+design review voids it.
+
+**Next:** Ben reviews PR 1, then PR 2 adds 3D.

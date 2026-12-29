@@ -28,7 +28,7 @@ class Wiki(unittest.TestCase):
 
     def test_wiki_links(self):
         pages = [Path("README.md"), Path("AGENTS.md"), Path("CLAUDE.md"),
-                 *Path("docs").glob("*.md"), *LOG.parent.rglob("*.md")]
+                 *Path("docs").rglob("*.md")]
         for page in pages:
             text = re.sub(r"```.*?```", "", page.read_text(), flags=re.S)
             for link in re.findall(r"\]\(([^)]+)\)", text):

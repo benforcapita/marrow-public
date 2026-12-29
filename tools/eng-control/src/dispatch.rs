@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use eng_core::{FrameCount, RuntimeBuilder};
 use serde_json::{Map, Value, json};
 
+use crate::capture::{Order, no_renderer};
 use crate::error::EngineError;
 use crate::{graph, graph_render, project, schema};
 
@@ -265,6 +266,7 @@ pub fn dispatch_offline(request: &Request) -> Result<Value, EngineError> {
                 "failed": false,
             }))
         }
+        "capture" => Order::parse(&request.params).and_then(|_| Err(no_renderer())),
         "ctl" | "inspect" | "pause" | "step" | "resume" | "draw" | "shutdown" => {
             Err(EngineError::session_state(
                 "session.not_running",

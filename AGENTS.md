@@ -42,6 +42,33 @@ Never add an API, an example or a document that lets a brick reach an entity or 
 7. **Deterministic.** Fixed timestep, random numbers only from a seed, no wall-clock reads in systems, ordered iteration where order matters. The same inputs must give the same frames.
 8. **Ship fast.** Make the smallest thing that proves the loop: an agent writes, runs, sees, fixes and ships.
 
+## Vision check
+
+Every LLD answers each rule in its own `## Vision check` table before Ben sees it ([D070](docs/wiki/decisions.md#d070)). Write the answers from the design, not from memory, and link the part that shows each one. If the design does not meet a rule, change the design. If it cannot, start the answer with `Asks Ben:`.
+
+| Rule | Question |
+| --- | --- |
+| V1 | **Who starts each interaction?** Entities use bricks, never the reverse. Name who sends every event and why it is the one to speak first. |
+| V2 | **Is each brick agnostic?** It does its job for whoever sends a request, and knows no entity, no other brick and no game. |
+| V3 | **Who remembers?** Bricks remember nothing. Name the entity that holds each value, settings included. |
+| V4 | **Who changes a value?** Only the entity that owns it, and only when an event reaches it. |
+| V5 | **What changes in the kernel?** List every addition. Each must be useful to any game and know no feature. |
+| V6 | **Can it be swapped?** Say what a game changes to use another brick in its place. |
+| V7 | **Is it the lightest version?** List each new crate, dependency and command, and what fails without it. |
+| V8 | **Is it deterministic?** The same inputs give the same result. Name what could differ. |
+| V9 | **Can an agent see it?** Name the command that shows the result as JSON or PNG. |
+| V10 | **Where does each pattern come from?** Name what was copied from older code or documents and check it against V1 to V9. Old code is not proof that a pattern is right. |
+
+`checks/consistency.py` rejects a design with a missing or empty answer, in `verify.sh` and in CI. Never remove a rule, excuse a design or switch the check off; its tests fail if you do. It cannot tell whether an answer is true, so an independent model checks the design too ([D072](docs/wiki/decisions.md#d072)):
+
+1. **Before choosing an approach,** write a short draft of each real alternative in `target/` and run `checks/vision compare A.md B.md`. Show Ben the one that fits best and what the other one broke.
+2. **After writing the LLD, and after each change to it,** run `checks/vision review NN`. It sends the design, without your answers, to TypeSafe's Jev. Jev compares it with the rules above, each architecture rule in this file and each decision in force about the engine, and the result is saved in `docs/reviews/`. A new decision reopens every design.
+3. `conflicts` means that the design probably breaks the rule or decision. Find the cause and fix the design, never the number. If Jev is wrong, make the question in `checks/vision_questions.toml` clearer and run `checks/vision calibrate`; every known case must still be right.
+4. Tell Ben about each `unsure` that you cannot settle from the documents when you show him the design.
+5. Without a key the tool stops. Ask Ben to run `checks/vision key`. Never ask for the key in chat, print it or write it to a file here.
+
+When Ben corrects a design, add or sharpen a rule here, a question and a case with his correction, in the same change. Every open design must then pass again.
+
 ## Architecture summary
 
 - **Kernel crates:** `eng-core` (runtime, ECS, scheduler, events, errors) and `eng-brick` (the runtime's brick import: contract, manifests, registry, dependency and capability resolution, control bus).
@@ -82,7 +109,7 @@ We follow Lauren Tan's (@poteto) approach: trust comes from constraints, not fro
 
 | Stage | Use | Result |
 | --- | --- | --- |
-| 1. Design | `using-git-worktrees`, `brainstorming`, pstack `architect` | The LLD in `docs/lld/`. **Ben approves it.** |
+| 1. Design | `using-git-worktrees`, `brainstorming`, pstack `architect` | The LLD in `docs/lld/`, with its [vision check](#vision-check) answered and `checks/vision review` passed. **Ben approves it.** |
 | 2. Plan | `writing-plans` | Small, testable tasks in `docs/plans/`. **Ben approves it.** |
 | 3. Build | `executing-plans`, `test-driven-development`, pstack principles | A failing test before each behavior change, and `bash checks/verify.sh` before each commit |
 | 4. Fix bugs | `systematic-debugging` | The root cause, and a guardrail if one was missing |

@@ -363,6 +363,54 @@ fn parse_step(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, Eng
     })
 }
 
+fn parse_capture(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, EngineError> {
+    const CODE: &str = "capture.invalid_args";
+    let mut frames: Option<Vec<u64>> = None;
+    let mut out: Option<String> = None;
+    let mut connect: Option<String> = None;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--frames") if frames.is_none() => {
+                let raw = next_str(&mut args, CODE, "--frames")?;
+                let numbers = raw
+                    .split(',')
+                    .map(|number| parse_u64_flag(number, "capture.invalid_frames", "--frames"));
+                frames = Some(numbers.collect::<Result<_, _>>()?);
+            }
+            Some("--out") if out.is_none() => out = Some(next_str(&mut args, CODE, "--out")?),
+            Some("--connect") if connect.is_none() => {
+                connect = Some(next_str(&mut args, CODE, "--connect")?);
+            }
+            _ => {
+                return Err(EngineError::usage(
+                    CODE,
+                    "Invalid arguments for `eng capture`.",
+                    "Use `eng capture --frames N,N,... --out <dir> [--connect <host:port>]`.",
+                ));
+            }
+        }
+    }
+    let mut body = json!({});
+    if let Some(frames) = frames {
+        body["frames"] = json!(frames);
+    }
+    if let Some(mut out) = out {
+        // The server writes the files, and its folder may be another one.
+        if connect.is_some()
+            && let Ok(whole) = std::path::absolute(&out)
+            && let Some(whole) = whole.to_str()
+        {
+            out = whole.into();
+        }
+        body["out"] = Value::String(out);
+    }
+    let req = Request::new("capture", body);
+    Ok(match connect {
+        Some(addr) => CliAction::Remote { addr, request: req },
+        None => CliAction::Command(req),
+    })
+}
+
 fn parse_connect_only(
     command: &str,
     mut args: impl Iterator<Item = OsString>,
@@ -564,6 +612,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, EngineEr
         Some("ctl") => parse_ctl(args),
         Some("inspect") => parse_inspect(args),
         Some("step") => parse_step(args),
+        Some("capture") => parse_capture(args),
         Some(cmd @ ("status" | "pause" | "resume" | "draw" | "shutdown")) => {
             parse_connect_only(cmd, args)
         }

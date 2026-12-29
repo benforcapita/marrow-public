@@ -64,6 +64,7 @@ builder.entity("enemy", |kind| {
 | `at_start(values)` | The runtime creates one when the game starts. |
 | `create_on(event)` | The runtime creates one for each such event. |
 | `on(event)` | Subscribe. The reaction gets its own values to change and the event to read. |
+| `every_tick(speak)` | Speak once in every tick, after all reactions, even if no event arrived. It can read the entity's values and send events, but change nothing ([D073](decisions.md#d073)). |
 | `uses(brick)` | The game does not start without this brick. |
 | `me.send(event)` | Announce something. It arrives on the next tick. |
 | `me.leave()` | Ask the runtime to remove this entity. It handles nothing more. |
@@ -110,10 +111,11 @@ flowchart TB
     subgraph bricks["BRICKS"]
         direction LR
         testing["testing suite:<br/>spawner, weapon,<br/>collision, screen"]:::works
+        retro["render-retro (2D)"]:::works
         collision["collision"]:::planned
         input["input"]:::planned
         others["tween"]:::planned
-        output["render-retro, hud,<br/>debug, audio"]:::planned
+        output["hud, debug,<br/>audio"]:::planned
     end
 
     subgraph kernel["KERNEL"]
@@ -130,7 +132,7 @@ flowchart TB
     end
 
     testing & collision & input & others -->|"a phase"| runtime
-    output -->|draw| runtime
+    retro & output -->|draw| runtime
     runtime --> scheduler --> tick
     step <-->|"own values only"| ecs
     tick <-->|"Reader, Writer"| events
@@ -227,7 +229,7 @@ The phases are suggestions. The default list and order are still [open](../READM
 | [`input`](../lld/08-input-replay.md) | `prepare` | Sends actions | Planned. The kernel cannot yet place device input in a tick (step 08). |
 | [`collision`](../lld/11a-collision.md) | `simulate` | Asks entities where they are, tells them what they touched | Planned |
 | [`tween`](../lld/11c-tween.md) | `simulate` | Sends the next value; the entity applies it | Planned |
-| [`render-retro`](../lld/07-render-retro.md) | `draw` | Asks entities to show themselves, draws the answers | Planned. Needs the GPU device (step 06). |
+| [`render-retro`](../lld/07-render-retro.md) | `draw` | Draws what entities ask it to draw ([D069](decisions.md#d069)) | 2D works. 3D and windows follow in step 07 |
 | [`hud`](../lld/11d-hud.md) | `draw` | Draws what entities send it | Planned |
 | [`debug`](../lld/11e-debug.md) | `draw` | Draws what entities send it | Planned |
 | [`audio`](../lld/11b-audio.md) | `draw` | Reads events such as a hit | Planned. Needs the audio device (step 11; defined in step 06). |
@@ -258,7 +260,7 @@ No brick knows another, and none sees an entity. They are for testing, not for g
 | `spawner` | `Due`: a target is due | |
 | `weapon` | `Fired`, and `Fly` every tick | |
 | `collision` | `Locate`: where are you? `Hit`: you were hit | `Body`: an entity's answer |
-| `screen` | `Refresh`: show yourself | `Show` and `Mark` |
+| `screen` | | `Show`: an entity asks to be seen. `Mark` |
 | `faulty` | Fails on purpose | |
 | `checker` | `Roll`: who is there? | `Here`: an entity's answer |
 

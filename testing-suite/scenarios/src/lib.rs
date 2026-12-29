@@ -4,6 +4,7 @@
 
 mod entities;
 pub mod gpu;
+pub mod retro;
 
 use eng_brick::{GameManifest, LinkedGame, LinkedRuntime, NativeBrick, link};
 use eng_core::{Event, FrameCount, Phase, Slot};
@@ -81,6 +82,16 @@ pub const ALL: &[Scenario] = &[
     Scenario {
         name: "the frame survives device loss",
         run: gpu::the_frame_survives_device_loss,
+        skip_reason: always_run,
+    },
+    Scenario {
+        name: "a 2D game shows the right pixels",
+        run: retro::a_2d_game_shows_the_right_pixels,
+        skip_reason: always_run,
+    },
+    Scenario {
+        name: "drawing a 2D game changes nothing",
+        run: retro::drawing_a_2d_game_changes_nothing,
         skip_reason: always_run,
     },
     Scenario {

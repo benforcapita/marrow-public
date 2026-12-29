@@ -203,6 +203,8 @@ pub struct Kind<V> {
     start: Vec<V>,
     makers: Vec<Box<Maker<V>>>,
     reactions: Vec<Box<Reaction>>,
+    /// Run after every reaction, so an entity speaks of its newest values.
+    speeches: Vec<Box<Reaction>>,
     inspector: Option<Inspector<V>>,
     /// In the order they were created.
     living: Vec<BevyEntity>,
@@ -217,6 +219,7 @@ impl<V: Send + Sync + 'static> Kind<V> {
             start: Vec::new(),
             makers: Vec::new(),
             reactions: Vec::new(),
+            speeches: Vec::new(),
             inspector: None,
             living: Vec::new(),
         }
@@ -271,20 +274,9 @@ impl<V: Send + Sync + 'static> Kind<V> {
                 channel::<E>(world);
                 world.resource_scope(|world, arrived: Mut<Arrived<E>>| {
                     let mut tell = |id: BevyEntity, event: &E| {
-                        let Some(mut body) = world.get_mut::<Body<V>>(id) else {
-                            return Ok(());
-                        };
-                        let Body { values, leaving } = &mut *body;
-                        if *leaving {
-                            return Ok(());
-                        }
-                        let mut me = Me {
-                            id: Entity(id),
-                            tick,
-                            leaving,
-                            out: &mut *out,
-                        };
-                        react(values, event, &mut me)
+                        with_body(world, id, tick, out, |values: &mut V, me| {
+                            react(values, event, me)
+                        })
                     };
                     for event in arrived.this_tick() {
                         match event.target() {
@@ -293,6 +285,67 @@ impl<V: Send + Sync + 'static> Kind<V> {
                         }
                     }
                     Ok(())
+                })
+            }));
+        self
+    }
+
+    /// Lets the entity speak once in every tick, even when no event reached it.
+    /// It runs after all reactions, wherever it is listed, and starts on the tick
+    /// after the entity appears. It can read the entity's values and send events:
+    ///
+    /// ```
+    /// use eng_core::{FrameCount, RuntimeBuilder, event};
+    /// event!(Here { x: i64 });
+    /// struct Hero { x: i64 }
+    /// let mut game = RuntimeBuilder::new();
+    /// game.entity("hero", |hero| {
+    ///     hero.at_start(Hero { x: 3 }).every_tick(|hero: &Hero, me| {
+    ///         me.send(Here { x: hero.x });
+    ///         Ok(())
+    ///     });
+    /// });
+    /// game.initialize()?.run(FrameCount(2))?;
+    /// # Ok::<(), eng_core::RuntimeError>(())
+    /// ```
+    ///
+    /// Only an event changes a value, so this does not compile:
+    ///
+    /// ```compile_fail,E0594
+    /// use eng_core::RuntimeBuilder;
+    /// struct Hero { x: i64 }
+    /// RuntimeBuilder::new().entity("hero", |hero| {
+    ///     hero.every_tick(|hero: &Hero, _| {
+    ///         hero.x += 1;
+    ///         Ok(())
+    ///     });
+    /// });
+    /// ```
+    ///
+    /// Nor does state kept beside the entity:
+    ///
+    /// ```compile_fail,E0277
+    /// use eng_core::RuntimeBuilder;
+    /// use std::sync::atomic::{AtomicU64, Ordering};
+    /// struct Hero;
+    /// RuntimeBuilder::new().entity("hero", |hero| {
+    ///     let ticks = AtomicU64::new(0);
+    ///     hero.every_tick(move |_: &Hero, _| {
+    ///         ticks.fetch_add(1, Ordering::Relaxed);
+    ///         Ok(())
+    ///     });
+    /// });
+    /// ```
+    pub fn every_tick(
+        &mut self,
+        speak: impl Fn(&V, &mut Me) -> Result<(), SystemError> + Copy + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.speeches
+            .push(Box::new(move |world, living, tick, out| {
+                living.iter().try_for_each(|id| {
+                    with_body(world, *id, tick, out, |values: &mut V, me| {
+                        speak(values, me)
+                    })
                 })
             }));
         self
@@ -316,6 +369,33 @@ impl<V: Send + Sync + 'static> Kind<V> {
             self.living.push(id);
         }
     }
+}
+
+/// Hands an entity its own values, unless it is leaving or already gone.
+fn with_body<V: Send + Sync + 'static>(
+    world: &mut World,
+    id: BevyEntity,
+    tick: Tick,
+    out: &mut Outbox,
+    act: impl FnOnce(&mut V, &mut Me) -> Result<(), SystemError>,
+) -> Result<(), SystemError> {
+    let Some(mut body) = world.get_mut::<Body<V>>(id) else {
+        return Ok(());
+    };
+    let Body { values, leaving } = &mut *body;
+    if *leaving {
+        return Ok(());
+    }
+    let id = Entity(id);
+    act(
+        values,
+        &mut Me {
+            id,
+            tick,
+            leaving,
+            out,
+        },
+    )
 }
 
 /// A kind with its values hidden, so the runtime can hold every kind.
@@ -367,8 +447,8 @@ impl<V: Send + Sync + 'static> AnyKind for Kind<V> {
     }
 
     fn react(&self, world: &mut World, tick: Tick, out: &mut Outbox) -> Result<(), SystemError> {
-        let mut reactions = self.reactions.iter();
-        reactions.try_for_each(|react| react(world, &self.living, tick, out))
+        let mut acts = self.reactions.iter().chain(&self.speeches);
+        acts.try_for_each(|react| react(world, &self.living, tick, out))
     }
 
     fn renew(&mut self, world: &mut World) {

@@ -1,0 +1,75 @@
+# What TypeSafe's Jev is asked about every design (docs/rust-guardrails.md).
+# Jev reads literally: one condition per question, and "yes" always means that
+# the design breaks the rule. When Ben corrects a design, add the question that
+# would have caught it, and a case to vision_cases.toml that proves it.
+model = "jev-1.16.0"
+
+[[question]]
+rule = "V1"
+name = "brick_asks_entities"
+ask = "In this design, does a brick or system send an event or call that asks entities to respond, report their state or show themselves?"
+yes = "A brick sends a request such as Refresh, Locate or Show, and entities answer it."
+no = "Entities send events on their own, and bricks only read them. Text that says a brick never asks also means no."
+
+[[question]]
+rule = "V2"
+name = "brick_knows_its_user"
+ask = "Does a brick in this design depend on a particular game, a particular kind of entity or another brick by name?"
+yes = "The brick contains or requires the name or behavior of one game, one entity kind or another brick."
+no = "The brick works for whoever sends its events. A game or an entity that names the brick also means no."
+
+[[question]]
+rule = "V3"
+name = "brick_remembers"
+ask = "Does a brick in this design keep game state of its own from one tick to the next?"
+yes = "A brick stores counters, lists, positions, settings or earlier events for use in a later tick."
+no = "Entities hold all game state. Read-only content, and GPU resources that the host holds and can rebuild, also mean no."
+
+[[question]]
+rule = "V4"
+name = "value_changed_from_outside"
+ask = "Can a brick, the host or another entity directly change an entity's values in this design?"
+yes = "Something other than the entity itself writes the entity's values."
+no = "Only the entity changes its own values, in response to an event."
+
+[[question]]
+rule = "V5"
+name = "feature_in_the_kernel"
+ask = "Does this design add something to the kernel that only one feature, such as drawing, sound or input, could use?"
+yes = "The kernel (eng-core or eng-brick) gains code, a type or a name that belongs to one feature."
+no = "The kernel does not change, or gains only something that any game or brick could use."
+
+[[question]]
+rule = "V6"
+name = "cannot_be_swapped"
+ask = "Would replacing a brick in this design force the game to rewrite the logic of its entities?"
+yes = "Entity code relies on how one brick works inside, so another brick cannot take its place."
+no = "Another brick with the same events can take its place by changing a name, an import or game.toml."
+
+[[question]]
+rule = "V7"
+name = "unneeded_weight"
+ask = "Does this design add an external dependency, crate or tool without giving a reason for it?"
+yes = "Something new is added and the design does not say why it is needed."
+no = "Nothing new is added, or each addition comes with its reason."
+
+[[question]]
+rule = "V8"
+name = "changes_the_simulation"
+ask = "Could the same inputs lead to a different game state in this design?"
+yes = "Game logic reads the real clock, unseeded random numbers, the hardware or an unordered collection."
+no = "The simulation repeats exactly. Differences only in displayed pixels between graphics cards also mean no."
+
+[[question]]
+rule = "V9"
+name = "agent_cannot_see"
+ask = "Does this design need a person at a screen or an editor window to see its result?"
+yes = "The only way to check the result is to look at a window or use a graphical tool."
+no = "A command or an automated test returns the result as JSON, text or an image file."
+
+[[question]]
+rule = "V10"
+name = "copied_without_reason"
+ask = "Does this design justify a pattern only by saying that older code or another part of the project already does it?"
+yes = "The only reason given for a choice is that it exists elsewhere."
+no = "Choices are justified by a rule, a decision, a measurement or a trade-off."

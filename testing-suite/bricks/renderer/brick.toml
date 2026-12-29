@@ -1,16 +1,10 @@
 name = "renderer"
 version = "1.0.0"
 
-[events.Refresh]
-
 [events.Paint.fields]
 x = "i64"
 y = "i64"
 color = "u64"
-
-[systems.prepare]
-phase = "prepare"
-sends = ["renderer/Refresh"]
 
 [systems.present]
 phase = "draw"

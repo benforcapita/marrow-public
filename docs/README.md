@@ -28,8 +28,9 @@ the host-side [control bus](lld/02-brick-system.md#control-bus), the shared
 [control API and CLI](lld/03-control-api.md) (`eng`, JSON-RPC `eng serve`, MCP, `inspect`, `ctl`),
 the deterministic [system graph](lld/04-system-graph.md) (`eng graph`, JSON/HTML/Mermaid, seven planned MVP manifests),
 text [scenes and prefabs](lld/05-scenes.md) (`eng-scene`, checked by `eng check`),
-and [platform and GPU](lld/06-platform.md) (`eng-gpu`, `eng-platform`, offscreen and windowed proofs).
-**Next:** draft [LLD 07: `render-retro`](lld/07-render-retro.md) for Ben's approval.
+[platform and GPU](lld/06-platform.md) (`eng-gpu`, `eng-platform`, offscreen and windowed proofs),
+and 2D pictures with [`render-retro`](lld/07-render-retro.md) (sprites, tilemaps, text and `capture` to PNG).
+**Next:** 3D and windows, PRs 2 and 3 of [plan 07](plans/07-render-retro.md).
 See [where we left off](TASKS.md#where-we-left-off). The other commands in the design
 documents describe targets, not necessarily installed features.
 

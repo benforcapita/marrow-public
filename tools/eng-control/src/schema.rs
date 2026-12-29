@@ -65,6 +65,13 @@ const COMMANDS: &[CommandSpec] = &[
         description: "Scaffold a new stateless brick manifest and source stub.",
     },
     CommandSpec {
+        name: "capture",
+        scope: "hybrid",
+        valid_states: OFFLINE_OR_PAUSED,
+        effect: "advance_ticks",
+        description: "Play to each chosen tick, draw it and write the picture as a PNG.",
+    },
+    CommandSpec {
         name: "check",
         scope: "project",
         valid_states: ALL_STATES,
@@ -264,6 +271,20 @@ pub fn command_input_schema_for_mode(name: &str, live: bool) -> Value {
                     "minimum": 1,
                     "maximum": crate::session::MAX_STEP_FRAMES
                 }
+            }
+        }),
+        "capture" => json!({
+            "type": "object",
+            "required": ["frames", "out"],
+            "additionalProperties": false,
+            "properties": {
+                "frames": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "type": "integer", "minimum": 1 },
+                    "description": "Rising tick numbers. A live session plays at most 10000 ticks in one call."
+                },
+                "out": { "type": "string", "minLength": 1 }
             }
         }),
         "inspect" => json!({

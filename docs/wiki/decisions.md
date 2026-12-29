@@ -13,8 +13,8 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 | ECS | [Backend](#d005), [Option B](#d006), [System parameters](#d019) |
 | Bricks | [Independent systems](#d036), [Entity creation](#d037), [Entities change themselves](#d039), [One step per tick](#d040), [Built into the API](#d041), [No memory in bricks](#d042), [LLD 02 approved](#d043), [Linking](#d044), [Host controls](#d045), [Resolver](#d038), [Same-phase order](#d030), [Manifest and resolution](#d031), [Typed control bus](#d032), [Shared infrastructure only](#d033), [Manifest parsing](#d034), [No self-send](#d049), [Known targets, no brick names](#d050), [Settings are entities](#d055) |
 | Runtime | [Host errors](#d059), [World restore](#d062), [Time](#d007), [Randomness](#d018) (replaces [D008](#d008)), [Phases](#d021), [Separate ticks](#d027) (replaces [D022](#d022), [D023](#d023), [D025](#d025)), [Events](#d009), [Event timing](#d028) (replaces [D026](#d026)), [Scheduling](#d010), [Failures](#d011), [CLI](#d012), [Plain-value events](#d048), [Latest-tick drawing](#d051) |
-| Development | [Testing suite](#d029), [Guardrails](#d013), [Toolchains](#d014), [Dependency checks](#d015), [Wiki](#d016), [Conversation record](#d035), [Build workflow](#d046), [Tight gates](#d047), [Real test bricks](#d052), [Lint overrides and aliases](#d053), [Non-UTF-8 directory escaping](#d061), [Vendored dev process](#d063), [Review mistakes as checks](#d067) |
-| Platform | [GPU handoff](#d064), [LLD 06 approved](#d065), [Repeated device loss limit](#d066) |
+| Development | [Testing suite](#d029), [Guardrails](#d013), [Toolchains](#d014), [Dependency checks](#d015), [Wiki](#d016), [Conversation record](#d035), [Build workflow](#d046), [Tight gates](#d047), [Real test bricks](#d052), [Lint overrides and aliases](#d053), [Non-UTF-8 directory escaping](#d061), [Vendored dev process](#d063), [Review mistakes as checks](#d067), [Designs answer the vision](#d070), [Independent design review](#d072) |
+| Platform | [GPU handoff](#d064), [LLD 06 approved](#d065), [Repeated device loss limit](#d066), [Renderer content and capture](#d068), [Entities tell the renderer](#d069), [LLD 07 approved, then restarted](#d071), [Restarted LLD 07 approved](#d073) |
 
 ## D001
 
@@ -684,3 +684,63 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Decision:** Every kind of mistake that the reviews of PRs 10 to 52 found gets a check where one can see it, and [the guardrail guide](../rust-guardrails.md#mistakes-that-reviews-kept-finding) says what it cannot see. Clippy rejects `map_err(|_| ...)` and ten calls outside the functions that own them, and `checks/consistency.py` names those functions. Three project lints reject text as a public error type, an assertion that any failure passes, and a replaced error that drops its cause. `checks/consistency.py` also compares the documents, scripts and gates with the code; an error code, flag, `ENG_*` setting or command counts as documented only when an LLD names it. `checks/architecture.py` lets a crate use only dependencies that the root `Cargo.toml` pins, with `serde`, `serde_json` and `toml` as the named exceptions. The pinned nightly runs the documentation examples, because stable ignores the error code of a `compile_fail` example.
 - **Why:** The same kinds came back in round after round: an error that lost its cause, a test that passed on the broken code, a document that described another version. Reviews found them late and one at a time. [D047](#d047) already says that a gate catches a mistake every time.
 - **Impact:** Building the checks turned up mistakes that no review had reported: two scene files could be taken for one when a name was not UTF-8 or held a backslash, 32 error codes were in no LLD (four of them only in this wiki, which a first version of the check accepted), and the mutation gate skipped three crates. All are fixed here. `verify.sh` takes longer, since the nightly toolchain builds `eng-gpu` for its examples. `checks/mutants.sh` stays a gate that is run by hand before a PR.
+
+## D068
+
+- **Title:** Renderers get content from a read-only library, and `capture` runs through the testing suite until step 15
+- **Recorded:** 2026-12-29
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-29: "yes. continue", answering "Are you happy with A for both?" about the two questions in [LLD 07](../lld/07-render-retro.md#approaches) ([trace](traceability.md#21-render-retro-design)).
+- **Decision:** (Q1) The host builds a read-only library of images, sprites, tilemaps, meshes and fonts before `link()` and passes a fixed `Copy` handle to the renderer's constructor. Entities name content by ID in small events. (Q2) `capture` is built once in `eng-control` and run by the testing suite, which links its fixture games. Stock `eng capture` returns an error until step 15 can link a project's bricks.
+- **Why:** Events hold only single values and bricks hold nothing, so tile grids and meshes would need hundreds of events each tick. The library never changes while a game runs, so it is not memory ([D042](#d042)). Generating a runner per project now would pull part of step 15 into step 07.
+- **Impact:** Extends the handoff of [D064](#d064) to a second handle. A tile that changes during play is drawn by an entity over the map. Agents cannot capture their own games before step 15. This approves the two answers, not the rest of LLD 07.
+
+## D069
+
+- **Title:** Entities ask the renderer to draw them; it never asks them
+- **Recorded:** 2026-12-29
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-29, correcting the first draft of [LLD 07](../lld/07-render-retro.md#who-does-what): "its the oposite then what i want i want each tick the games entities to tell the renderer what it looks right now", "the renderer is a brick" and "its a system that should be agnostic, each entitiry every tick that it wants to get render should call the render and ask it to render it on the screen".
+- **Decision:** On every tick that an entity wants to be on the screen, it sends the renderer a request to draw it. The renderer draws the requests that arrive and knows nothing about who sent them. It has no `Refresh` event and sends nothing.
+- **Why:** Entities use bricks, never the reverse ([D036](#d036)). Asking also cost an extra event and an extra system.
+- **Impact:** An entity acts today only when an event reaches it, so this needs a small kernel addition, `every_tick`, part of LLD 07, approved in [D073](#d073). The testing suite's `screen` and `renderer` bricks still ask; LLD 07 converts them in its first PR. The pattern in [D055](#d055), where a brick asks for a value it needs, stands unless Ben changes it.
+
+## D070
+
+- **Title:** Every design answers the vision before Ben reads it
+- **Recorded:** 2026-12-29
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-29, after correcting the direction of [LLD 07](../lld/07-render-retro.md) ([trace](traceability.md#21-render-retro-design)): "this oversight should be prevented in the futher, i want a constent check if we write lld that fit the vision and the overwol archhitecture, so i should not constenly check it again".
+- **Decision:** [AGENTS.md](../../AGENTS.md#vision-check) holds ten numbered questions about the vision and the architecture. Every LLD from step 07 on answers each one with a link to the part that shows it. `checks/consistency.py` rejects a missing or empty answer, and a brick in `bricks/` that draws and also sends events. A new rule reopens every open design. The script and its tests fail if a rule, the script, its tests or the CI step is removed or switched off.
+- **Why:** [D036](#d036) already said that entities use bricks and never the reverse. The first draft of LLD 07 broke it because older documents and test bricks show a brick that asks, and nothing compared the design with the rule before Ben read it.
+- **Impact:** An outline needs answers once it is expanded or has a plan. Designs 00 to 06 are exempt. A script can prove that a question was answered, not that the answer is true, so Ben still approves designs. GitHub cannot block a merge on a failed check while the repository is private on the free plan, so a red check still depends on nobody merging it. The wording of the ten rules was chosen while building the check, for Ben to approve with the PR.
+
+## D071
+
+- **Title:** Approve LLD 07 with `every_tick` in the kernel
+- **Recorded:** 2026-12-29
+- **Status:** Superseded
+- **Source:** Ben in chat on 2026-12-29: "yes i aprove the renderer redesgin but its not the issue right now", answering whether he approves the renderer design, "including `every_tick` in the kernel" ([trace](traceability.md#21-render-retro-design)).
+- **Decision:** Build step 07 as [LLD 07](../lld/07-render-retro.md) specifies, after its plan is approved.
+- **Why:** The design follows [D068](#d068) and [D069](#d069). `every_tick` lets an entity that nothing happened to still ask to be drawn.
+- **Impact:** Superseded the same day: Ben asked to "restart all the design and planing of step 07 and give me the new output using this reviewer". The new [LLD 07](../lld/07-render-retro.md) keeps `every_tick` and is approved in [D073](#d073).
+
+## D072
+
+- **Title:** TypeSafe's Jev reviews every design independently
+- **Recorded:** 2026-12-29
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-29 ([trace](traceability.md#21-render-retro-design)): "the independent reviewer should use typesafe jet model i will provide you an api key" and "create it as a small service cli that will use my api key that i will provide that you will use in the lld step". Then: "you will use it in the planing phase taking the lld that you want to create and comparing it to the general architecture and previous decidions so what i will get is the best version that fit my vision".
+- **Decision:** `checks/vision` sends each open design to Jev with one literal yes/no question for each rule of the [vision check](../../AGENTS.md#vision-check), each architecture rule in `AGENTS.md` and each decision in force about the engine. In the design stage it also compares drafts of the alternatives, so that Ben sees the one that fits best. The middle of three answers counts. For a vision question, 0.7 or more fails and 0.3 to 0.7 is unsure. For one architecture rule or decision, 0.9 fails and 0.7 is unsure, because designs that Ben had approved mostly stay under 0.9 there (LLD 05 reached 0.91 once, on "ship fast"). The result is saved in `docs/reviews/` with a fingerprint of the design, rules, questions, architecture and decisions, so a new decision reopens every design. `checks/consistency.py` rejects a design without a current result, so CI needs no key.
+- **Why:** The author cannot see its own mistake, and another copy of the same model may share it. Jev is another company's model, returns numbers that a script can act on, and never sees the author's answers.
+- **Impact:** It uses only the Python standard library. The key stays outside the repository. Each review sends the design to TypeSafe, which says that it does not train on customer data. Jev does not explain, read code or prove a design right. `checks/vision calibrate` measures the vision questions on ten designs with known answers, the first of them the real mistake; all ten are right with `jev-1.16.0`. The limits were chosen on those ten and on LLDs 02 to 06, so new designs may still surprise. A result edited by hand would pass.
+
+## D073
+
+- **Title:** Approve the restarted LLD 07 and its plan
+- **Recorded:** 2026-12-29
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-29: "yes, start to build it", answering "Are you happy with the new design and plan?" ([trace](traceability.md#21-render-retro-design)).
+- **Decision:** Build step 07 as [LLD 07](../lld/07-render-retro.md) and [plan 07](../plans/07-render-retro.md) describe, in three PRs. The kernel gains `every_tick`.
+- **Why:** The independent review ([D072](#d072)) found no conflict in either, and only this approach among four was free of one.
+- **Impact:** Replaces [D071](#d071). Each PR still stops for Ben's approval.

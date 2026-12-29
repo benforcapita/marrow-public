@@ -394,6 +394,12 @@ class Boundaries(unittest.TestCase):
                 )))
                 self.assertTrue(any(f"eng-cli -> {hop}" in error for error in errors))
 
+    def test_eng_assets_depends_on_nothing_of_ours(self):
+        for forbidden in ("eng-core", "eng-brick", "eng-gpu", "eng-control"):
+            with self.subTest(forbidden=forbidden):
+                errors = list(violations(graph(("eng-assets", forbidden, None), members=("eng-assets",))))
+                self.assertTrue(errors and "eng-assets" in errors[0], errors)
+
     def test_eng_gpu_is_kernel_free(self):
         accepted = list(violations(graph(
             ("eng-gpu", "wgpu", None),

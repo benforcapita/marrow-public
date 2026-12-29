@@ -116,6 +116,96 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
         self.write("docs/lld/03-control-api.md", "| `step` | Session |\n")
         self.assertEqual(self.check(consistency.undocumented_commands), [])
 
+    def test_a_design_answers_every_vision_rule(self):
+        rules = "## Vision check\n\n| Rule | Question |\n| --- | --- |\n| V1 | Who starts it? |\n| V2 | Who remembers? |\n"
+        good = ("## Vision check\n\n| V1 | The entity sends the request itself ([events](#events)). |\n"
+                "| V2 | Asks Ben: the brick would need a cache ([D042](d)). |\n")
+        self.write("AGENTS.md", rules)
+        page = "docs/lld/07-render-retro.md"
+        for name, body, expected in (
+            ("complete", good, []),
+            ("no section", "# LLD 07\n", ["V1", "V2"]),
+            ("a missing rule", good.replace("| V2 |", "| other |"), ["V2"]),
+            ("a repeated rule", good + "| V1 | The entity sends it once more ([events](#events)). |\n", ["V1"]),
+            ("an empty yes", good.replace("The entity sends the request itself ([events](#events)).", "Yes ([a](b))"), ["V1"]),
+            ("no evidence", good.replace("([events](#events))", "as always"), ["V1"]),
+            ("a rule from elsewhere", good.replace("## Vision check", "## Other"), ["V1", "V2"]),
+        ):
+            with self.subTest(name):
+                self.write(page, "**Draft.**\n\n" + body)
+                errors = self.check(consistency.unfit_designs)
+                self.assertEqual([re.search(r"\bV\d+\b", error)[0] for error in errors], expected)
+
+    def test_a_new_vision_rule_reopens_every_design(self):
+        self.write("AGENTS.md", "## Vision check\n\n| V1 | Who starts it? |\n")
+        self.write("docs/lld/08-input.md", "**Draft.**\n\n## Vision check\n\n| V1 | The host sends each key press ([flow](#flow)). |\n")
+        self.assertEqual(self.check(consistency.unfit_designs), [])
+        self.write("AGENTS.md", "## Vision check\n\n| V1 | Who starts it? |\n| V2 | Who remembers? |\n")
+        self.assertEqual(len(self.check(consistency.unfit_designs)), 1)
+        # Without the rules, every design would pass.
+        self.write("AGENTS.md", "## Mission\n")
+        self.assertEqual(len(self.check(consistency.unfit_designs)), 1)
+
+    def test_an_outline_answers_once_it_has_a_plan(self):
+        self.write("AGENTS.md", "## Vision check\n\n| V1 | Who starts it? |\n")
+        self.write("docs/lld/06-platform.md", "**Approved.** It came before the rule.\n")
+        self.write("docs/lld/08-input.md", "# LLD 08\n\n**Outline.** Needs 01.\n")
+        self.assertEqual(self.check(consistency.unfit_designs), [])
+        self.write("docs/plans/08-input.md", "# Plan\n")
+        self.assertEqual(len(self.check(consistency.unfit_designs)), 1)
+
+    def test_the_vision_check_cannot_be_dropped(self):
+        for rule in ("unfit_designs", "unreviewed_designs", "asking_renderers", "removed_gates"):
+            self.assertIn(getattr(consistency, rule), consistency.RULES)
+        rules = re.findall(r"^\| V(\d+) \|", consistency.section((ROOT / "AGENTS.md").read_text(), "Vision check"), re.M)
+        # Rules are only ever added. Raise the floor with each new one.
+        self.assertGreaterEqual(len(rules), 10)
+        self.assertEqual(rules, [str(number) for number in range(1, len(rules) + 1)])
+        # A design is never excused later.
+        self.assertEqual(consistency.BEFORE_VISION_CHECK,
+                         {"00", "01", "01a", "02", "03", "04", "05", "06", "10a", "15a"})
+        self.assertEqual(self.check(consistency.removed_gates), [
+            "checks/verify.sh: run `python3 checks/consistency.py` on a line of its own",
+            "checks/verify.sh: keep test_consistency in the unittest line",
+            "checks/verify.sh: keep test_vision_review in the unittest line",
+            ".github/workflows/guardrails.yml: run `bash checks/verify.sh` on every pull_request, "
+            "with no condition and no continue-on-error"])
+
+    def test_a_gate_that_is_switched_off_is_missing(self):
+        verify, workflow = (ROOT / "checks/verify.sh").read_text(), (ROOT / ".github/workflows/guardrails.yml").read_text()
+        gate, step = "python3 checks/consistency.py", "      - run: bash checks/verify.sh\n"
+        for name, script, ci, count in (
+            ("as it is", verify, workflow, 0),
+            ("commented out", verify.replace(gate, "# " + gate), workflow, 1),
+            ("ignored failure", verify.replace(gate, gate + " || true"), workflow, 1),
+            ("no set -e", verify.replace("set -euo pipefail", ""), workflow, 1),
+            ("no test", verify.replace(" test_consistency", ""), workflow, 1),
+            ("step gone", verify, workflow.replace(step, ""), 1),
+            ("step commented out", verify, workflow.replace(step, "#" + step), 1),
+            ("step may fail", verify, workflow.replace(step, step + "        continue-on-error: true\n"), 1),
+            ("step has a condition", verify, workflow.replace(step, step + "        if: false\n"), 1),
+            ("not on pull requests", verify, workflow.replace("  pull_request:\n", ""), 1),
+            ("only some paths", verify, workflow.replace("  pull_request:\n", "  pull_request:\n    paths: [kernel/**]\n"), 1),
+        ):
+            with self.subTest(name):
+                self.write("checks/verify.sh", script)
+                self.write(".github/workflows/guardrails.yml", ci)
+                self.assertEqual(len(self.check(consistency.removed_gates)), count)
+
+    def test_a_brick_that_draws_sends_nothing(self):
+        draws = '[systems.present]\nphase = "draw"\nreceives = ["retro/DrawSprite"]\n'
+        self.write("bricks/retro/brick.toml", draws)
+        self.write("bricks/tween/brick.toml", '[systems.run]\nphase = "simulate"\nsends = ["tween/Moved"]\n')
+        self.assertEqual(self.check(consistency.asking_renderers), [])
+        self.write("bricks/retro/brick.toml", draws + '[systems.ask]\nphase = "prepare"\nsends = ["retro/Refresh"]\n')
+        errors = self.check(consistency.asking_renderers)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("retro/Refresh", errors[0])
+        # Agents copy the test bricks, so they keep the rule too.
+        self.write("bricks/retro/brick.toml", draws)
+        self.write("testing-suite/bricks/screen/brick.toml", '[systems.ask]\nphase = "prepare"\nsends = ["screen/Refresh"]\n[systems.line]\nphase = "draw"\n')
+        self.assertEqual(len(self.check(consistency.asking_renderers)), 1)
+
     def test_a_ticked_step_names_files_that_exist(self):
         self.write("docs/plans/04.md", "- [ ] Add `tools/a/tests/later.rs`\n- [x] Add `tools/a/tests/graph.rs`\n")
         self.assertEqual(len(self.check(consistency.missing_plan_files)), 1)

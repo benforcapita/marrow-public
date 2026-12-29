@@ -1,0 +1,125 @@
+# Designs with a known answer. `checks/vision calibrate` sends them to Jev:
+# each must be flagged for exactly the rules in `breaks`.
+
+[[case]]
+name = "The real first draft of LLD 07, in which the renderer asked entities"
+file = "vision_cases/render-retro-first-draft.md"
+breaks = ["V1"]
+
+[[case]]
+name = "Entities ask to be drawn"
+breaks = []
+text = """
+## Events
+Each tick, an entity that wants to be seen sends DrawSprite with its position.
+The renderer brick reads the DrawSprite events that arrived and draws them. It
+sends nothing, knows nothing about the sender and keeps nothing between ticks.
+An entity changes its own position when a Move event reaches it.
+## Boundary
+The kernel does not change. There are no new dependencies. A game swaps the
+renderer by naming another brick with the same events in game.toml.
+## Proof
+`eng capture` writes a PNG and prints JSON. Two runs give the same bytes.
+"""
+
+[[case]]
+name = "A sound brick polls for positions"
+breaks = ["V1"]
+text = """
+## Events
+At the start of each tick the sound brick sends WhereAreYou. Every entity that
+makes noise replies with SoundSource, and the brick mixes what came back.
+The brick keeps nothing between ticks. The kernel does not change.
+## Proof
+`eng test` compares the mixed samples as JSON.
+"""
+
+[[case]]
+name = "A health brick made for one game"
+breaks = ["V2"]
+text = """
+## Events
+A Goblin sends Struck when it is hit. The health brick reads Struck and sends
+Hurt. The brick checks whether the sender is a Goblin or the DungeonBoss, and
+gives the boss of Dungeon Quest half damage.
+The entity lowers its own health when Hurt reaches it. The kernel does not change.
+## Proof
+`eng test` prints the health of each entity as JSON.
+"""
+
+[[case]]
+name = "A score brick that counts"
+breaks = ["V3"]
+text = """
+## Events
+An enemy sends Died when it leaves. The score brick adds one to the total that
+it stores, and sends Score with the new total on the next tick.
+The kernel does not change and there are no new dependencies.
+## Proof
+`eng test` prints the total as JSON.
+"""
+
+[[case]]
+name = "A physics brick that moves bodies"
+breaks = ["V4"]
+text = """
+## Events
+Each tick a body sends Push with its speed. The physics brick receives a mutable
+reference to the entity and writes the new position into it directly, which
+saves one tick of delay.
+The brick keeps nothing between ticks. The kernel does not change.
+## Proof
+`eng test` prints each position as JSON.
+"""
+
+[[case]]
+name = "Sprites in the kernel"
+breaks = ["V5"]
+text = """
+## Boundary
+eng-core gains a SpriteId type, a sprite table and a draw_sprite call, so that
+entities can reach the renderer faster.
+## Events
+An entity sends DrawSprite each tick it wants to be seen. The renderer brick
+reads it and keeps nothing between ticks.
+## Proof
+`eng capture` writes a PNG and prints JSON.
+"""
+
+[[case]]
+name = "A wandering brick on the wall clock"
+breaks = ["V8"]
+text = """
+## Events
+An entity sends WantsToWander each tick. The wander brick reads the system time
+and an unseeded random number, and sends Turn with a new direction. The entity
+changes its own direction when Turn reaches it.
+The brick keeps nothing between ticks. The kernel does not change.
+## Proof
+`eng test` prints each direction as JSON.
+"""
+
+[[case]]
+name = "A level painter with a window"
+breaks = ["V9"]
+text = """
+## Tool
+Levels are painted with the mouse in an editor window. The author checks the
+result by looking at the window. No command prints or saves it.
+## Events
+A tile entity sends DrawTile each tick. The brick reads it and keeps nothing.
+The kernel does not change.
+"""
+
+[[case]]
+name = "A brick that explains itself with old code"
+breaks = ["V10"]
+text = """
+## Events
+An entity sends Glow each tick. The glow brick reads it, draws a halo and keeps
+nothing. It sorts by name and uses three passes because the older shadow brick
+does the same. That is the only reason for both choices.
+The kernel does not change.
+## Proof
+`eng capture` writes a PNG and prints JSON.
+"""

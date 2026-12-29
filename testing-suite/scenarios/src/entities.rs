@@ -8,7 +8,7 @@ use eng_core::{Entity, InspectValue, Kind, Me, SystemError, event};
 use testing_checker::{self as checker, Census, Counted, Here, Roll};
 use testing_collision::{self as collision, Body, Hit, Locate};
 use testing_environment::{Environment, Event as Label, What};
-use testing_screen::{self as screen, Mark, Refresh, Show};
+use testing_screen::{self as screen, Mark, Show};
 use testing_spawner::{self as spawner, Cast, Casted, Due};
 use testing_weapon::{self as weapon, Aim, Aimed, Fired, Fly};
 
@@ -40,7 +40,7 @@ impl Enemy {
         Ok(())
     }
 
-    fn show(&mut self, _: &Refresh, me: &mut Me) -> Outcome {
+    fn show(&self, me: &mut Me) -> Outcome {
         me.send(Show {
             place: self.place,
             shape: "E".into(),
@@ -101,7 +101,7 @@ impl Bullet {
         Ok(())
     }
 
-    fn show(&mut self, _: &Refresh, me: &mut Me) -> Outcome {
+    fn show(&self, me: &mut Me) -> Outcome {
         me.send(Show {
             place: self.place,
             shape: ">".into(),
@@ -231,9 +231,9 @@ pub fn define(game: &mut LinkedGame, environment: &Environment) {
                 ])
             })
             .on(Enemy::locate)
-            .on(Enemy::show)
             .on(Enemy::hit)
-            .on(Enemy::hurt);
+            .on(Enemy::hurt)
+            .every_tick(Enemy::show);
     });
     let log = *environment;
     game.entity("bullet", |kind| {
@@ -244,8 +244,8 @@ pub fn define(game: &mut LinkedGame, environment: &Environment) {
             .create_on(move |_: &Fired| Bullet { place: 0, log })
             .on(Bullet::fly)
             .on(Bullet::locate)
-            .on(Bullet::show)
-            .on(Bullet::hit);
+            .on(Bullet::hit)
+            .every_tick(Bullet::show);
     });
     game.entity("board", |kind| {
         answer(kind);

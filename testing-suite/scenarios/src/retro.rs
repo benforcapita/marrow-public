@@ -1,0 +1,547 @@
+//! The games that show what `render-retro` can do. `flat` is a 2D game: a hero
+//! walks through a level, past a crate behind her and one in front of her. All
+//! content is made here, because reading files arrives in step 10.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use eng_assets::{
+    AssetError, Content, FIRST_CHARACTER, Font, Image, LAST_CHARACTER, Library, Map, Sprite,
+};
+use eng_brick::{GameManifest, LinkedGame, LinkedRuntime, link};
+use eng_control::capture::{self, TakePicture};
+use eng_control::{EngineError, ErrorClass};
+use eng_core::{Entity, FrameCount, InspectValue, Me, SystemError, event};
+use eng_gpu::{AdapterOverride, GpuAccess, GpuError, Mode, Picture, Session};
+use render_retro::{self as renderer, DrawMap, DrawSprite, DrawText, Focus, View2d};
+
+type Outcome = Result<(), SystemError>;
+type Verdict = Result<(), String>;
+
+fn text<E: std::fmt::Debug>(error: E) -> String {
+    format!("{error:?}")
+}
+
+const GAME: &str = "[bricks.render-retro]\nversion = \"0.1.0\"\n";
+const WHITE: u64 = 0xFFFF_FFFF;
+pub const WIDTH: u64 = 320;
+pub const HEIGHT: u64 = 180;
+
+/// The colors of the drawings below, by letter.
+const INK: &[(char, u32)] = &[
+    ('.', 0x0000_0000),
+    ('k', 0x1A1C_2CFF),
+    ('g', 0x38B7_64FF),
+    ('d', 0x2571_79FF),
+    ('b', 0x8B5A_3CFF),
+    ('n', 0x5D37_2EFF),
+    ('y', 0xFFCD_75FF),
+    ('r', 0xB13E_53FF),
+    ('s', 0xF4B4_8CFF),
+    ('u', 0x3B5D_C9FF),
+    ('w', 0xF4F4_F4FF),
+    ('c', 0x94B0_C2FF),
+];
+const SKY: u64 = 0x5DC1_EEFF;
+
+fn ink(letter: char) -> u32 {
+    INK.iter()
+        .find(|(name, _)| *name == letter)
+        .map_or(0, |(_, color)| *color)
+}
+
+fn paint(rows: &[&str]) -> Image {
+    Image {
+        width: rows.first().map_or(0, |row| row.len() as u32),
+        height: rows.len() as u32,
+        rgba: rows
+            .iter()
+            .flat_map(|row| row.chars().flat_map(|letter| ink(letter).to_be_bytes()))
+            .collect(),
+    }
+}
+
+/// Two steps of 8x12, side by side.
+const HERO: &[&str] = &[
+    "..rrrr....rrrr..",
+    ".rrrrrr..rrrrrr.",
+    ".rsksk...rsksk..",
+    ".rssss...rssss..",
+    "..sss.....sss...",
+    ".uuuuu...uuuuu..",
+    "suuuuus.suuuuus.",
+    "s.uuu.s.s.uuu.s.",
+    "..yyy.....yyy...",
+    "..u.u.....u.u...",
+    "..u..u...u..u...",
+    ".kk..kk..kk.kk..",
+];
+
+/// Grass, earth and a cloud, 8x8 each.
+const TILES: &[&str] = &[
+    "ggggggggbbbbbbbb..wwww..",
+    "gdggggdgbbnbbbbb.wwwwww.",
+    "dbdggdbdbbbbbbnbwwwwwwww",
+    "bbbddbbbbbbbbbbbwwwwwwww",
+    "bbbbbbbbbnbbbbbbcwwwwwwc",
+    "bbnbbbbbbbbbnbbb.cccccc.",
+    "bbbbbbnbbbbbbbbb........",
+    "bbbbbbbbbbbbbbbb........",
+];
+
+const CRATE: &[&str] = &[
+    "nnnnnnnnnnnn",
+    "nyyyyyyyyyyn",
+    "nybbbbbbbbyn",
+    "nybnbbbbnbyn",
+    "nybbnbbnbbyn",
+    "nybbbnnbbbyn",
+    "nybbbnnbbbyn",
+    "nybbnbbnbbyn",
+    "nybnbbbbnbyn",
+    "nybbbbbbbbyn",
+    "nyyyyyyyyyyn",
+    "nnnnnnnnnnnn",
+];
+
+/// Letters of 3x5, five rows of three bits each from the top.
+const LETTERS: &[(char, u16)] = &[
+    ('0', 0b111_101_101_101_111),
+    ('1', 0b010_110_010_010_111),
+    ('2', 0b111_001_111_100_111),
+    ('3', 0b111_001_111_001_111),
+    ('4', 0b101_101_111_001_001),
+    ('5', 0b111_100_111_001_111),
+    ('6', 0b111_100_111_101_111),
+    ('7', 0b111_001_010_010_010),
+    ('8', 0b111_101_111_101_111),
+    ('9', 0b111_101_111_001_111),
+    ('A', 0b010_101_111_101_101),
+    ('B', 0b110_101_110_101_110),
+    ('C', 0b011_100_100_100_011),
+    ('D', 0b110_101_101_101_110),
+    ('E', 0b111_100_110_100_111),
+    ('F', 0b111_100_110_100_100),
+    ('G', 0b011_100_101_101_011),
+    ('H', 0b101_101_111_101_101),
+    ('I', 0b111_010_010_010_111),
+    ('J', 0b001_001_001_101_010),
+    ('K', 0b101_101_110_101_101),
+    ('L', 0b100_100_100_100_111),
+    ('M', 0b101_111_111_101_101),
+    ('N', 0b110_101_101_101_101),
+    ('O', 0b010_101_101_101_010),
+    ('P', 0b110_101_110_100_100),
+    ('Q', 0b010_101_101_111_011),
+    ('R', 0b110_101_110_101_101),
+    ('S', 0b011_100_010_001_110),
+    ('T', 0b111_010_010_010_010),
+    ('U', 0b101_101_101_101_111),
+    ('V', 0b101_101_101_101_010),
+    ('W', 0b101_101_111_111_101),
+    ('X', 0b101_101_010_101_101),
+    ('Y', 0b101_101_010_010_010),
+    ('Z', 0b111_001_010_100_111),
+    (' ', 0),
+    ('.', 0b000_000_000_000_010),
+    (':', 0b000_010_000_010_000),
+    ('-', 0b000_000_111_000_000),
+    ('!', 0b010_010_010_000_010),
+    ('?', 0b111_001_010_000_010),
+];
+
+/// 16 columns of 4x6 cells. A letter that is not drawn above is a block.
+fn letters() -> Image {
+    let mut pixels = vec![0u32; 16 * 4 * 6 * 6];
+    for (at, character) in (FIRST_CHARACTER..=LAST_CHARACTER).enumerate() {
+        let known = LETTERS
+            .iter()
+            .find(|(name, _)| *name == character.to_ascii_uppercase());
+        let bits = known.map_or(0x7FFF, |(_, bits)| *bits);
+        for bit in 0..15 {
+            if bits >> (14 - bit) & 1 == 1 {
+                let (x, y) = (at % 16 * 4 + bit % 3, at / 16 * 6 + bit / 3);
+                pixels[y * 64 + x] = u32::MAX;
+            }
+        }
+    }
+    Image {
+        width: 64,
+        height: 36,
+        rgba: pixels.into_iter().flat_map(u32::to_be_bytes).collect(),
+    }
+}
+
+const COLUMNS: u32 = 80;
+const ROWS: u32 = 24;
+/// The row of the grass; everything below it is earth.
+const GROUND: u32 = 18;
+
+fn level() -> Map {
+    let cell = |column: u32, row: u32| match row {
+        GROUND => 1,
+        row if row > GROUND => 2,
+        // A step in the ground, and clouds.
+        row if row == GROUND - 1 && column % 27 > 22 => 1,
+        4 if column % 11 == 3 => 3,
+        8 if column % 13 == 7 => 3,
+        _ => 0,
+    };
+    Map {
+        image: "tiles".into(),
+        tile: 8,
+        columns: COLUMNS,
+        rows: ROWS,
+        cells: (0..COLUMNS * ROWS)
+            .map(|at| cell(at % COLUMNS, at / COLUMNS))
+            .collect(),
+    }
+}
+
+fn flat_content() -> Result<Content, AssetError> {
+    let mut library = Library::new();
+    library
+        .image("hero", paint(HERO))
+        .image("tiles", paint(TILES))
+        .image("crate", paint(CRATE))
+        .image("letters", letters())
+        .sprite(
+            "hero/walk",
+            Sprite {
+                image: "hero".into(),
+                x: 0,
+                y: 0,
+                width: 8,
+                height: 12,
+                frames: 2,
+                pivot_x: 4,
+                pivot_y: 12,
+                units_per_pixel: 1.0,
+            },
+        )
+        .sprite(
+            "crate",
+            Sprite {
+                image: "crate".into(),
+                x: 0,
+                y: 0,
+                width: 12,
+                height: 12,
+                frames: 1,
+                pivot_x: 6,
+                pivot_y: 12,
+                units_per_pixel: 1.0,
+            },
+        )
+        .map("level", level())
+        .font(
+            "small",
+            Font {
+                image: "letters".into(),
+                cell_width: 4,
+                cell_height: 6,
+                columns: 16,
+            },
+        );
+    library.finish()
+}
+
+event!(
+    /// The hero tells herself to take the next step.
+    Step for hero { hero: Entity }
+);
+
+/// Walks one pixel to the right in each tick.
+struct Hero {
+    x: f32,
+    y: f32,
+    steps: u64,
+}
+
+impl Hero {
+    fn step(&mut self, _: &Step, _: &mut Me) -> Outcome {
+        self.x += 1.0;
+        self.steps += 1;
+        Ok(())
+    }
+
+    fn show(&self, me: &mut Me) -> Outcome {
+        me.send(Step { hero: me.id() });
+        me.send(Focus {
+            x: self.x,
+            y: self.y,
+            z: 0.0,
+        });
+        me.send(DrawSprite {
+            sprite: "hero/walk".into(),
+            frame: self.steps / 8 % 2,
+            x: self.x,
+            y: self.y,
+            z: 0.0,
+            layer: 1,
+            flip: false,
+            tint: WHITE,
+        });
+        me.send(DrawText {
+            font: "small".into(),
+            text: format!("Marrow\nsteps: {}", self.steps),
+            x: 8,
+            y: 8,
+            layer: 0,
+            color: 0x1A1C_2CFF,
+        });
+        Ok(())
+    }
+}
+
+struct Crate {
+    x: f32,
+    layer: i64,
+}
+
+/// The resolution, and how far the hero is from the middle.
+struct Camera {
+    y: f32,
+}
+
+/// The top of the grass.
+const FLOOR: f32 = ((ROWS - GROUND) * 8) as f32;
+
+fn define(game: &mut LinkedGame) {
+    game.entity("hero", |kind| {
+        kind.uses(renderer::NAME)
+            .at_start(Hero {
+                x: 200.0,
+                y: FLOOR,
+                steps: 0,
+            })
+            .inspect_with(|hero| {
+                BTreeMap::from([
+                    ("x".into(), InspectValue::F32(hero.x)),
+                    ("steps".into(), InspectValue::U64(hero.steps)),
+                ])
+            })
+            .on(Hero::step)
+            .every_tick(Hero::show);
+    });
+    game.entity("crate", |kind| {
+        kind.uses(renderer::NAME)
+            .at_start(Crate { x: 262.0, layer: 0 })
+            .at_start(Crate { x: 322.0, layer: 2 })
+            .every_tick(|own: &Crate, me| {
+                me.send(DrawSprite {
+                    sprite: "crate".into(),
+                    frame: 0,
+                    x: own.x,
+                    y: FLOOR,
+                    z: 0.0,
+                    layer: own.layer,
+                    flip: false,
+                    tint: WHITE,
+                });
+                Ok(())
+            });
+    });
+    game.entity("level", |kind| {
+        kind.uses(renderer::NAME).at_start(()).every_tick(|(), me| {
+            me.send(DrawMap {
+                map: "level".into(),
+                x: 0.0,
+                y: (ROWS * 8) as f32,
+                z: 0.0,
+                layer: 0,
+            });
+            Ok(())
+        });
+    });
+    game.entity("camera", |kind| {
+        kind.uses(renderer::NAME)
+            .at_start(Camera { y: 42.0 })
+            .every_tick(|camera: &Camera, me| {
+                me.send(View2d {
+                    width: WIDTH,
+                    height: HEIGHT,
+                    x: 0.0,
+                    y: camera.y,
+                    background: SKY,
+                });
+                Ok(())
+            });
+    });
+}
+
+/// Links a game by its name, as a host would: both handles go to the renderer.
+pub fn compose(name: &str, access: &GpuAccess) -> Result<LinkedRuntime, EngineError> {
+    if name != "flat" {
+        let problem = format!("There is no game {name:?}.");
+        return Err(EngineError::usage(
+            "capture.invalid_args",
+            problem,
+            "Pass --game flat.",
+        ));
+    }
+    let content = flat_content()
+        .map_err(|error| EngineError::project(error.code, error.message, error.hint))?;
+    let game = GameManifest::parse("game.toml", GAME)?;
+    let mut game = link(&game, &[renderer::brick(access, &content)?])?;
+    define(&mut game);
+    Ok(game.initialize()?)
+}
+
+/// The window behind a capture. Its size does not matter.
+const BEHIND: Mode = Mode::Offscreen {
+    width: 1,
+    height: 1,
+};
+
+pub fn open(name: &str, adapter: AdapterOverride) -> Result<(LinkedRuntime, Session), EngineError> {
+    let session = Session::create(&BEHIND, adapter).map_err(to_engine)?;
+    let runtime = compose(name, &session.access())?;
+    Ok((runtime, session))
+}
+
+fn to_engine(error: GpuError) -> EngineError {
+    EngineError::new(ErrorClass::Runtime, error.code, error.message, error.hint)
+}
+
+/// What a host hands to `eng-control` so that it can capture.
+pub fn camera(session: Session) -> TakePicture {
+    Box::new(move || {
+        let Picture {
+            width,
+            height,
+            rgba,
+        } = session.picture().map_err(to_engine)?;
+        Ok(capture::Picture {
+            width,
+            height,
+            rgba,
+        })
+    })
+}
+
+/// `testing-suite capture`: the command of `eng`, with a game linked in.
+pub fn capture_game(
+    name: &str,
+    adapter: AdapterOverride,
+    frames: &[u64],
+    out: &Path,
+) -> Result<serde_json::Value, EngineError> {
+    let (mut runtime, session) = open(name, adapter)?;
+    capture::capture(&mut runtime, &mut camera(session), frames, out)
+}
+
+fn pixel(picture: &Picture, x: usize, y: usize) -> u32 {
+    let at = (y * picture.width as usize + x) * 4;
+    picture.rgba[at..at + 4]
+        .iter()
+        .fold(0, |color, part| color << 8 | u32::from(*part))
+}
+
+/// The hero stays with her feet at (160, 132), and the level passes behind her.
+fn expect(tick: u64, picture: &Picture) -> Verdict {
+    let sky = SKY as u32;
+    let mut places = vec![
+        ("the sky", 300, 100, sky),
+        ("the grass under her", 160, 132, ink('g')),
+        ("the earth", 160, 148, ink('b')),
+        ("the last row of the earth", 160, 179, ink('b')),
+        ("the M", 8, 8, ink('k')),
+        ("the gap between the letters", 11, 8, sky),
+    ];
+    let hero = [
+        ("her hair", 157, 121, ink('r')),
+        ("her shirt", 157, 125, ink('u')),
+    ];
+    places.extend(match tick {
+        2 => vec![
+            hero[0],
+            hero[1],
+            ("the back crate", 216, 120, ink('n')),
+            ("the front crate", 276, 120, ink('n')),
+        ],
+        60 => vec![
+            hero[0],
+            hero[1],
+            ("the back crate", 169, 120, ink('n')),
+            ("the front crate", 218, 120, ink('n')),
+        ],
+        64 => vec![
+            hero[0],
+            hero[1],
+            ("the crate behind her", 154, 120, ink('n')),
+        ],
+        // The front crate reaches her, and then hides her.
+        120 => vec![
+            hero[0],
+            hero[1],
+            ("the crate before her", 158, 120, ink('n')),
+        ],
+        _ => vec![
+            ("the crate over her hair", 157, 121, ink('y')),
+            ("the crate over her shirt", 157, 125, ink('b')),
+        ],
+    });
+    for (name, x, y, color) in places {
+        let found = pixel(picture, x, y);
+        if found != color {
+            return Err(format!(
+                "tick {tick}: {name} at ({x}, {y}) is {found:08x}, not {color:08x}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+const TICKS: [u64; 5] = [2, 60, 64, 120, 124];
+
+/// Plays `flat` and returns the picture of each tick in `TICKS`.
+fn pictures(lose_device: bool) -> Result<(Vec<Picture>, LinkedRuntime), String> {
+    let (mut runtime, session) = open("flat", AdapterOverride::Auto).map_err(text)?;
+    let mut pictures = Vec::new();
+    for tick in TICKS {
+        let ahead = tick - runtime.tick().0;
+        runtime.run(FrameCount(ahead)).map_err(text)?;
+        if lose_device && tick == 64 {
+            session.destroy_device().map_err(text)?;
+        }
+        runtime.draw().map_err(text)?;
+        pictures.push(session.picture().map_err(text)?);
+    }
+    Ok((pictures, runtime))
+}
+
+pub fn a_2d_game_shows_the_right_pixels() -> Verdict {
+    let (first, _) = pictures(false)?;
+    for (tick, picture) in TICKS.into_iter().zip(&first) {
+        if (picture.width, picture.height) != (WIDTH as u32, HEIGHT as u32) {
+            return Err(format!(
+                "tick {tick} is {}x{}",
+                picture.width, picture.height
+            ));
+        }
+        expect(tick, picture)?;
+    }
+    if pictures(false)?.0 != first {
+        return Err("two runs showed different pictures".into());
+    }
+    Ok(())
+}
+
+pub fn drawing_a_2d_game_changes_nothing() -> Verdict {
+    let (seen, drawn) = pictures(false)?;
+    let (seen_again, lost) = pictures(true)?;
+    if seen != seen_again {
+        return Err("a lost device changed the pictures".into());
+    }
+    let dormant = Session::create(&Mode::Dormant, AdapterOverride::None).map_err(text)?;
+    let mut never = compose("flat", &dormant.access()).map_err(text)?;
+    never.run(FrameCount(124)).map_err(text)?;
+    let expected = never.inspect().map_err(text)?;
+    for (name, runtime) in [("drawing", drawn), ("a lost device", lost)] {
+        if runtime.inspect().map_err(text)? != expected {
+            return Err(format!("{name} changed the entities"));
+        }
+    }
+    Ok(())
+}

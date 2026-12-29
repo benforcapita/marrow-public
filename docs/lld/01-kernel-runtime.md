@@ -79,7 +79,7 @@ Brick::prepare | simulate | react(name, system) -> Recommended<'_>
 Brick::draw(name, reading_system) -> Recommended<'_>
 Recommended::after(system)
 RuntimeBuilder::entity(name, define)
-Kind::uses(brick), at_start(values), create_on(event), on(event)
+Kind::uses(brick), at_start(values), create_on(event), on(event), every_tick(speak)
 Me::id(), tick(), send(event), leave()
 RuntimeBuilder::adjust(brick, system, change)
 Registration::phase(phase), after(system), after_brick(brick), unordered()

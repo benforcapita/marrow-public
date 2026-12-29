@@ -68,7 +68,7 @@ upstream repository instead, ignore that file — it is for contributors there.
 
 | Stage | Skill to use | Result |
 | --- | --- | --- |
-| 1. Design | `using-git-worktrees`, `brainstorming`, pstack `architect` | The design doc (in marrow: the LLD in `docs/lld/`). **The human approves it.** |
+| 1. Design | `using-git-worktrees`, `brainstorming`, pstack `architect` | The design doc (in marrow: the LLD in `docs/lld/`), which answers each rule of the project's vision check and passes its independent review against the architecture and earlier decisions (in marrow: `checks/vision`). **The human approves it.** |
 | 2. Plan | `writing-plans` | Small, testable tasks (in marrow: `docs/plans/NN-topic.md`). **The human approves it.** |
 | 3. Build | `executing-plans`, `test-driven-development`, pstack principles | A failing test before each behavior change, and the project's verification entry point before each commit |
 | 4. Fix bugs | `systematic-debugging` | The root cause, and a guardrail if one was missing |

@@ -27,7 +27,7 @@ fn repo_root() -> Result<PathBuf, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn repo_root_has_seven_manifest_only_planned_mvp_bricks() -> TestResult {
+fn repo_root_has_the_seven_mvp_bricks_and_only_built_ones_have_a_crate() -> TestResult {
     let bricks_dir = repo_root()?.join("bricks");
     assert!(
         bricks_dir.is_dir(),
@@ -42,16 +42,16 @@ fn repo_root_has_seven_manifest_only_planned_mvp_bricks() -> TestResult {
         if !dir.is_dir() {
             continue;
         }
-        assert!(
-            !dir.join("Cargo.toml").exists(),
-            "planned brick {} must be manifest-only (no placeholder Cargo.toml)",
-            dir.display()
-        );
         let manifest_path = dir.join("brick.toml");
         let raw = fs::read_to_string(&manifest_path)?;
         let rel = format!("bricks/{}/brick.toml", entry.file_name().display());
         let parsed = BrickManifest::parse(&rel, &raw)?;
-        assert_eq!(parsed.status(), BrickStatus::Planned);
+        assert_eq!(
+            parsed.status() != BrickStatus::Planned,
+            dir.join("Cargo.toml").exists(),
+            "{} must have a crate once it is more than planned, and no placeholder before",
+            dir.display()
+        );
         assert_eq!(parsed.version().to_string(), "0.1.0");
         found.insert(parsed.name().to_owned(), parsed);
     }

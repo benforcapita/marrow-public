@@ -2,6 +2,7 @@
 //! export, unified `EngineError`, live session state machine, strict control
 //! codec, and JSON-RPC 2.0 transport.
 
+pub mod capture;
 pub mod codec;
 pub mod dispatch;
 pub mod error;
@@ -9,6 +10,7 @@ pub mod graph;
 pub mod graph_render;
 pub mod jsonrpc;
 pub mod mcp;
+pub mod png;
 pub mod project;
 pub mod schema;
 pub mod session;

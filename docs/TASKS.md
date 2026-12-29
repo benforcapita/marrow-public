@@ -9,7 +9,7 @@ not claims about what works today.
 
 ## Where we left off
 
-**29 December 2026: step 06 is closed — PRs #48 and #49, the follow-up hardening ([PR #52](https://github.com/benforcapita/marrow-engine/pull/52), closing Issues #51 and #50), and the manual macOS keyboard pass; next is step 07 (`render-retro`).**
+**29 December 2026: PR 1 of step 07 is built and waits for Ben's review: entities ask to be drawn, `render-retro` draws 2D games, and `capture` writes PNGs. Step 06 is closed.**
 Update this section whenever work stops. The [trace](wiki/traceability.md#19-platform-and-gpu-design) has the reasoning and evidence.
 
 | Part | State |
@@ -19,14 +19,15 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#19-pla
 | Control API & CLI (step 03) | Built and merged ([D056](wiki/decisions.md#d056)): `eng-control`, `eng` CLI, host-only `inspect`, live session worker, JSON-RPC `eng serve`, MCP stdio adapter, and cross-adapter parity suite |
 | System graph (step 04) | Built ([D057](wiki/decisions.md#d057)): `BrickStatus` + `resolve()` maturity guard, seven planned MVP brick manifests (`bricks/<name>/brick.toml`), pure-`std` SHA-256 + `test-results.json` staleness, `GraphModel`, JSON/HTML/Mermaid renderers, and `graph` command across CLI, JSON-RPC `eng serve`, and MCP with cross-adapter parity tests |
 | Scenes (step 05) | Built ([D058](wiki/decisions.md#d058)): `TypeRegistry`, `.scene.json` and `.prefab.json` files, nested prefabs with overrides, all-or-nothing startup spawning, saving, JSON Schema export, `start_scene` in `game.toml`, and scene checks in `eng check` |
-| Production bricks | Seven manifest-only planned MVP bricks (`render-retro`, `input`, `audio`, `collision`, `hud`, `tween`, `debug`); individual brick implementations start in steps 07–11 ([D033](wiki/decisions.md#d033), [D057](wiki/decisions.md#d057)) |
+| Production bricks | `render-retro` draws 2D (step 07, PR 1). Six manifest-only planned MVP bricks (`input`, `audio`, `collision`, `hud`, `tween`, `debug`) follow in steps 08 to 11 ([D033](wiki/decisions.md#d033), [D057](wiki/decisions.md#d057)) |
 | [Testing suite](wiki/kernel.md#the-testing-suite) | Eight test bricks (including `testing-keys` and `testing-renderer`), four kinds of entity, six kernel scenarios, four offscreen GPU proofs, four-adapter control parity suite, and cross-adapter graph parity suite, all passing. Run `cargo run -p testing-suite` |
-| Platform & GPU (step 06) | Built ([PR #48](https://github.com/benforcapita/marrow-engine/pull/48) for `eng-gpu`, `testing-keys`, `testing-renderer`, and offscreen proofs; [PR #49](https://github.com/benforcapita/marrow-engine/pull/49) for `eng-platform` and windowed lifecycle proof; [PR #52](https://github.com/benforcapita/marrow-engine/pull/52) for Issues #51 and #50 hardening, [D066](wiki/decisions.md#d066)). Manual macOS keyboard pass done 2026-12-29 (`cargo run -p testing-suite -- --manual-keyboard`): real arrow keys moved the marker exactly, clean close, exit 0. |
-| Steps 07 to 15 | Not started. |
+| Platform & GPU (step 06) | Built ([PR #48](https://github.com/benforcapita/marrow-engine/pull/48) for `eng-gpu`, `testing-keys`, `testing-renderer`, and offscreen proofs; [PR #49](https://github.com/benforcapita/marrow-engine/pull/49) for `eng-platform` and windowed lifecycle proof; [PR #52](https://github.com/benforcapita/marrow-engine/pull/52) for Issues #51 and #50 hardening, [D066](wiki/decisions.md#d066)). Manual macOS keyboard pass done 2026-12-29 (`cargo run -p testing-suite -- --manual-keyboard`): arrow-key events injected at the macOS level by the agent's computer-control tool, not typed by hand, moved the marker exactly; clean close, exit 0. |
+| Renderer (step 07) | PR 1 of 3 built ([D073](wiki/decisions.md#d073)): `every_tick`, `eng-assets`, the picture target, 2D sprites, maps and text, and `capture`. 3D and windows follow |
+| Steps 08 to 15 | Not started. |
 
 **Pick up here:**
 
-**Step 07:** draft and approve [LLD 07: `render-retro`](lld/07-render-retro.md).
+**Step 07:** Ben reviews PR 1. Then PR 2 of [plan 07](plans/07-render-retro.md) adds 3D ([LLD 07](lld/07-render-retro.md)).
 The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
 
 ## Before implementation
@@ -114,7 +115,7 @@ Needs: 02, 05, 06.
 
 - [ ] Provide `renderer` through camera, sprite, atlas, tilemap, mesh, material, light and text data. Test side, follow and free cameras.
 - [ ] Combine vertex-lit meshes, fog, sprites and text in one virtual target. Present at integer nearest-neighbour scale.
-- [ ] Run `eng capture --frames 1,60,120 --out shots/` on 2D and mixed 3D fixtures. Verify virtual-size PNGs and attach them to the PR.
+- [ ] Capture frames 2, 60 and 120 of the 2D and mixed 3D fixtures through the testing suite ([D068](wiki/decisions.md#d068)). Verify virtual-size PNGs and attach them to the PR.
 
 ### 08. [Input and record/replay](lld/08-input-replay.md)
 

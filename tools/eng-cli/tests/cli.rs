@@ -567,3 +567,67 @@ fn check_rejects_a_scene_symlink_that_leaves_the_project() -> Result<(), Box<dyn
     fs::remove_dir_all(&outside)?;
     Ok(())
 }
+
+#[test]
+fn capture_is_parsed_and_stock_eng_has_no_renderer() -> Result<(), Box<dyn std::error::Error>> {
+    let code = |args: &[&str]| -> Result<(Option<i32>, String), Box<dyn std::error::Error>> {
+        let output = eng(args)?;
+        assert!(output.stdout.is_empty(), "{args:?}");
+        let error: Value = serde_json::from_slice(&output.stderr)?;
+        Ok((
+            output.status.code(),
+            error["code"].as_str().unwrap_or_default().into(),
+        ))
+    };
+    let (status, name) = code(&["capture", "--frames", "2,60,120", "--out", "shots"])?;
+    assert_eq!((status, name.as_str()), (Some(1), "capture.no_renderer"));
+    for (args, expected) in [
+        (&["capture"][..], "capture.invalid_args"),
+        (&["capture", "--frames", "2"], "capture.invalid_args"),
+        (&["capture", "--out", "shots"], "capture.invalid_args"),
+        (
+            &["capture", "--frames", "2", "--out", "a", "--out", "b"],
+            "capture.invalid_args",
+        ),
+        (
+            &["capture", "--frames", "2", "--frames", "3", "--out", "a"],
+            "capture.invalid_args",
+        ),
+        (
+            &["capture", "--connect", "a:1", "--connect", "b:1"],
+            "capture.invalid_args",
+        ),
+        (&["capture", "--connect"], "capture.invalid_args"),
+        (
+            &["capture", "--frames", "2,", "--out", "a"],
+            "capture.invalid_frames",
+        ),
+        (
+            &["capture", "--frames", "2, 3", "--out", "a"],
+            "capture.invalid_frames",
+        ),
+        (
+            &["capture", "--frames", "+2", "--out", "a"],
+            "capture.invalid_frames",
+        ),
+        (
+            &["capture", "--frames", "", "--out", "a"],
+            "capture.invalid_frames",
+        ),
+    ] {
+        let (status, name) = code(args)?;
+        assert_eq!((status, name.as_str()), (Some(2), expected), "{args:?}");
+    }
+    let (_, name) = code(&[
+        "capture",
+        "--frames",
+        "2",
+        "--out",
+        "a",
+        "--connect",
+        "127.0.0.1:1",
+    ])?;
+    assert_eq!(name, "io.failed", "it must ask the server");
+    assert!(!std::path::Path::new("shots").exists());
+    Ok(())
+}

@@ -4,8 +4,10 @@
 
 mod access;
 mod error;
+mod picture;
 mod session;
 
 pub use access::{Frame, GpuAccess};
 pub use error::GpuError;
+pub use picture::{Picture, PictureTarget};
 pub use session::{AdapterOverride, Mode, Session};

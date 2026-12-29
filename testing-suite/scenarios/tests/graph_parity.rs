@@ -137,7 +137,7 @@ fn graph_parity_across_offline_cli_jsonrpc_mcp_and_linked_fixture() -> TestResul
     let root = repo_root()?;
     let root_str = root.display().to_string();
 
-    // 1. Repo-root offline CLI graph discovers all 7 planned MVP bricks with status=planned, test_status=missing.
+    // 1. Repo-root offline CLI graph discovers all 7 MVP bricks with their status, test_status=missing.
     let (code, offline_val, offline_err) = call_cli(&["graph", "--path", &root_str, "--json"])?;
     assert_eq!(code, ExitCode::SUCCESS, "stderr: {offline_err:?}");
     let offline_model: GraphModel = serde_json::from_value(offline_val.ok_or("missing stdout")?)?;
@@ -156,8 +156,13 @@ fn graph_parity_across_offline_cli_jsonrpc_mcp_and_linked_fixture() -> TestResul
             .nodes
             .iter()
             .find(|n| n.id == format!("brick:{brick_name}@0.1.0"))
-            .ok_or_else(|| format!("missing planned brick node {brick_name}"))?;
-        assert_eq!(node.status.as_deref(), Some("planned"));
+            .ok_or_else(|| format!("missing brick node {brick_name}"))?;
+        let status = if brick_name == "render-retro" {
+            "in-progress"
+        } else {
+            "planned"
+        };
+        assert_eq!(node.status.as_deref(), Some(status));
         assert_eq!(node.test_status.as_deref(), Some("missing"));
     }
 

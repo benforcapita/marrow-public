@@ -1,6 +1,6 @@
 # LLD 10: Assets and hot reload
 
-**Outline.** Needs 01, 05. `eng-assets` owns loading, identity, watching and packing. Bricks consume assets through handles.
+**Outline.** Needs 01, 05. `eng-assets` owns loading, identity, watching and packing. [Step 07](07-render-retro.md#content) creates it with an in-memory library. Bricks consume assets through handles.
 
 ## Contract and flow
 

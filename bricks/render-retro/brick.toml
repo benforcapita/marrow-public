@@ -1,23 +1,32 @@
 name = "render-retro"
 version = "0.1.0"
-status = "planned"
+status = "in-progress"
 provides = ["renderer"]
 
 [capabilities.renderer]
-events = ["DrawSprite", "SetCamera"]
-controls = ["set-camera"]
+events = ["View2d", "Focus", "DrawSprite", "DrawMap", "DrawText"]
+
+[events.View2d]
+fields = { width = "u64", height = "u64", x = "f32", y = "f32", background = "u64" }
+
+[events.Focus]
+fields = { x = "f32", y = "f32", z = "f32" }
 
 [events.DrawSprite]
-fields = { sprite = "string", x = "f32", y = "f32", layer = "i64" }
+fields = { sprite = "string", frame = "u64", x = "f32", y = "f32", z = "f32", layer = "i64", flip = "bool", tint = "u64" }
 
-[events.SetCamera]
-fields = { x = "f32", y = "f32", zoom = "f32" }
+[events.DrawMap]
+fields = { map = "string", x = "f32", y = "f32", z = "f32", layer = "i64" }
 
-[controls.set-camera]
-effect = "write"
-event = "SetCamera"
-params = { x = "f32", y = "f32", zoom = "f32" }
+[events.DrawText]
+fields = { font = "string", text = "string", x = "i64", y = "i64", layer = "i64", color = "u64" }
 
 [systems.present]
 phase = "draw"
-receives = ["render-retro/DrawSprite", "render-retro/SetCamera"]
+receives = [
+    "render-retro/View2d",
+    "render-retro/Focus",
+    "render-retro/DrawSprite",
+    "render-retro/DrawMap",
+    "render-retro/DrawText",
+]

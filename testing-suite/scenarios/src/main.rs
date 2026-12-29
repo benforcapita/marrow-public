@@ -1,7 +1,9 @@
 //! `cargo run -p testing-suite` shows the fight and runs every scenario.
 
+use std::ffi::OsString;
 use std::process::ExitCode;
 
+use eng_control::EngineError;
 use eng_gpu::{Mode, Session};
 use eng_platform::windowed::adapter_override_from_env;
 
@@ -38,7 +40,71 @@ fn offscreen_check() -> ExitCode {
     }
 }
 
+/// `capture --game flat --frames 2,60 --out shots/`. As strict as `eng capture`,
+/// which will do this for any project from step 15.
+fn capture(mut args: impl Iterator<Item = OsString>) -> Result<serde_json::Value, EngineError> {
+    const USE: &str = "Use capture --game flat --frames N,N,... --out <dir>.";
+    let usage = |code: &str, problem: String| EngineError::usage(code, problem, USE);
+    let (mut game, mut frames, mut out) = (None, None, None);
+    while let Some(flag) = args.next() {
+        let place = match flag.to_str() {
+            Some("--game") => &mut game,
+            Some("--frames") => &mut frames,
+            Some("--out") => &mut out,
+            _ => {
+                return Err(usage(
+                    "capture.invalid_args",
+                    format!("Unknown argument {flag:?}."),
+                ));
+            }
+        };
+        let value = args.next().and_then(|value| value.into_string().ok());
+        if place.is_some() || value.is_none() {
+            return Err(usage(
+                "capture.invalid_args",
+                format!("Pass {flag:?} once, with a value."),
+            ));
+        }
+        *place = value;
+    }
+    let (Some(game), Some(frames), Some(out)) = (game, frames, out) else {
+        return Err(usage(
+            "capture.invalid_args",
+            "An argument is missing.".into(),
+        ));
+    };
+    let number = |text: &str| {
+        let digits = text.bytes().all(|byte| byte.is_ascii_digit());
+        digits.then(|| text.parse::<u64>().ok()).flatten()
+    };
+    let frames: Option<Vec<u64>> = frames.split(',').map(number).collect();
+    let frames = frames.ok_or_else(|| {
+        usage(
+            "capture.invalid_frames",
+            "--frames is not a list of tick numbers.".into(),
+        )
+    })?;
+    let adapter = adapter_override_from_env()
+        .map_err(|error| EngineError::usage(error.code, error.message, error.hint))?;
+    testing_suite::retro::capture_game(&game, adapter, &frames, out.as_ref())
+}
+
 fn main() -> ExitCode {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|first| first == "capture")
+    {
+        return match capture(std::env::args_os().skip(2)) {
+            Ok(shots) => {
+                println!("{shots}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{}", serde_json::json!(error));
+                ExitCode::from(error.cli_exit_code())
+            }
+        };
+    }
     if std::env::args().any(|arg| arg == "--offscreen-check") {
         return offscreen_check();
     }

@@ -2,10 +2,12 @@
 //! construction. Every drawing call happens inside a frame scope the brick
 //! opens through it; bookkeeping around the frame stays here.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use crate::GpuError;
+use crate::picture::{PictureTarget, PictureTextures};
 use crate::session::{
     Inner, Target, configure_surface, recreate_gpu, surface_configure_error, try_lock_inner,
 };
@@ -108,6 +110,10 @@ impl GpuAccess {
         let Some(gpu) = guard.gpu.as_mut() else {
             return Ok(false);
         };
+        // Only a picture that this frame draws may be read back.
+        if let Some(picture) = gpu.picture.as_mut() {
+            picture.drawn = false;
+        }
         // Check the loss flag before touching the device: in wgpu 31.0.1,
         // Device::poll panics on Vulkan ERROR_DEVICE_LOST instead of returning
         // an error, so we never poll inside frame(). Every loss — between
@@ -379,6 +385,16 @@ fn acquire(gpu: &mut crate::session::Gpu) -> Result<Option<wgpu::SurfaceTexture>
     }
 }
 
+/// The entry of a store, created on first use.
+fn keep<T>(store: &mut BTreeMap<String, Arc<T>>, key: &str, create: impl FnOnce() -> T) -> Arc<T> {
+    if let Some(kept) = store.get(key) {
+        return Arc::clone(kept);
+    }
+    let made = Arc::new(create());
+    store.insert(key.into(), Arc::clone(&made));
+    made
+}
+
 impl Frame<'_> {
     /// The device renderer bricks create pipelines and buffers on.
     pub fn device(&self) -> &wgpu::Device {
@@ -433,6 +449,34 @@ impl Frame<'_> {
     /// surface supports it). Pipelines must be built against this.
     pub fn format(&self) -> wgpu::TextureFormat {
         self.gpu.format
+    }
+
+    /// Opens this frame's picture at the size the game asks for, whatever the
+    /// size of the window. The host reads it with `Session::picture`.
+    pub fn picture(&mut self, width: u32, height: u32) -> Result<PictureTarget, GpuError> {
+        PictureTextures::open(&mut self.gpu.picture, &self.gpu.device, width, height)
+    }
+
+    /// Looks up a stored texture, uploading it the first time. Keys name fixed
+    /// content, so the store holds no more than the content library does. A lost
+    /// device drops the entries, and the next use uploads them again.
+    pub fn texture(
+        &mut self,
+        key: &str,
+        create: impl FnOnce(&wgpu::Device, &wgpu::Queue) -> wgpu::Texture,
+    ) -> Arc<wgpu::Texture> {
+        let (device, queue) = (&self.gpu.device, &self.gpu.queue);
+        keep(&mut self.gpu.textures, key, || create(device, queue))
+    }
+
+    /// The same as [`Frame::texture`], for a buffer.
+    pub fn buffer(
+        &mut self,
+        key: &str,
+        create: impl FnOnce(&wgpu::Device, &wgpu::Queue) -> wgpu::Buffer,
+    ) -> Arc<wgpu::Buffer> {
+        let (device, queue) = (&self.gpu.device, &self.gpu.queue);
+        keep(&mut self.gpu.buffers, key, || create(device, queue))
     }
 
     /// Looks up a stored render pipeline, creating it the first time. The

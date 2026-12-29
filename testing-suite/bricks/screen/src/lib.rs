@@ -1,19 +1,14 @@
-//! Draws a line of text from what entities show it. It never looks at them.
+//! Draws a line of text from what entities ask it to show. It never asks them.
 
 use eng_brick::{ManifestError, NativeBrick, publish};
-use eng_core::{Reader, Tick, Writer};
+use eng_core::{Reader, Tick};
 use testing_environment::{Environment, Picture};
 
 pub const NAME: &str = "screen";
 const WIDTH: usize = 36;
 
 publish!(
-    /// Asks everything visible to show itself.
-    Refresh {}
-);
-
-publish!(
-    /// An entity's answer to `Refresh`.
+    /// An entity asks to be shown in the next picture.
     Show { place: u64, shape: String }
 );
 
@@ -26,10 +21,6 @@ publish!(
 pub fn brick(environment: &Environment) -> Result<NativeBrick, ManifestError> {
     let environment = *environment;
     let make = move |brick: &mut eng_core::Brick| {
-        brick.prepare("ask", |mut out: Writer<Refresh>| {
-            out.send(Refresh {});
-            Ok(())
-        });
         brick.draw(
             "line",
             move |tick: Tick, shown: Reader<Show>, marks: Reader<Mark>| {
@@ -53,7 +44,6 @@ pub fn brick(environment: &Environment) -> Result<NativeBrick, ManifestError> {
     };
     Ok(
         NativeBrick::new("screen/brick.toml", include_str!("../brick.toml"), make)?
-            .exports::<Refresh>()
             .exports::<Show>()
             .exports::<Mark>(),
     )

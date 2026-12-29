@@ -50,7 +50,7 @@ Both new crates live outside the kernel at `engine/`. The kernel is unchanged:
 `run_with_input` and `Runtime::draw` are the only seams step 06 uses, and both
 already exist. `eng-brick`, `eng-control` and `eng-cli` are unchanged. Windowed
 and offscreen runs are exercised through the testing-suite runner; CLI wiring
-arrives in step 07 when `render-retro` makes windows and capture meaningful.
+waits for step 15, when `eng` can link a game ([D068](../wiki/decisions.md#d068)).
 
 - **`engine/eng-platform`** owns host lifecycle: the winit event loop and
   window, focus, resize, suspension and shutdown, fixed-tick pacing (the one
@@ -154,7 +154,7 @@ Who issues wgpu calls, the pin LLD 00 requires:
 Frame access is scoped: `access.frame(|frame| …)`. The scope is a no-op when
 suspended, zero-size or dormant, and its borrow cannot escape. Renderer-created
 resources persist in the session's keyed store under stable keys the renderer
-supplies; step 07 designs eviction and real content keys.
+supplies; [LLD 07](07-render-retro.md#what-is-added) designs content keys.
 
 Device loss: `eng-gpu` detects it, recreates the device and clears stored
 pipelines so the renderer's creation closures rebuild them lazily on their next
@@ -259,7 +259,9 @@ Committed in the testing suite and run in CI — in the build, not a spike:
    session) and `ENG_GPU_ADAPTER=none` to verify `platform.no_adapter`
    fail-closed behavior. Real keyboard capture is verified on macOS: the
    manual pass (`cargo run -p testing-suite -- --manual-keyboard`, 2026-12-29)
-   moved the marker exactly with real arrow keys and closed cleanly, exit 0.
+   moved the marker exactly and closed cleanly, exit 0. The agent's
+   computer-control tool injected the key events at the macOS level; nobody
+   typed on a physical keyboard.
 6. **Input capture as data.** Scripted input translates into the documented
    raw types exactly.
 

@@ -1,21 +1,16 @@
-//! Draws what entities paint, through the GPU access the host handed its
-//! constructor once. It never looks at them. Every drawing call in the
+//! Draws the cells that entities ask for, through the GPU access the host handed its
+//! constructor once. It never asks them. Every drawing call in the
 //! workspace lives in renderer bricks like this one; `eng-gpu` does bookkeeping only.
 
 use eng_brick::{ManifestError, NativeBrick, publish};
-use eng_core::{Reader, SystemError, Writer};
+use eng_core::{Reader, SystemError};
 use eng_gpu::GpuAccess;
 
 pub const NAME: &str = "renderer";
 
 publish!(
-    /// Asks everything visible to paint itself.
-    Refresh {}
-);
-
-publish!(
-    /// An entity's answer to `Refresh`: one cell, one color. The color is
-    /// RGBA8 packed in the low 32 bits as 0xRRGGBBAA.
+    /// An entity asks for one cell in one color. The color is RGBA8 packed in
+    /// the low 32 bits as 0xRRGGBBAA.
     Paint { x: i64, y: i64, color: u64 }
 );
 
@@ -129,10 +124,6 @@ fn push_cell(bytes: &mut Vec<u8>, x: i64, y: i64, color: u32, width: u32, height
 pub fn brick(access: &GpuAccess) -> Result<NativeBrick, ManifestError> {
     let access = *access;
     let make = move |brick: &mut eng_core::Brick| {
-        brick.prepare("prepare", |mut out: Writer<Refresh>| {
-            out.send(Refresh {});
-            Ok(())
-        });
         brick.draw("present", move |paints: Reader<Paint>| {
             access
                 .frame(|frame| {
@@ -212,7 +203,6 @@ pub fn brick(access: &GpuAccess) -> Result<NativeBrick, ManifestError> {
     };
     Ok(
         NativeBrick::new("renderer/brick.toml", include_str!("../brick.toml"), make)?
-            .exports::<Refresh>()
             .exports::<Paint>(),
     )
 }

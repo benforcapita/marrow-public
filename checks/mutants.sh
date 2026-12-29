@@ -26,5 +26,5 @@ mkdir -p target
 diff_file="$PWD/target/branch.diff"
 git diff "$base" > "$diff_file"
 cargo mutants --in-diff "$diff_file" \
-    -p eng-core -p eng-brick -p eng-scene -p eng-gpu -p eng-platform -p eng-control -p eng-cli \
+    -p eng-core -p eng-brick -p eng-scene -p eng-assets -p eng-gpu -p eng-platform -p render-retro -p eng-control -p eng-cli \
     --output target/mutants -- --locked

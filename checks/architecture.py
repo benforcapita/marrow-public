@@ -16,7 +16,7 @@ TEST_BRICKS = {f"testing-{name}" for name in
 RANGED = {"serde", "serde_json", "toml"}
 # Only the GPU layer and renderer bricks may name wgpu (LLD 06); other crates
 # reaching it would be drawing outside a renderer.
-GPU_CRATES = {"eng-gpu", "testing-renderer"}
+GPU_CRATES = {"eng-gpu", "render-retro", "testing-renderer"}
 # Only the platform layer may name winit (LLD 06); other crates reaching it
 # would be owning windows outside the one lifecycle owner.
 PLATFORM_CRATES = {"eng-platform"}
@@ -30,17 +30,20 @@ PINNED = {
 }
 ALLOWED_LOCAL = {
     "eng-core": set(), "eng-brick": {"eng-core"}, "eng-scene": {"eng-core"},
+    "eng-assets": set(),
     "eng-gpu": set(),
     "eng-platform": {"eng-gpu"},
     "eng-control": {"eng-core", "eng-brick", "eng-scene"},
     "eng-cli": {"eng-control", "eng-core", "eng-brick", "eng-scene"},
+    "render-retro": {"eng-core", "eng-brick", "eng-gpu", "eng-assets"},
     "testing-environment": {"eng-core"},
     # Test bricks are real bricks: they link through eng-brick, and connect
     # through the kernel, never through each other.
     **{name: {"eng-core", "eng-brick", "testing-environment"} for name in TEST_BRICKS},
     # The renderer fixture is the one test brick that receives GPU access.
     "testing-renderer": {"eng-core", "eng-brick", "eng-gpu"},
-    "testing-suite": {"eng-core", "eng-brick", "eng-scene", "eng-gpu", "eng-platform",
+    "testing-suite": {"eng-core", "eng-brick", "eng-scene", "eng-assets", "eng-gpu", "eng-platform",
+                      "eng-control", "render-retro",
                       "testing-environment", *TEST_BRICKS, "testing-renderer"},
 }
 FORBIDDEN_DIRECT = {

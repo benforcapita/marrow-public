@@ -151,7 +151,7 @@ specified below).
 ## Command set
 
 All commands share canonical names (`new`, `brick.new`, `brick.list`,
-`check`, `graph`, `schema`, `run`, `pause`, `step`, `resume`, `draw`, `inspect`,
+`check`, `graph`, `schema`, `run`, `capture`, `pause`, `step`, `resume`, `draw`, `inspect`,
 `ctl`, `status`, `shutdown`, `serve`). In `eng-cli`, dotted names map to
 subcommands (`eng brick new`, `eng brick list`); in JSON-RPC and MCP, they
 use the canonical name directly.
@@ -171,6 +171,7 @@ use the canonical name directly.
 | `draw` | Session | `Paused` | Read-only render slot | `{}` | `{ tick: u64 }` | `session.not_running`, `session.invalid_state`, `runtime.system_failed`, `runtime.failed` |
 | `inspect` | Session | `Paused` | Read-only snapshot | `{ entity?: u64, kind?: string }` | `{ tick: u64, entities: [{ id, kind, values }] }` | `session.not_running`, `session.invalid_state`, `inspect.unknown_entity`, `inspect.unknown_kind`, `runtime.failed` |
 | `ctl` | Session | `Paused`, `Running` | Queues write event | `{ address: string, params: object, tick?: u64 }` | `{ queued: true, address, tick: u64 }` | `session.not_running`, `control.unknown`, `control.invalid_params`, `runtime.failed` |
+| `capture` | Session / One-shot | `Offline`, `Paused` | Mutates world, writes files | `{ frames: [u64], out: string }` | `{ frames: [{ frame, path, width, height }] }` ([LLD 07](07-render-retro.md#capture)) | `capture.invalid_args`, `capture.invalid_frames`, `capture.no_renderer`, `platform.no_picture`, `io.failed`, `runtime.*` |
 | `status` | Session | Any | Read | `{}` | `{ state, tick: u64, pending_controls: u64, failed: bool }` | (none) |
 | `shutdown` | Session | `Paused`, `Running`, `Failed` | Stops session | `{}` | `{ stopped: true, tick: u64 }` | `session.not_running` |
 | `serve` | Transport | `Offline` (CLI entry) | Hosts session | `{ transport: "jsonrpc" \| "mcp", stdio?: bool, listen?: string }` | Transport stream until shutdown | `serve.invalid_args`, `io.failed` |
@@ -185,6 +186,7 @@ use the canonical name directly.
 | `eng schema` | `--target commands\|project\|session`, `--path <dir>`, `--connect <host:port>` |
 | `eng run` | `--headless`, `--frames N` |
 | `eng step` | `--frames N`, `--connect <host:port>` |
+| `eng capture` | `--frames N,N,...`, `--out <dir>`, `--connect <host:port>` |
 | `eng ctl <address>` | `--tick N`, `--params <json>`, `--connect <host:port>` |
 | `eng inspect` | `--kind <kind>`, `--entity <id>`, `--connect <host:port>` |
 | `eng pause`, `eng resume`, `eng draw`, `eng status`, `eng shutdown` | `--connect <host:port>` |

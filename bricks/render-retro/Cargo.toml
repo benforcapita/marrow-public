@@ -1,0 +1,15 @@
+[package]
+name = "render-retro"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+eng-assets = { path = "../../engine/eng-assets" }
+eng-brick = { path = "../../kernel/eng-brick" }
+eng-core = { path = "../../kernel/eng-core" }
+eng-gpu = { path = "../../engine/eng-gpu" }
+wgpu.workspace = true
