@@ -38,6 +38,7 @@ fn map() -> Map {
         columns: 3,
         rows: 2,
         cells: vec![0, 1, 8, 16, 0, 2],
+        units_per_pixel: 1.0,
     }
 }
 
@@ -519,4 +520,117 @@ fn an_error_says_what_and_how_to_fix_it() {
     for part in ["asset.invalid_data", "\"a\"", "Hint: "] {
         assert!(shown.contains(part), "{shown}");
     }
+}
+
+#[test]
+fn a_map_and_a_sprite_need_a_size_in_a_3d_world() -> Checked {
+    for units_per_pixel in [0.0, -1.0, 1000.1, f32::NAN, f32::INFINITY] {
+        let code = rejected(|library| {
+            let map = Map {
+                units_per_pixel,
+                ..map()
+            };
+            done(library.map("a", map));
+        });
+        assert_eq!(
+            code.map(|(code, _)| code),
+            Some("asset.invalid_data"),
+            "{units_per_pixel}"
+        );
+        let code = rejected(|library| {
+            let sprite = Sprite {
+                units_per_pixel,
+                ..sprite()
+            };
+            done(library.sprite("a", sprite));
+        });
+        assert_eq!(
+            code.map(|(code, _)| code),
+            Some("asset.invalid_data"),
+            "{units_per_pixel}"
+        );
+    }
+    let units_per_pixel = 1000.0;
+    library(|library| {
+        library
+            .map(
+                "big",
+                Map {
+                    units_per_pixel,
+                    ..map()
+                },
+            )
+            .sprite(
+                "big",
+                Sprite {
+                    units_per_pixel,
+                    ..sprite()
+                },
+            );
+    })
+    .map(drop)
+}
+
+/// More would not fit into one buffer of a graphics device.
+#[test]
+fn a_map_and_a_mesh_have_a_largest_size() -> Checked {
+    let map = |columns, rows| Map {
+        columns,
+        rows,
+        cells: vec![0; columns as usize * rows as usize],
+        ..map()
+    };
+    let mesh = |triangles: usize| Mesh {
+        indices: vec![0; triangles * 3],
+        ..mesh()
+    };
+    library(|library| {
+        library
+            .map("full", map(1000, 1000))
+            .mesh("full", mesh(1_000_000));
+    })?;
+    let (code, message) =
+        rejected(|library| done(library.map("a", map(1001, 1000)))).unwrap_or_default();
+    assert_eq!(code, "asset.invalid_data");
+    assert!(message.contains("1,000,000 cells"), "{message}");
+    let (code, message) =
+        rejected(|library| done(library.mesh("a", mesh(1_000_001)))).unwrap_or_default();
+    assert_eq!(code, "asset.invalid_data");
+    assert!(message.contains("1,000,000 triangles"), "{message}");
+    Ok(())
+}
+
+#[test]
+fn a_vertex_has_a_near_place_and_a_normal_of_length_1() -> Checked {
+    let one = |place: f32, normal: [f32; 3]| {
+        let first = Vertex {
+            position: [0.0, place, 0.0],
+            normal,
+            ..vertex(0.0)
+        };
+        Mesh {
+            vertices: vec![first, vertex(1.0), vertex(2.0)],
+            ..mesh()
+        }
+    };
+    let up = [0.0, 1.0, 0.0];
+    for (place, normal, problem) in [
+        (1_000_001.0, up, "1,000,000 units"),
+        (-1e38, up, "1,000,000 units"),
+        (0.0, [0.0; 3], "normal"),
+        (0.0, [0.0, 2.0, 0.0], "normal"),
+        (0.0, [1.0, 1.0, 0.0], "normal"),
+    ] {
+        let (code, message) =
+            rejected(|library| done(library.mesh("a", one(place, normal)))).unwrap_or_default();
+        assert_eq!(code, "asset.invalid_data", "{place} {normal:?}");
+        assert!(message.contains(problem), "{message}");
+    }
+    let slanted = [0.577_35, 0.577_35, -0.577_35];
+    library(|library| {
+        library
+            .mesh("far", one(-1_000_000.0, up))
+            .mesh("slanted", one(0.0, slanted));
+    })
+    .map(drop)
 }

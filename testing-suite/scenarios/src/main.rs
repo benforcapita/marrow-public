@@ -43,7 +43,7 @@ fn offscreen_check() -> ExitCode {
 /// `capture --game flat --frames 2,60 --out shots/`. As strict as `eng capture`,
 /// which will do this for any project from step 15.
 fn capture(mut args: impl Iterator<Item = OsString>) -> Result<serde_json::Value, EngineError> {
-    const USE: &str = "Use capture --game flat --frames N,N,... --out <dir>.";
+    const USE: &str = "Use capture --game flat|deep --frames N,N,... --out <dir>.";
     let usage = |code: &str, problem: String| EngineError::usage(code, problem, USE);
     let (mut game, mut frames, mut out) = (None, None, None);
     while let Some(flag) = args.next() {

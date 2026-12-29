@@ -3,6 +3,7 @@
 
 use std::cmp::Ordering;
 
+use crate::View2d;
 use crate::requests::{Found, Scene};
 use crate::text;
 
@@ -17,14 +18,6 @@ pub struct Quad {
     pub to: (i64, i64),
     pub flip: bool,
     pub tint: u32,
-}
-
-/// A picture ready to be drawn, back to front.
-pub struct Arrangement {
-    pub width: u32,
-    pub height: u32,
-    pub background: u32,
-    pub quads: Vec<Quad>,
 }
 
 /// The pixel that a position falls on. Halves go up on both sides of zero, so
@@ -71,15 +64,27 @@ fn seen(start: i64, tile: u32, count: u32, side: i64) -> std::ops::Range<u32> {
 
 /// What decides who is in front in the world: the layer, then maps behind
 /// sprites, then higher things behind lower ones. Ties keep the order of arrival.
-type Depth = (i64, bool, f32);
+pub type Depth = (i64, bool, f32);
 
-fn compare(a: &Depth, b: &Depth) -> Ordering {
+pub fn compare(a: &Depth, b: &Depth) -> Ordering {
     let higher_first = b.2.partial_cmp(&a.2).unwrap_or(Ordering::Equal);
     (a.0, a.1).cmp(&(b.0, b.1)).then(higher_first)
 }
 
-pub fn arrange(scene: &Scene) -> Arrangement {
-    let view = scene.view;
+/// The text of a scene, which lies on the screen in 2D and in 3D.
+pub fn text(scene: &Scene, width: u64, height: u64) -> Vec<Quad> {
+    let window = Window {
+        width: width as i64,
+        height: height as i64,
+        center: (0, 0),
+    };
+    let mut quads = text::lay(&scene.texts);
+    quads.retain(|quad| window.shows(quad));
+    quads
+}
+
+/// The whole picture, back to front.
+pub fn arrange(scene: &Scene, view: &View2d) -> Vec<Quad> {
     let focus = scene
         .focus
         .map_or((0, 0), |focus| (pixel(focus.x), pixel(focus.y)));
@@ -144,18 +149,8 @@ pub fn arrange(scene: &Scene) -> Arrangement {
     }
     world.retain(|(_, quad)| window.shows(quad));
     world.sort_by(|a, b| compare(&a.0, &b.0));
-    let text = text::lay(&scene.texts);
-    let text = text.into_iter().filter(|quad| window.shows(quad));
-    Arrangement {
-        width: view.width as u32,
-        height: view.height as u32,
-        background: view.background as u32,
-        quads: world
-            .into_iter()
-            .map(|(_, quad)| quad)
-            .chain(text)
-            .collect(),
-    }
+    let world = world.into_iter().map(|(_, quad)| quad);
+    world.chain(text(scene, view.width, view.height)).collect()
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ fn tiles() -> Library {
             columns: 3,
             rows: 2,
             cells: vec![1, 0, 2, 3, 4, 1],
+            units_per_pixel: 1.0,
         },
     );
     library
@@ -85,6 +86,7 @@ fn a_big_map_has_no_gaps_and_costs_only_what_is_seen() -> Result<(), Failure> {
             cells: (0..i64::from(columns * rows))
                 .map(|at| cells(at % i64::from(columns), at / i64::from(columns)))
                 .collect(),
+            units_per_pixel: 1.0,
         },
     );
     let mut stage = Stage::new(&SMALL, library.finish()?, |_, me| {
@@ -320,6 +322,7 @@ fn tiles_come_from_every_row_of_the_image() -> Result<(), Failure> {
                 columns: 4,
                 rows: 1,
                 cells: vec![4, 3, 2, 1],
+                units_per_pixel: 1.0,
             },
         );
     let picture = picture(library, |_, me| {

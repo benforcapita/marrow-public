@@ -41,11 +41,16 @@ fn suite(args: &[&str]) -> std::io::Result<std::process::Output> {
 
 #[test]
 fn the_suite_captures_a_game_as_files_that_another_reader_agrees_with() -> Result<(), Failure> {
-    let folder = Folder::new("files")?;
+    for (game, width, height) in [("flat", 320, 180), ("deep", 320, 240)] {
+        captures(game, width, height).map_err(|error| format!("{game}: {error}"))?;
+    }
+    Ok(())
+}
+
+fn captures(game: &str, width: u32, height: u32) -> Result<(), Failure> {
+    let folder = Folder::new(&format!("files-{game}"))?;
     let out = folder.0.display().to_string();
-    let shot = suite(&[
-        "capture", "--game", "flat", "--frames", "2,60", "--out", &out,
-    ])?;
+    let shot = suite(&["capture", "--game", game, "--frames", "2,60", "--out", &out])?;
     assert!(
         shot.status.success(),
         "{}",
@@ -54,11 +59,11 @@ fn the_suite_captures_a_game_as_files_that_another_reader_agrees_with() -> Resul
     let shots: Value = serde_json::from_slice(&shot.stdout)?;
     assert_eq!(
         (&shots["frames"][1]["width"], &shots["frames"][1]["height"]),
-        (&json!(320), &json!(180))
+        (&json!(width), &json!(height))
     );
 
     let (mut runtime, session) =
-        retro::open("flat", AdapterOverride::Auto).map_err(|error| error.code)?;
+        retro::open(game, AdapterOverride::Auto).map_err(|error| error.code)?;
     runtime
         .run(FrameCount(60))
         .map_err(|error| format!("{error:?}"))?;
@@ -79,7 +84,10 @@ fn the_suite_captures_a_game_as_files_that_another_reader_agrees_with() -> Resul
         "{}",
         String::from_utf8_lossy(&same.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&same.stdout).trim(), "320x180");
+    assert_eq!(
+        String::from_utf8_lossy(&same.stdout).trim(),
+        format!("{width}x{height}")
+    );
     assert!(
         !decode("frame-000002.png")?.status.success(),
         "tick 2 passed as tick 60"

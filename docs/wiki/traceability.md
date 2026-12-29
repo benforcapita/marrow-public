@@ -647,4 +647,19 @@ during a copy is drawn again, also where wgpu panics. Every failed capture names
 its frame. `test_wiki` checks the links of all documents, and an edit during a
 design review voids it.
 
-**Next:** Ben reviews PR 1, then PR 2 adds 3D.
+**While building PR 2:** three gaps in the design went to Ben, who chose the
+recommended option for each ([D075](decisions.md#d075)).
+
+Ben also asked whether 2D and 3D could be two bricks, and kept one
+([D076](decisions.md#d076)).
+
+**Built in PR 2:** tasks 9 to 11. Things in one plane move a little towards the
+camera, one before the other, so the 2D order holds at equal depth. A map at a slant also
+moves by a part of a pixel along it: the first version did not, and two maps in
+one plane flickered. The mutation run led to the test that found it.
+
+**Reviews of [PR 60](https://github.com/benforcapita/marrow-engine/pull/60):** all findings are fixed. Ben decided the two that change
+behavior ([D077](decisions.md#d077)). Sprites at one distance now keep their order
+when the camera turns, and sprites no longer push a map forward.
+
+**Next:** Ben reviews PR 2, then PR 3 enlarges the picture in a window.

@@ -9,7 +9,7 @@ not claims about what works today.
 
 ## Where we left off
 
-**29 December 2026: PR 1 of step 07 is built and waits for Ben's review: entities ask to be drawn, `render-retro` draws 2D games, and `capture` writes PNGs. Step 06 is closed.**
+**29 December 2026: PR 2 of step 07 is built and waits for Ben's review: `render-retro` draws 3D as well, with meshes, light and fog. PR 1 (2D and `capture`) is merged.**
 Update this section whenever work stops. The [trace](wiki/traceability.md#19-platform-and-gpu-design) has the reasoning and evidence.
 
 | Part | State |
@@ -19,15 +19,15 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#19-pla
 | Control API & CLI (step 03) | Built and merged ([D056](wiki/decisions.md#d056)): `eng-control`, `eng` CLI, host-only `inspect`, live session worker, JSON-RPC `eng serve`, MCP stdio adapter, and cross-adapter parity suite |
 | System graph (step 04) | Built ([D057](wiki/decisions.md#d057)): `BrickStatus` + `resolve()` maturity guard, seven planned MVP brick manifests (`bricks/<name>/brick.toml`), pure-`std` SHA-256 + `test-results.json` staleness, `GraphModel`, JSON/HTML/Mermaid renderers, and `graph` command across CLI, JSON-RPC `eng serve`, and MCP with cross-adapter parity tests |
 | Scenes (step 05) | Built ([D058](wiki/decisions.md#d058)): `TypeRegistry`, `.scene.json` and `.prefab.json` files, nested prefabs with overrides, all-or-nothing startup spawning, saving, JSON Schema export, `start_scene` in `game.toml`, and scene checks in `eng check` |
-| Production bricks | `render-retro` draws 2D (step 07, PR 1). Six manifest-only planned MVP bricks (`input`, `audio`, `collision`, `hud`, `tween`, `debug`) follow in steps 08 to 11 ([D033](wiki/decisions.md#d033), [D057](wiki/decisions.md#d057)) |
-| [Testing suite](wiki/kernel.md#the-testing-suite) | Eight test bricks (including `testing-keys` and `testing-renderer`), four kinds of entity, six kernel scenarios, four offscreen GPU proofs, four-adapter control parity suite, and cross-adapter graph parity suite, all passing. Run `cargo run -p testing-suite` |
+| Production bricks | `render-retro` draws 2D and 3D (step 07, PRs 1 and 2). Six manifest-only planned MVP bricks (`input`, `audio`, `collision`, `hud`, `tween`, `debug`) follow in steps 08 to 11 ([D033](wiki/decisions.md#d033), [D057](wiki/decisions.md#d057)) |
+| [Testing suite](wiki/kernel.md#the-testing-suite) | Eight test bricks (including `testing-keys` and `testing-renderer`), four kinds of entity, six kernel scenarios, four offscreen GPU proofs, four renderer scenarios (`flat` and `deep`), four-adapter control parity suite, and cross-adapter graph parity suite, all passing. Run `cargo run -p testing-suite` |
 | Platform & GPU (step 06) | Built ([PR #48](https://github.com/benforcapita/marrow-engine/pull/48) for `eng-gpu`, `testing-keys`, `testing-renderer`, and offscreen proofs; [PR #49](https://github.com/benforcapita/marrow-engine/pull/49) for `eng-platform` and windowed lifecycle proof; [PR #52](https://github.com/benforcapita/marrow-engine/pull/52) for Issues #51 and #50 hardening, [D066](wiki/decisions.md#d066)). Manual macOS keyboard pass done 2026-12-29 (`cargo run -p testing-suite -- --manual-keyboard`): arrow-key events injected at the macOS level by the agent's computer-control tool, not typed by hand, moved the marker exactly: right, right, down, from (1,1) to (3,2). Left and up were not tried. Clean close, exit 0. |
-| Renderer (step 07) | PR 1 of 3 built ([D073](wiki/decisions.md#d073)): `every_tick`, `eng-assets`, the picture target, 2D sprites, maps and text, and `capture`. 3D and windows follow |
+| Renderer (step 07) | PRs 1 and 2 of 3 built ([D073](wiki/decisions.md#d073)): `every_tick`, `eng-assets`, the picture target, 2D, 3D, text and `capture`. Windows follow |
 | Steps 08 to 15 | Not started. |
 
 **Pick up here:**
 
-**Step 07:** Ben reviews PR 1. Then PR 2 of [plan 07](plans/07-render-retro.md) adds 3D ([LLD 07](lld/07-render-retro.md)).
+**Step 07:** Ben reviews PR 2. Then PR 3 of [plan 07](plans/07-render-retro.md) enlarges the picture in a window ([LLD 07](lld/07-render-retro.md)).
 The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
 
 ## Before implementation

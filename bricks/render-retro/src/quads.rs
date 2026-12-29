@@ -1,11 +1,11 @@
-//! Draws an arrangement on the graphics device. Every pixel reads one texel by
+//! Draws quads on the graphics device. Every pixel reads one texel by
 //! its number, so nothing is smoothed. Opaque and clear pixels are the same on
 //! every adapter; one that blends may differ by one step in 255.
 
-use eng_core::SystemError;
-use eng_gpu::{Frame, GpuAccess, GpuError};
+use eng_gpu::{Frame, PictureTarget};
 
-use crate::flat::{Arrangement, Quad};
+use crate::flat::Quad;
+use crate::present::{image, pass};
 
 /// Position and texel, two f32 each, then the tint.
 const STRIDE: u64 = 20;
@@ -30,72 +30,21 @@ fn color(corner: Corner) -> @location(0) vec4f {
 }
 ";
 
-/// Draws the picture, or nothing when there is none. The window behind it is
-/// black either way.
-pub fn present(access: &GpuAccess, picture: Option<Arrangement>) -> Result<(), SystemError> {
-    let mut drawn = Ok(());
-    access
-        .frame(|frame| {
-            let window = frame.target();
-            clear(frame, &window, wgpu::Color::BLACK);
-            if let Some(picture) = &picture {
-                drawn = draw(frame, picture);
-            }
-        })
-        .and(drawn)
-        .map_err(|error| {
-            SystemError::new(
-                error.code,
-                // The hint of a GpuError is text of its own, and ours is fixed.
-                format!("{} {}", error.message, error.hint),
-                "Follow the advice in the message, then start the run again.",
-            )
-        })
-}
-
-fn clear(frame: &mut Frame<'_>, view: &wgpu::TextureView, color: wgpu::Color) {
-    drop(pass(frame, view, wgpu::LoadOp::Clear(color)));
-}
-
-fn pass<'e>(
-    frame: &'e mut Frame<'_>,
-    view: &wgpu::TextureView,
+/// Draws the quads over what `load` leaves in the picture.
+pub fn draw(
+    frame: &mut Frame<'_>,
+    target: &PictureTarget,
+    (width, height): (u32, u32),
     load: wgpu::LoadOp<wgpu::Color>,
-) -> wgpu::RenderPass<'e> {
-    frame
-        .encoder()
-        .begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("render-retro"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        })
-}
-
-fn draw(frame: &mut Frame<'_>, picture: &Arrangement) -> Result<(), GpuError> {
-    let target = frame.picture(picture.width, picture.height)?;
-    let [r, g, b, _] = picture
-        .background
-        .to_be_bytes()
-        .map(|part| f64::from(part) / 255.0);
-    let background = wgpu::Color { r, g, b, a: 1.0 };
-    if picture.quads.is_empty() {
-        clear(frame, &target.color, background);
-        return Ok(());
+    quads: &[Quad],
+) {
+    if quads.is_empty() {
+        drop(pass(frame, &target.color, load, None));
+        return;
     }
-    let mut bytes = Vec::with_capacity(picture.quads.len() * 6 * STRIDE as usize);
-    for quad in &picture.quads {
-        push(&mut bytes, quad, picture.width, picture.height);
+    let mut bytes = Vec::with_capacity(quads.len() * 6 * STRIDE as usize);
+    for quad in quads {
+        push(&mut bytes, quad, width, height);
     }
     let corners = frame.device().create_buffer(&wgpu::BufferDescriptor {
         label: Some("quads"),
@@ -109,11 +58,9 @@ fn draw(frame: &mut Frame<'_>, picture: &Arrangement) -> Result<(), GpuError> {
     // Quads next to each other that share an image are one call.
     let mut calls = Vec::new();
     let mut start = 0;
-    for run in picture.quads.chunk_by(|a, b| a.image == b.image) {
+    for run in quads.chunk_by(|a, b| a.image == b.image) {
         let end = start + run.len() as u32 * 6;
-        let texture = frame.texture(&format!("image/{}", run[0].image), |device, queue| {
-            upload(device, queue, run[0].pixels)
-        });
+        let texture = image(frame, run[0].image, run[0].pixels);
         let bound = frame
             .device()
             .create_bind_group(&wgpu::BindGroupDescriptor {
@@ -129,14 +76,13 @@ fn draw(frame: &mut Frame<'_>, picture: &Arrangement) -> Result<(), GpuError> {
         calls.push((bound, start..end));
         start = end;
     }
-    let mut pass = pass(frame, &target.color, wgpu::LoadOp::Clear(background));
+    let mut pass = pass(frame, &target.color, load, None);
     pass.set_pipeline(&pipeline);
     pass.set_vertex_buffer(0, corners.slice(..));
     for (image, corners) in calls {
         pass.set_bind_group(0, &image, &[]);
         pass.draw(corners, 0..1);
     }
-    Ok(())
 }
 
 /// Two triangles. Only quads that touch the picture get here, so their places
@@ -175,36 +121,6 @@ fn push(bytes: &mut Vec<u8>, quad: &Quad, width: u32, height: u32) {
         }
         bytes.extend_from_slice(&quad.tint.to_le_bytes());
     }
-}
-
-fn upload(device: &wgpu::Device, queue: &wgpu::Queue, image: &eng_assets::Image) -> wgpu::Texture {
-    let size = wgpu::Extent3d {
-        width: image.width,
-        height: image.height,
-        depth_or_array_layers: 1,
-    };
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("render-retro image"),
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    queue.write_texture(
-        texture.as_image_copy(),
-        &image.rgba,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(image.width * 4),
-            rows_per_image: None,
-        },
-        size,
-    );
-    texture
 }
 
 fn pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {

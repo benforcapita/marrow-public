@@ -33,7 +33,7 @@
   - Create: `kernel/eng-core/tests/every_tick.rs`, `engine/eng-assets/Cargo.toml`, `engine/eng-assets/src/lib.rs`, `engine/eng-assets/tests/library.rs`, `engine/eng-gpu/src/picture.rs`, `engine/eng-gpu/tests/picture.rs`, `bricks/render-retro/Cargo.toml`, `bricks/render-retro/src/lib.rs`, `bricks/render-retro/src/requests.rs`, `bricks/render-retro/src/flat.rs`, `bricks/render-retro/src/quads.rs`, `bricks/render-retro/src/text.rs`, `bricks/render-retro/tests/flat.rs`, `bricks/render-retro/tests/maps_and_text.rs`, `tools/eng-control/src/capture.rs`, `tools/eng-control/src/png.rs`, `tools/eng-control/tests/capture.rs`, `testing-suite/scenarios/src/retro.rs`, `testing-suite/scenarios/tests/retro.rs`, `checks/decode_png.py`
   - Modify: `kernel/eng-core/src/ecs/adapter/entity.rs`, `engine/eng-gpu/src/access.rs`, `engine/eng-gpu/src/session.rs`, `bricks/render-retro/brick.toml`, the `screen` and `renderer` test bricks, `testing-suite/scenarios/src/entities.rs`, `testing-suite/scenarios/src/gpu.rs`, `testing-suite/scenarios/src/main.rs`, `tools/eng-control/src/schema.rs`, `tools/eng-control/src/dispatch.rs`, `tools/eng-control/src/session.rs`, `tools/eng-cli/src/lib.rs`, `docs/lld/03-control-api.md`, `docs/wiki/kernel.md`, `Cargo.toml`, `checks/architecture.py`, `checks/mutants.sh`, `checks/verify.sh`
 - **PR 2**
-  - Create: `bricks/render-retro/src/deep.rs`, `bricks/render-retro/tests/deep.rs`
+  - Create: `bricks/render-retro/src/deep.rs`, `bricks/render-retro/src/present.rs`, `bricks/render-retro/src/solids.rs`, `bricks/render-retro/tests/deep.rs`, `testing-suite/scenarios/src/deep.rs`
 - **PR 3**
   - Create: `bricks/render-retro/src/enlarge.rs`, `bricks/render-retro/tests/enlarge.rs`
 
@@ -133,24 +133,24 @@
 **Files:** `bricks/render-retro/src/deep.rs`, `bricks/render-retro/src/requests.rs`, `bricks/render-retro/tests/deep.rs`
 
 **Interfaces:**
-- Produces: `deep::view_matrix(view: &View3d, focus: Option<&Focus>) -> [[f32; 4]; 4]`
+- Produces: `deep::arrange(scene: &Scene, view: &View3d) -> World` and `solids::draw(...)` (changed while building: positions are taken relative to the camera, so there is no single view matrix)
 
-- [ ] **Step 1: Write the failing tests.** With yaw 0, a point to the right lands on the right half and one above on the upper half. A near cube hides a far one in both sending orders. A cube lit from the left is brighter on its left side; `ambient` alone lights all sides the same; a third light fails. A point behind the camera is not drawn. `DrawMesh` with `View2d` returns `render.invalid_draw`.
-- [ ] **Step 2: Implement** with a small matrix function in the brick, and no math crate.
-- [ ] **Step 3:** `cargo test -p render-retro`. Commit.
+- [x] **Step 1: Write the failing tests.** With yaw 0, a point to the right lands on the right half and one above on the upper half. A near cube hides a far one in both sending orders. A cube lit from the left is brighter on its left side; `ambient` alone lights all sides the same; a third light fails. A point behind the camera is not drawn. `DrawMesh` with `View2d` returns `render.invalid_draw`.
+- [x] **Step 2: Implement** with a small matrix function in the brick, and no math crate.
+- [x] **Step 3:** `cargo test -p render-retro`. Commit.
 
 ### Task 10: fog, and sprites and maps in 3D
 
 **Files:** `bricks/render-retro/src/deep.rs`, `bricks/render-retro/tests/deep.rs`
 
-- [ ] **Step 1: Write the failing tests.** At `far` a mesh, a sprite and a map have exactly the fog color, and at `near` none of it. A sprite faces the camera from two yaws and has the size that `units_per_pixel` gives. Half transparency covers half of the pixels, within one dot row. At equal depth the 2D order decides. Text stays over everything.
-- [ ] **Step 2: Implement.** Commit.
+- [x] **Step 1: Write the failing tests.** At `far` a mesh, a sprite and a map have exactly the fog color, and at `near` none of it. A sprite faces the camera from two yaws and has the size that `units_per_pixel` gives. Half transparency covers half of the pixels, within one dot row. At equal depth the 2D order decides. Text stays over everything.
+- [x] **Step 2: Implement.** Commit.
 
 ### Task 11: `deep`, and the proof of PR 2
 
-**Files:** `testing-suite/scenarios/src/retro.rs`, `testing-suite/scenarios/tests/retro.rs`
+**Files:** `testing-suite/scenarios/src/deep.rs`, `testing-suite/scenarios/src/retro.rs`, `testing-suite/scenarios/tests/retro.rs`
 
-- [ ] **Step 1: Write the failing scenario.** `deep` is 320x240: a floor map, three crates, a light, fog, a sprite hero with `Focus`, a camera that turns, and text. Repeat the checks of Task 8.
+- [x] **Step 1: Write the failing scenario.** `deep` is 320x240: a floor mesh with a repeating image, a map as the wall behind it, three crates, a light, fog, a sprite hero with `Focus`, a camera that turns, and text. Repeat the checks of Task 8.
 - [ ] **Step 2:** `bash checks/verify.sh`, attach the PNGs, open the PR. **Stop for Ben.**
 
 ---

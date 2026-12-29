@@ -107,6 +107,24 @@ class VisionReview(unittest.TestCase):
                 self.assertEqual(len(list(consistency.unreviewed_designs(self.root))), count)
                 self.write(name, before)
 
+    def test_only_a_real_status_line_is_left_out(self):
+        for status in ("**Draft.**", "**Outline.** Needs 01.", "**Approved by Ben on 2026-12-29 ([D1](d)).** Needs 01.",
+                       "**Draft for Ben's review.**", "**Implemented ([D1](d)).**",
+                       "**Approved by Ben on 2026-12-29 ([D1](d)), with [plan 07](p). PRs 1 and 2 are built.**"):
+            with self.subTest(status):
+                self.assertNotIn("**", consistency.reviewed_text(f"# LLD\n\n{status}\n\n## Events\n\nIt reads.\n"))
+        for body in ("# LLD\n\n**Draft behavior: the renderer polls.**\n\n## Events\n",
+                     "## Events\n\n**Approved by Ben: the renderer polls.**\n",
+                     "# LLD\n\n**Outline.**\n\n## Events\n\n**Draft.** The renderer polls.\n",
+                     "**Implemented like this: the renderer polls.**\n",
+                     "# LLD\n\n**Draft. The renderer polls every entity.**\n",
+                     "# LLD\n\n**Approved by Ben on 2026-12-29. The renderer polls.**\n",
+                     "# LLD\n\n**Approved by Ben on 2026-12-29 ([The renderer polls](d)), with a brick.**\n"):
+            with self.subTest(body):
+                self.assertIn("the renderer polls", consistency.reviewed_text(body).lower())
+        # A second one is not the status.
+        self.assertIn("**Draft.**", consistency.reviewed_text("**Outline.**\n\n## Events\n\n**Draft.** It polls.\n"))
+
     def test_an_edit_during_the_review_voids_it(self):
         page, answer = self.root / "docs/lld/08-input.md", json.dumps(reply(asks=0.1, knows=0.1)).encode()
 

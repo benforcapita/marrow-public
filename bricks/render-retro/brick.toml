@@ -4,19 +4,41 @@ status = "in-progress"
 provides = ["renderer"]
 
 [capabilities.renderer]
-events = ["View2d", "Focus", "DrawSprite", "DrawMap", "DrawText"]
+events = [
+    "View2d",
+    "View3d",
+    "Focus",
+    "Light",
+    "Fog",
+    "DrawSprite",
+    "DrawMap",
+    "DrawMesh",
+    "DrawText",
+]
 
 [events.View2d]
 fields = { width = "u64", height = "u64", x = "f32", y = "f32", background = "u64" }
 
+[events.View3d]
+fields = { width = "u64", height = "u64", x = "f32", y = "f32", z = "f32", yaw = "f32", pitch = "f32", fov = "f32", background = "u64", ambient = "u64" }
+
 [events.Focus]
 fields = { x = "f32", y = "f32", z = "f32" }
+
+[events.Light]
+fields = { yaw = "f32", pitch = "f32", color = "u64" }
+
+[events.Fog]
+fields = { near = "f32", far = "f32", color = "u64" }
 
 [events.DrawSprite]
 fields = { sprite = "string", frame = "u64", x = "f32", y = "f32", z = "f32", layer = "i64", flip = "bool", tint = "u64" }
 
 [events.DrawMap]
 fields = { map = "string", x = "f32", y = "f32", z = "f32", layer = "i64" }
+
+[events.DrawMesh]
+fields = { mesh = "string", x = "f32", y = "f32", z = "f32", yaw = "f32", pitch = "f32", roll = "f32", scale = "f32", tint = "u64" }
 
 [events.DrawText]
 fields = { font = "string", text = "string", x = "i64", y = "i64", layer = "i64", color = "u64" }
@@ -25,8 +47,12 @@ fields = { font = "string", text = "string", x = "i64", y = "i64", layer = "i64"
 phase = "draw"
 receives = [
     "render-retro/View2d",
+    "render-retro/View3d",
     "render-retro/Focus",
+    "render-retro/Light",
+    "render-retro/Fog",
     "render-retro/DrawSprite",
     "render-retro/DrawMap",
+    "render-retro/DrawMesh",
     "render-retro/DrawText",
 ]

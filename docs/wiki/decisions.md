@@ -14,7 +14,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 | Bricks | [Independent systems](#d036), [Entity creation](#d037), [Entities change themselves](#d039), [One step per tick](#d040), [Built into the API](#d041), [No memory in bricks](#d042), [LLD 02 approved](#d043), [Linking](#d044), [Host controls](#d045), [Resolver](#d038), [Same-phase order](#d030), [Manifest and resolution](#d031), [Typed control bus](#d032), [Shared infrastructure only](#d033), [Manifest parsing](#d034), [No self-send](#d049), [Known targets, no brick names](#d050), [Settings are entities](#d055) |
 | Runtime | [Host errors](#d059), [World restore](#d062), [Time](#d007), [Randomness](#d018) (replaces [D008](#d008)), [Phases](#d021), [Separate ticks](#d027) (replaces [D022](#d022), [D023](#d023), [D025](#d025)), [Events](#d009), [Event timing](#d028) (replaces [D026](#d026)), [Scheduling](#d010), [Failures](#d011), [CLI](#d012), [Plain-value events](#d048), [Latest-tick drawing](#d051) |
 | Development | [Testing suite](#d029), [Guardrails](#d013), [Toolchains](#d014), [Dependency checks](#d015), [Wiki](#d016), [Conversation record](#d035), [Build workflow](#d046), [Tight gates](#d047), [Real test bricks](#d052), [Lint overrides and aliases](#d053), [Non-UTF-8 directory escaping](#d061), [Vendored dev process](#d063), [Review mistakes as checks](#d067), [Designs answer the vision](#d070), [Independent design review](#d072), [Tool-sent keys count](#d074) |
-| Platform | [GPU handoff](#d064), [LLD 06 approved](#d065), [Repeated device loss limit](#d066), [Renderer content and capture](#d068), [Entities tell the renderer](#d069), [LLD 07 approved, then restarted](#d071), [Restarted LLD 07 approved](#d073) |
+| Platform | [GPU handoff](#d064), [LLD 06 approved](#d065), [Repeated device loss limit](#d066), [Renderer content and capture](#d068), [Entities tell the renderer](#d069), [LLD 07 approved, then restarted](#d071), [Restarted LLD 07 approved](#d073), [Maps and sizes in 3D](#d075), [2D and 3D stay one brick](#d076), [Number limits and leaning sprites](#d077) |
 
 ## D001
 
@@ -754,3 +754,33 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Decision:** The pass in [PR 56](https://github.com/benforcapita/marrow-engine/pull/56), where a tool sent the key events at the macOS level, completes step 3b of plan 06. Nobody has to type the keys by hand.
 - **Why:** The plan asked for a manual pass and did not say whether a tool may press the keys. The documents first said "real arrow keys", which was not what happened.
 - **Impact:** The events reached the window through macOS, but no physical keyboard was tested, and left and up were not tried. A record of such a pass says how the keys were sent.
+
+## D075
+
+- **Title:** Settle map size, the 3D floor and the largest content
+- **Recorded:** 2026-12-29
+- **Status:** Accepted
+- **Source:** Ben chose the recommended option for each of three questions on 2026-12-29 ([trace](traceability.md#21-render-retro-design)).
+- **Decision:** (1) Each map has its own `units_per_pixel`, as sprites do. (2) Maps stand upright in 3D; a floor is a mesh with a repeating image. (3) A map has at most 1,000,000 cells and a mesh at most 1,000,000 triangles, checked in `Library::finish`.
+- **Why:** LLD 07 gave maps no size in 3D, its plan asked for a floor map that the design could not lay flat, and content too large for the graphics device would crash the game.
+- **Impact:** Adds to [D073](#d073). The size limits hold for 2D as well.
+
+## D076
+
+- **Title:** Keep 2D and 3D in one renderer brick
+- **Recorded:** 2026-12-29
+- **Status:** Accepted
+- **Source:** Ben asked "can we split them to 2 bricks ? the 2d and 3d ?" and, after the comparison, chose: "sure, letse continue with one brick" ([trace](traceability.md#21-render-retro-design)).
+- **Decision:** `render-retro` draws both. The view that the camera asks for decides which.
+- **Why:** A 3D game needs sprites, maps and text as well, so two bricks would share most of their code through a new library. Two bricks used together would share one picture and its depth, and a game may have only one `renderer`.
+- **Impact:** Confirms [D004](#d004). A 2D game also links the 3D code.
+
+## D077
+
+- **Title:** Refuse numbers that cannot work, and let sprites lean
+- **Recorded:** 2026-12-29
+- **Status:** Accepted
+- **Source:** Ben chose the recommended option for both questions that the review of [PR 60](https://github.com/benforcapita/marrow-engine/pull/60) raised, on 2026-12-29 ([trace](traceability.md#21-render-retro-design)).
+- **Decision:** (1) `Library::finish` refuses a `units_per_pixel` above 1,000, a vertex more than 1,000,000 units from the middle of its mesh, and a normal whose length is not 1. (2) A sprite always faces the camera, so it leans when the camera looks up or down, and a map in the same plane then cuts it. A game keeps the sprite a little in front of the map.
+- **Why:** Such numbers overflow or light a mesh wrongly without an error. Upright sprites would look squashed from above and would add to the renderer.
+- **Impact:** Adds to [D073](#d073) and [D075](#d075). LLD 07 and the documentation of `DrawSprite` state the limit.

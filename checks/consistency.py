@@ -198,7 +198,11 @@ def statements(root):
 def reviewed_text(design):
     """What the reviewer reads: the design without its status in bold, which only
     approval changes, and without the author's own answers, which would lead it."""
-    text = re.sub(r"^\*\*(?:Draft|Approved|Implemented|Outline|Revised)\b[^*]*\*\*", "", design, count=1, flags=re.M)
+    intro, heading, body = re.match(r"(.*?)((?:^## |\Z))(.*)", design, re.M | re.S).groups()
+    # Only links, dates and these words, so that no sentence can hide in it.
+    words = r"\[[^]*]*\]\([^)*]*\)|\d[\d-]*|by Ben on|for Ben's (?:review|approval)|plan|within|with|and|in|PRs?|is|are|built|[ .,;()]"
+    status = rf"^\*\*(?:Draft|Outline|Approved|Implemented)(?:{words})*\*\*"
+    text = re.sub(status, "", intro, count=1, flags=re.M) + heading + body
     return re.sub(r"^## Vision check\s*$.*?(?=^## |\Z)", "", text, flags=re.M | re.S)
 
 

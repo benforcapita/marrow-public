@@ -2,6 +2,7 @@
 //! tests the kernel through how they interact. Every game starts from a game.toml
 //! through `link`, as a real game does.
 
+pub mod deep;
 mod entities;
 pub mod gpu;
 pub mod retro;
@@ -92,6 +93,16 @@ pub const ALL: &[Scenario] = &[
     Scenario {
         name: "drawing a 2D game changes nothing",
         run: retro::drawing_a_2d_game_changes_nothing,
+        skip_reason: always_run,
+    },
+    Scenario {
+        name: "a 3D game shows light, fog and depth",
+        run: retro::a_3d_game_shows_light_fog_and_depth,
+        skip_reason: always_run,
+    },
+    Scenario {
+        name: "drawing a 3D game changes nothing",
+        run: retro::drawing_a_3d_game_changes_nothing,
         skip_reason: always_run,
     },
     Scenario {

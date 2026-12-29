@@ -1,6 +1,6 @@
 # LLD 07: `render-retro`
 
-**Approved by Ben on 2026-12-29 ([D073](../wiki/decisions.md#d073)), with [plan 07](../plans/07-render-retro.md). PR 1 is built.** Written after a restart with the independent reviewer ([D072](../wiki/decisions.md#d072)). Needs
+**Approved by Ben on 2026-12-29 ([D073](../wiki/decisions.md#d073)), with [plan 07](../plans/07-render-retro.md). PRs 1 and 2 are built.** Written after a restart with the independent reviewer ([D072](../wiki/decisions.md#d072)). Needs
 [02](02-brick-system.md), [03](03-control-api.md), [05](05-scenes.md) and
 [06](06-platform.md). Follows [D068](../wiki/decisions.md#d068) and
 [D069](../wiki/decisions.md#d069).
@@ -95,7 +95,7 @@ before the game starts. Requests name its items by ID.
 let mut library = eng_assets::Library::new();
 library.image("tiles", Image { width: 128, height: 128, rgba });
 library.sprite("hero/run", Sprite { image: "hero".into(), x: 0, y: 0, width: 16, height: 24, frames: 6, pivot_x: 8, pivot_y: 24, units_per_pixel: 0.0625 });
-library.map("level1", Map { image: "tiles".into(), tile: 16, columns: 200, rows: 12, cells });
+library.map("level1", Map { image: "tiles".into(), tile: 16, columns: 200, rows: 12, cells, units_per_pixel: 0.0625 });
 library.mesh("crate", Mesh { image: Some("crate".into()), vertices, indices });
 library.font("small", Font { image: "small".into(), cell_width: 6, cell_height: 8, columns: 16 });
 let content: Content = library.finish()?;       // checked once, then fixed
@@ -104,9 +104,9 @@ let bricks = [render_retro::brick(&access, &content)?];
 ```
 
 - **Image:** RGBA8, from 1x1 to 4096x4096.
-- **Sprite:** a rectangle in an image, with its frames to the right of it. The pivot is the point that lands on the entity's position, counted from the frame's top left corner. It lies between pixels, so 8 is the middle of a frame 16 wide, and `flip` mirrors the sprite around it. `units_per_pixel` sets its size in 3D.
-- **Map:** row by row from the top left. `0` is empty, and `n` is tile `n - 1` of the image.
-- **Mesh:** each vertex has a position, normal, image position and color.
+- **Sprite:** a rectangle in an image, with its frames to the right of it. The pivot is the point that lands on the entity's position, counted from the frame's top left corner. It lies between pixels, so 8 is the middle of a frame 16 wide, and `flip` mirrors the sprite around it. `units_per_pixel` sets its size in 3D, up to 1,000.
+- **Map:** row by row from the top left. `0` is empty, and `n` is tile `n - 1` of the image. `units_per_pixel` sets its size in 3D, where it stands upright. At most 1,000,000 cells. In 3D all of them are drawn on each frame, at about 220 bytes of graphics memory each, so split a big world into several maps ([D075](../wiki/decisions.md#d075)).
+- **Mesh:** each vertex has a position, normal, image position and color. The image repeats beyond its edges, so a floor is one flat mesh. At most 1,000,000 triangles, no vertex farther than 1,000,000 units, and normals of length 1.
 - **Font:** equal cells from space to `~`. Any other character draws as `?`, and `\n` starts a new line.
 
 `finish()` checks every size, index and reference. `Content` is `Copy` and has no
@@ -142,6 +142,10 @@ position are ordinary values in a scene.
 | Follow | The followed entity also sends `Focus`. The view's position is then an offset from it |
 | Free | The camera entity changes its own position and angles |
 
+A camera's `yaw` turns it to its left and `pitch` up, and `fov` is the angle from the
+top of the picture to the bottom. A mesh rolls, then pitches, then yaws. A light
+comes from the viewer's side: its `yaw` moves the source right and its `pitch` up.
+
 `Focus` leaves in the same tick as the entity's `DrawSprite`, so the camera never
 trails it.
 
@@ -157,7 +161,9 @@ on its own, with `floor(v + 0.5)`, before they are combined. Still things never
 shimmer, and a followed sprite never shakes.
 
 **3D order:** one depth buffer for meshes, maps and sprites. At equal depth the 2D
-order decides. Transparent parts use a fixed 4x4 dot pattern, so nothing needs
+order decides. A sprite faces the camera, so it leans when the camera looks up or
+down, and a map in its plane then cuts it: keep the sprite a little in front
+([D077](../wiki/decisions.md#d077)). Transparent parts use a fixed 4x4 dot pattern, so nothing needs
 sorting. A mesh vertex is lit by `ambient` plus the lights, times its color and
 `tint`. The near plane is 0.1 and the far plane is 500.
 

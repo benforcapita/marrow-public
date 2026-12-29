@@ -1,8 +1,9 @@
 //! The games that show what `render-retro` can do. `flat` is a 2D game: a hero
-//! walks through a level, past a crate behind her and one in front of her. All
-//! content is made here, because reading files arrives in step 10.
+//! walks through a level, past a crate behind her and one in front of her.
+//! [`deep`] is a 3D one. All content is made in Rust, because reading files arrives in step 10.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::path::Path;
 
 use eng_assets::{
@@ -14,6 +15,8 @@ use eng_control::{EngineError, ErrorClass};
 use eng_core::{Entity, FrameCount, InspectValue, Me, SystemError, event};
 use eng_gpu::{AdapterOverride, GpuAccess, GpuError, Mode, Picture, Session};
 use render_retro::{self as renderer, DrawMap, DrawSprite, DrawText, Focus, View2d};
+
+use crate::deep;
 
 type Outcome = Result<(), SystemError>;
 type Verdict = Result<(), String>;
@@ -50,7 +53,7 @@ fn ink(letter: char) -> u32 {
         .map_or(0, |(_, color)| *color)
 }
 
-fn paint(rows: &[&str]) -> Image {
+pub(crate) fn paint(rows: &[&str]) -> Image {
     Image {
         width: rows.first().map_or(0, |row| row.len() as u32),
         height: rows.len() as u32,
@@ -62,7 +65,7 @@ fn paint(rows: &[&str]) -> Image {
 }
 
 /// Two steps of 8x12, side by side.
-const HERO: &[&str] = &[
+pub(crate) const HERO: &[&str] = &[
     "..rrrr....rrrr..",
     ".rrrrrr..rrrrrr.",
     ".rsksk...rsksk..",
@@ -89,7 +92,7 @@ const TILES: &[&str] = &[
     "bbbbbbbbbbbbbbbb........",
 ];
 
-const CRATE: &[&str] = &[
+pub(crate) const CRATE: &[&str] = &[
     "nnnnnnnnnnnn",
     "nyyyyyyyyyyn",
     "nybbbbbbbbyn",
@@ -151,7 +154,7 @@ const LETTERS: &[(char, u16)] = &[
 ];
 
 /// 16 columns of 4x6 cells. A letter that is not drawn above is a block.
-fn letters() -> Image {
+pub(crate) fn letters() -> Image {
     let mut pixels = vec![0u32; 16 * 4 * 6 * 6];
     for (at, character) in (FIRST_CHARACTER..=LAST_CHARACTER).enumerate() {
         let known = LETTERS
@@ -195,6 +198,7 @@ fn level() -> Map {
         cells: (0..COLUMNS * ROWS)
             .map(|at| cell(at % COLUMNS, at / COLUMNS))
             .collect(),
+        units_per_pixel: 1.0,
     }
 }
 
@@ -372,16 +376,20 @@ fn define(game: &mut LinkedGame) {
 
 /// Links a game by its name, as a host would: both handles go to the renderer.
 pub fn compose(name: &str, access: &GpuAccess) -> Result<LinkedRuntime, EngineError> {
-    if name != "flat" {
-        let problem = format!("There is no game {name:?}.");
-        return Err(EngineError::usage(
-            "capture.invalid_args",
-            problem,
-            "Pass --game flat.",
-        ));
-    }
-    let content = flat_content()
-        .map_err(|error| EngineError::project(error.code, error.message, error.hint))?;
+    type Define = fn(&mut LinkedGame);
+    let (content, define): (_, Define) = match name {
+        "flat" => (flat_content(), define),
+        "deep" => (deep::content(), deep::define),
+        _ => {
+            return Err(EngineError::usage(
+                "capture.invalid_args",
+                format!("There is no game {name:?}."),
+                "Pass --game flat or --game deep.",
+            ));
+        }
+    };
+    let content =
+        content.map_err(|error| EngineError::project(error.code, error.message, error.hint))?;
     let game = GameManifest::parse("game.toml", GAME)?;
     let mut game = link(&game, &[renderer::brick(access, &content)?])?;
     define(&mut game);
@@ -495,9 +503,9 @@ fn expect(tick: u64, picture: &Picture) -> Verdict {
 
 const TICKS: [u64; 5] = [2, 60, 64, 120, 124];
 
-/// Plays `flat` and returns the picture of each tick in `TICKS`.
-fn pictures(lose_device: bool) -> Result<(Vec<Picture>, LinkedRuntime), String> {
-    let (mut runtime, session) = open("flat", AdapterOverride::Auto).map_err(text)?;
+/// Plays a game and returns the picture of each tick in `TICKS`.
+fn pictures(name: &str, lose_device: bool) -> Result<(Vec<Picture>, LinkedRuntime), String> {
+    let (mut runtime, session) = open(name, AdapterOverride::Auto).map_err(text)?;
     let mut pictures = Vec::new();
     for tick in TICKS {
         let ahead = tick - runtime.tick().0;
@@ -511,37 +519,108 @@ fn pictures(lose_device: bool) -> Result<(Vec<Picture>, LinkedRuntime), String> 
     Ok((pictures, runtime))
 }
 
-pub fn a_2d_game_shows_the_right_pixels() -> Verdict {
-    let (first, _) = pictures(false)?;
+fn shows(name: &str, size: (u64, u64), expect: impl Fn(u64, &Picture) -> Verdict) -> Verdict {
+    let (first, _) = pictures(name, false)?;
     for (tick, picture) in TICKS.into_iter().zip(&first) {
-        if (picture.width, picture.height) != (WIDTH as u32, HEIGHT as u32) {
-            return Err(format!(
-                "tick {tick} is {}x{}",
-                picture.width, picture.height
-            ));
+        let found = (u64::from(picture.width), u64::from(picture.height));
+        if found != size {
+            return Err(format!("tick {tick} has the size {found:?}"));
         }
         expect(tick, picture)?;
     }
-    if pictures(false)?.0 != first {
+    if pictures(name, false)?.0 != first {
         return Err("two runs showed different pictures".into());
     }
     Ok(())
 }
 
-pub fn drawing_a_2d_game_changes_nothing() -> Verdict {
-    let (seen, drawn) = pictures(false)?;
-    let (seen_again, lost) = pictures(true)?;
+fn drawing_changes_nothing(name: &str) -> Verdict {
+    let (seen, drawn) = pictures(name, false)?;
+    let (seen_again, lost) = pictures(name, true)?;
     if seen != seen_again {
         return Err("a lost device changed the pictures".into());
     }
     let dormant = Session::create(&Mode::Dormant, AdapterOverride::None).map_err(text)?;
-    let mut never = compose("flat", &dormant.access()).map_err(text)?;
+    let mut never = compose(name, &dormant.access()).map_err(text)?;
     never.run(FrameCount(124)).map_err(text)?;
     let expected = never.inspect().map_err(text)?;
-    for (name, runtime) in [("drawing", drawn), ("a lost device", lost)] {
+    for (what, runtime) in [("drawing", drawn), ("a lost device", lost)] {
         if runtime.inspect().map_err(text)? != expected {
-            return Err(format!("{name} changed the entities"));
+            return Err(format!("{what} changed the entities"));
         }
     }
     Ok(())
+}
+
+pub fn a_2d_game_shows_the_right_pixels() -> Verdict {
+    shows("flat", (WIDTH, HEIGHT), expect)
+}
+
+pub fn drawing_a_2d_game_changes_nothing() -> Verdict {
+    drawing_changes_nothing("flat")
+}
+
+/// How bright a part of the picture is, from 0 to 255.
+fn brightness(picture: &Picture, across: Range<usize>, down: Range<usize>) -> u32 {
+    let count = (across.len() * down.len() * 3) as u32;
+    let parts = down.flat_map(|y| across.clone().map(move |x| (x, y)));
+    let parts = parts.flat_map(|(x, y)| pixel(picture, x, y).to_be_bytes().into_iter().take(3));
+    parts.map(u32::from).sum::<u32>() / count
+}
+
+/// The hero stays in the middle while the camera circles her.
+fn expect_deep(tick: u64, picture: &Picture) -> Verdict {
+    for (name, x, y, color) in [
+        ("the dusk", 160, 5, deep::DUSK as u32),
+        ("the M", 8, 8, ink('w')),
+        ("the gap between the letters", 11, 8, deep::DUSK as u32),
+        // At tick 120 a crate and the wall lie behind these.
+        ("her hair", 155, 110, ink('r')),
+        ("her shirt", 160, 133, ink('u')),
+    ] {
+        let found = pixel(picture, x, y);
+        if found != color {
+            return Err(format!(
+                "tick {tick}: {name} at ({x}, {y}) is {found:08x}, not {color:08x}"
+            ));
+        }
+    }
+    if tick == 120 {
+        // Two sides of the crate at the right, one of them turned to the light.
+        let dark = brightness(picture, 188..206, 138..160);
+        let light = brightness(picture, 222..245, 145..165);
+        if light * 2 < dark * 3 {
+            return Err(format!("the light side is {light}, the dark one {dark}"));
+        }
+        // Fog is closer to the dusk than the stones are, and thicker far away.
+        // Both parts of the floor are wide enough to hold light and dark stones.
+        let apart = |across: Range<usize>, down: Range<usize>| {
+            let dusk = (deep::DUSK as u32).to_be_bytes();
+            let count = (across.len() * down.len()) as u32;
+            let places = down.flat_map(|y| across.clone().map(move |x| (x, y)));
+            let parts = places.flat_map(|(x, y)| {
+                let color = pixel(picture, x, y).to_be_bytes();
+                color
+                    .into_iter()
+                    .zip(dusk)
+                    .map(|(a, b)| u32::from(a.abs_diff(b)))
+            });
+            parts.sum::<u32>() / count
+        };
+        let (far, near) = (apart(290..320, 112..118), apart(60..260, 190..240));
+        if far == 0 || far * 4 > near * 3 {
+            return Err(format!(
+                "far stones are {far} from the dusk, near ones {near}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn a_3d_game_shows_light_fog_and_depth() -> Verdict {
+    shows("deep", (deep::WIDTH, deep::HEIGHT), expect_deep)
+}
+
+pub fn drawing_a_3d_game_changes_nothing() -> Verdict {
+    drawing_changes_nothing("deep")
 }

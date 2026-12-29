@@ -8,6 +8,13 @@ use std::fmt;
 
 /// The longest side of an image. Every graphics adapter we support takes it.
 const MAX_SIDE: u32 = 4096;
+/// The largest pixel in a 3D world. A camera sees 500 units far.
+const MAX_UNITS: f32 = 1000.0;
+/// How far a vertex may lie from the middle of its mesh.
+const MAX_PLACE: f32 = 1_000_000.0;
+/// The cells of a map and the triangles of a mesh. In 3D each is one buffer, and
+/// 256 MiB is what every graphics adapter we support can hold in one.
+const MAX_PIECES: usize = 1_000_000;
 /// The characters a font holds, in order.
 pub const FIRST_CHARACTER: char = ' ';
 pub const LAST_CHARACTER: char = '~';
@@ -56,20 +63,25 @@ pub struct Sprite {
 
 /// Tiles, row by row from the top left. `0` is empty; `n` is tile `n - 1` of
 /// the image, counted the same way.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Map {
     pub image: String,
     pub tile: u32,
     pub columns: u32,
     pub rows: u32,
     pub cells: Vec<u16>,
+    /// The size of a pixel in a 3D world, where a map stands upright.
+    pub units_per_pixel: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Vertex {
     pub position: [f32; 3],
+    /// The way the surface faces, with a length of 1.
     pub normal: [f32; 3],
-    /// From 0 to 1 across the image, from its top left.
+    /// From 0 to 1 across the image, from its top left. It repeats beyond that,
+    /// so 1 is the start of the next image: end a side at 0.999 to keep its last
+    /// pixels from showing the first ones.
     pub uv: [f32; 2],
     /// `0xRRGGBBAA`.
     pub color: u32,
@@ -183,7 +195,7 @@ fn fits(right: bool, kind: &str, id: &str, problem: &str) -> Result<(), AssetErr
     Err(AssetError {
         code: "asset.invalid_data",
         message: format!("The {kind} {id:?} {problem}."),
-        hint: "Correct the numbers of the item so that they fit its data and its image.",
+        hint: "Correct the numbers of the item so that they fit its data and its image, or split an item that is too large.",
     })
 }
 
@@ -223,8 +235,13 @@ impl Items {
             let inside = within(sprite.x, sprite.width, sprite.frames, image.width)
                 && within(sprite.y, sprite.height, 1, image.height);
             fits(inside, "sprite", id, "has a frame outside its image")?;
-            let scaled = sprite.units_per_pixel.is_finite() && sprite.units_per_pixel > 0.0;
-            fits(scaled, "sprite", id, "needs units_per_pixel above zero")?;
+            let scaled = sprite.units_per_pixel > 0.0 && sprite.units_per_pixel <= MAX_UNITS;
+            fits(
+                scaled,
+                "sprite",
+                id,
+                "needs units_per_pixel above 0 and up to 1,000",
+            )?;
         }
         for (id, map) in &self.maps {
             let image = self.source("map", id, &map.image)?;
@@ -240,6 +257,15 @@ impl Items {
             let tiles = (image.width / map.tile) * (image.height / map.tile);
             let known = map.cells.iter().all(|cell| u32::from(*cell) <= tiles);
             fits(known, "map", id, "uses a tile that its image does not have")?;
+            let scaled = map.units_per_pixel > 0.0 && map.units_per_pixel <= MAX_UNITS;
+            fits(
+                scaled,
+                "map",
+                id,
+                "needs units_per_pixel above 0 and up to 1,000",
+            )?;
+            let small = map.cells.len() <= MAX_PIECES;
+            fits(small, "map", id, "has more than 1,000,000 cells")?;
         }
         for (id, mesh) in &self.meshes {
             if let Some(image) = &mesh.image {
@@ -261,6 +287,21 @@ impl Items {
                 numbers.copied().all(f32::is_finite)
             });
             fits(finite, "mesh", id, "has a number that is not finite")?;
+            let mut places = mesh.vertices.iter().flat_map(|vertex| vertex.position);
+            let near = places.all(|number| number.abs() <= MAX_PLACE);
+            fits(
+                near,
+                "mesh",
+                id,
+                "has a vertex more than 1,000,000 units from its middle",
+            )?;
+            let straight = mesh.vertices.iter().all(|vertex| {
+                let length = vertex.normal.iter().map(|part| part * part).sum::<f32>();
+                (0.98..=1.02).contains(&length)
+            });
+            fits(straight, "mesh", id, "has a normal whose length is not 1")?;
+            let small = mesh.indices.len() <= MAX_PIECES * 3;
+            fits(small, "mesh", id, "has more than 1,000,000 triangles")?;
         }
         for (id, font) in &self.fonts {
             let image = self.source("font", id, &font.image)?;
