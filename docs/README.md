@@ -29,7 +29,7 @@ the host-side [control bus](lld/02-brick-system.md#control-bus), the shared
 the deterministic [system graph](lld/04-system-graph.md) (`eng graph`, JSON/HTML/Mermaid, seven planned MVP manifests),
 text [scenes and prefabs](lld/05-scenes.md) (`eng-scene`, checked by `eng check`),
 and [platform and GPU](lld/06-platform.md) (`eng-gpu`, `eng-platform`, offscreen and windowed proofs).
-**Next:** complete or drop the manual macOS keyboard pass, then [LLD 07: `render-retro`](lld/07-render-retro.md) follows.
+**Next:** draft [LLD 07: `render-retro`](lld/07-render-retro.md) for Ben's approval.
 See [where we left off](TASKS.md#where-we-left-off). The other commands in the design
 documents describe targets, not necessarily installed features.
 

@@ -42,6 +42,15 @@ fn main() -> ExitCode {
     if std::env::args().any(|arg| arg == "--offscreen-check") {
         return offscreen_check();
     }
+    if std::env::args().any(|arg| arg == "--manual-keyboard") {
+        return match testing_suite::gpu::manual_keyboard() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if std::env::args().any(|arg| arg == "--windowed-fail-check") {
         return match testing_suite::gpu::windowed_failure_releases_session() {
             Ok(()) => ExitCode::SUCCESS,

@@ -9,7 +9,7 @@ not claims about what works today.
 
 ## Where we left off
 
-**29 December 2026: step 06 (PRs #48 and #49) and its follow-up hardening ([PR #52](https://github.com/benforcapita/marrow-engine/pull/52), closing Issues #51 and #50) are built; next is step 07 (`render-retro`).**
+**29 December 2026: step 06 is closed — PRs #48 and #49, the follow-up hardening ([PR #52](https://github.com/benforcapita/marrow-engine/pull/52), closing Issues #51 and #50), and the manual macOS keyboard pass; next is step 07 (`render-retro`).**
 Update this section whenever work stops. The [trace](wiki/traceability.md#19-platform-and-gpu-design) has the reasoning and evidence.
 
 | Part | State |
@@ -21,12 +21,12 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#19-pla
 | Scenes (step 05) | Built ([D058](wiki/decisions.md#d058)): `TypeRegistry`, `.scene.json` and `.prefab.json` files, nested prefabs with overrides, all-or-nothing startup spawning, saving, JSON Schema export, `start_scene` in `game.toml`, and scene checks in `eng check` |
 | Production bricks | Seven manifest-only planned MVP bricks (`render-retro`, `input`, `audio`, `collision`, `hud`, `tween`, `debug`); individual brick implementations start in steps 07–11 ([D033](wiki/decisions.md#d033), [D057](wiki/decisions.md#d057)) |
 | [Testing suite](wiki/kernel.md#the-testing-suite) | Eight test bricks (including `testing-keys` and `testing-renderer`), four kinds of entity, six kernel scenarios, four offscreen GPU proofs, four-adapter control parity suite, and cross-adapter graph parity suite, all passing. Run `cargo run -p testing-suite` |
-| Platform & GPU (step 06) | Built ([PR #48](https://github.com/benforcapita/marrow-engine/pull/48) for `eng-gpu`, `testing-keys`, `testing-renderer`, and offscreen proofs; [PR #49](https://github.com/benforcapita/marrow-engine/pull/49) for `eng-platform` and windowed lifecycle proof; [PR #52](https://github.com/benforcapita/marrow-engine/pull/52) for Issues #51 and #50 hardening, [D066](wiki/decisions.md#d066)). Manual macOS keyboard pass still pending. |
+| Platform & GPU (step 06) | Built ([PR #48](https://github.com/benforcapita/marrow-engine/pull/48) for `eng-gpu`, `testing-keys`, `testing-renderer`, and offscreen proofs; [PR #49](https://github.com/benforcapita/marrow-engine/pull/49) for `eng-platform` and windowed lifecycle proof; [PR #52](https://github.com/benforcapita/marrow-engine/pull/52) for Issues #51 and #50 hardening, [D066](wiki/decisions.md#d066)). Manual macOS keyboard pass done 2026-12-29 (`cargo run -p testing-suite -- --manual-keyboard`): real arrow keys moved the marker exactly, clean close, exit 0. |
 | Steps 07 to 15 | Not started. |
 
 **Pick up here:**
 
-**Step 07:** complete or drop the manual macOS keyboard pass from step 06, then draft and approve [LLD 07: `render-retro`](lld/07-render-retro.md).
+**Step 07:** draft and approve [LLD 07: `render-retro`](lld/07-render-retro.md).
 The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
 
 ## Before implementation

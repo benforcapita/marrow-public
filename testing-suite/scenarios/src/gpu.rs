@@ -273,6 +273,65 @@ struct WindowProbe {
     presented_after_reshow: u64,
 }
 
+/// The fixture's movement vocabulary: arrow keys map to cell moves, every
+/// other key is ignored.
+fn key_code(code: eng_platform::input::RawKeyCode) -> Option<u64> {
+    use eng_platform::input::RawKeyCode;
+    match code {
+        RawKeyCode::ArrowLeft => Some(0),
+        RawKeyCode::ArrowRight => Some(1),
+        RawKeyCode::ArrowUp => Some(2),
+        RawKeyCode::ArrowDown => Some(3),
+        _ => None,
+    }
+}
+
+/// Runs due ticks, landing drained raw input as `Key` events on the first
+/// due tick of the batch, once. Shared by the scripted windowed proof and
+/// the manual keyboard pass.
+fn run_turn(
+    runtime: &mut LinkedRuntime,
+    ticks: u32,
+    inputs: &[eng_platform::input::RawInput],
+) -> Result<(), eng_platform::error::PlatformError> {
+    use eng_platform::input::RawInput;
+    let mut unspent = Some(inputs);
+    runtime
+        .run_with_input(FrameCount(u64::from(ticks)), |_, input| {
+            let Some(batch) = unspent.take() else {
+                return;
+            };
+            for raw in batch {
+                let RawInput::Key(key) = raw else {
+                    continue;
+                };
+                let Some(code) = key_code(key.code) else {
+                    continue;
+                };
+                input.send(Key {
+                    code,
+                    pressed: key.pressed,
+                });
+            }
+        })
+        .map_err(runtime_error_to_platform)
+        .map(drop)
+}
+
+/// Reads the marker entity's cell out of the runtime for the close report.
+fn marker_cell(runtime: &LinkedRuntime) -> Option<(i64, i64)> {
+    let fixture = runtime
+        .inspect()
+        .ok()?
+        .into_iter()
+        .find(|snapshot| snapshot.kind == "fixture")?;
+    let get = |name: &str| match fixture.values.get(name) {
+        Some(InspectValue::I64(value)) => Some(*value),
+        _ => None,
+    };
+    Some((get("x")?, get("y")?))
+}
+
 /// Whether the windowed proof is enabled in this process (`ENG_WINDOWED_PROOF=1`).
 #[expect(
     clippy::disallowed_methods,
@@ -398,32 +457,7 @@ pub fn windowed_lifecycle() -> Verdict {
                     }
                 }
             }
-            // Drained inputs land on the first due tick of the batch, once.
-            let mut unspent = Some(inputs);
-            runtime
-                .run_with_input(FrameCount(u64::from(ticks)), |_, input| {
-                    let Some(batch) = unspent.take() else {
-                        return;
-                    };
-                    for raw in batch {
-                        let RawInput::Key(key) = raw else {
-                            continue;
-                        };
-                        let code = match key.code {
-                            RawKeyCode::ArrowLeft => 0,
-                            RawKeyCode::ArrowRight => 1,
-                            RawKeyCode::ArrowUp => 2,
-                            RawKeyCode::ArrowDown => 3,
-                            _ => continue,
-                        };
-                        input.send(Key {
-                            code,
-                            pressed: key.pressed,
-                        });
-                    }
-                })
-                .map_err(runtime_error)
-                .map(drop)
+            run_turn(runtime, ticks, inputs)
         }
     };
     let draw = {
@@ -583,6 +617,42 @@ pub fn windowed_lifecycle() -> Verdict {
     Ok(())
 }
 
+/// The manual macOS keyboard pass: a real window with no scripted input, so
+/// only real device key presses flow. Arrow keys move the white marker one
+/// cell per press; closing the window ends the run and prints a JSON report
+/// with the marker's final cell. Run it with
+/// `cargo run -p testing-suite -- --manual-keyboard`.
+pub fn manual_keyboard() -> Verdict {
+    use eng_platform::error::PlatformError;
+    use eng_platform::windowed::{WindowedHooks, run_windowed};
+
+    let hook_error = |message: String| {
+        PlatformError::new(
+            "platform.run_failed",
+            message,
+            "Fix the failing runtime step in the manual keyboard pass.",
+        )
+    };
+    let report = run_windowed(
+        "marrow manual keyboard pass",
+        640,
+        360,
+        WindowedHooks::new(
+            move |access| compose_game(access).map_err(hook_error),
+            run_turn,
+            |runtime: &mut LinkedRuntime| runtime.draw().map_err(runtime_error_to_platform),
+            |runtime: &LinkedRuntime| match marker_cell(runtime) {
+                Some((x, y)) => format!("{{\"marker_x\":{x},\"marker_y\":{y}}}"),
+                None => "{\"marker_x\":null,\"marker_y\":null}".to_string(),
+            },
+            |_| vec![],
+        ),
+    )
+    .map_err(text)?;
+    println!("{report}");
+    Ok(())
+}
+
 /// Runs a windowed session whose `turn` hook fails mid-run with
 /// `platform.device_lost` and verifies that `run_windowed` propagates that
 /// exact error code and releases the GPU session before returning.
@@ -674,6 +744,17 @@ mod tests {
             "Restart the run; the graphics device could not be recovered."
         );
         Ok(())
+    }
+
+    #[test]
+    fn arrow_keys_map_to_fixture_movement_codes() {
+        use eng_platform::input::RawKeyCode;
+        assert_eq!(key_code(RawKeyCode::ArrowLeft), Some(0));
+        assert_eq!(key_code(RawKeyCode::ArrowRight), Some(1));
+        assert_eq!(key_code(RawKeyCode::ArrowUp), Some(2));
+        assert_eq!(key_code(RawKeyCode::ArrowDown), Some(3));
+        assert_eq!(key_code(RawKeyCode::Space), None);
+        assert_eq!(key_code(RawKeyCode::Unidentified), None);
     }
 
     #[test]

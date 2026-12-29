@@ -257,8 +257,9 @@ Committed in the testing suite and run in CI — in the build, not a spike:
    also invokes `testing-suite --windowed-fail-check` in a subprocess to prove
    mid-run hook failure propagates `platform.device_lost` and releases the GPU
    session) and `ENG_GPU_ADAPTER=none` to verify `platform.no_adapter`
-   fail-closed behavior. Real keyboard capture is verified on macOS (pending
-   manual pass or Ben's sign-off).
+   fail-closed behavior. Real keyboard capture is verified on macOS: the
+   manual pass (`cargo run -p testing-suite -- --manual-keyboard`, 2026-12-29)
+   moved the marker exactly with real arrow keys and closed cleanly, exit 0.
 6. **Input capture as data.** Scripted input translates into the documented
    raw types exactly.
 
