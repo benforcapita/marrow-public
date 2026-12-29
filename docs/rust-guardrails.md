@@ -32,7 +32,7 @@ project lints also report inside macros from other crates ([D053](wiki/decisions
 `assert!(matches!(result, Err(_)))`, which pass on any mistake.
 `marrow_lost_cause` rejects a `map_err` that ignores its error, under a name or
 not, unless the error says nothing: a poisoned lock, a closed channel, a panic
-or a failed downcast. All three apply in every crate, tests included. The first
+or a failed downcast. The last two apply in every crate, tests included. The first
 sees the written type, not one behind an alias.
 
 The architecture check restricts direct `bevy_ecs` edges to `eng-core`, and

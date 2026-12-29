@@ -50,6 +50,14 @@ pub fn names_the_failure() {
         Ok(value) => value == 1,
         Err(_) => false,
     });
+    // The other arm names the failure, wherever it stands.
+    assert!(match typed("a") {
+        Ok(_) => false,
+        Err(error) => error.code == "x.y",
+    });
+    // Nothing failed here.
+    #[rustfmt::skip]
+    assert!(match Some(2) { Some(value) => value == 2, _ => true });
 }
 // These errors carry nothing that a message could repeat.
 pub fn nothing_to_keep(lock: &std::sync::Mutex<u64>) -> Result<u64, Failure> {
@@ -134,6 +142,12 @@ pub fn vague() {
     assert!(match typed("e") { Err(_) => true, Ok(value) => value == 1 }); // reject marrow_vague_failure
     #[rustfmt::skip]
     assert!(match typed("f") { Err(_) => { true } Ok(value) => value == 1 }); // reject marrow_vague_failure
+    #[rustfmt::skip]
+    assert!(match typed("g") { Ok(_) => false, Err(_) => true }); // reject marrow_vague_failure
+    #[rustfmt::skip]
+    assert!(match typed("h") { Ok(1) => true, Ok(_) => false, Err(_) => true }); // reject marrow_vague_failure
+    #[rustfmt::skip]
+    assert!(match typed("i") { Ok(_) => false, _ => true }); // reject marrow_vague_failure
 }
 
 #[cfg(feature = "invalid")]

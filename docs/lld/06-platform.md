@@ -261,7 +261,9 @@ Committed in the testing suite and run in CI — in the build, not a spike:
    manual pass (`cargo run -p testing-suite -- --manual-keyboard`, 2026-12-29)
    moved the marker exactly and closed cleanly, exit 0. The agent's
    computer-control tool injected the key events at the macOS level; nobody
-   typed on a physical keyboard.
+   typed on a physical keyboard. It sent right, right, down, from (1,1) to
+   (3,2); left and up were not tried. Ben accepts this as the manual pass
+   ([D074](../wiki/decisions.md#d074)).
 6. **Input capture as data.** Scripted input translates into the documented
    raw types exactly.
 

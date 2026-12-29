@@ -112,7 +112,7 @@ fn main() -> ExitCode {
         return match testing_suite::gpu::manual_keyboard() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
-                eprintln!("{error}");
+                eprintln!("{}", error_json(error.code, &error.message, &error.hint));
                 ExitCode::FAILURE
             }
         };

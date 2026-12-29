@@ -13,7 +13,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 | ECS | [Backend](#d005), [Option B](#d006), [System parameters](#d019) |
 | Bricks | [Independent systems](#d036), [Entity creation](#d037), [Entities change themselves](#d039), [One step per tick](#d040), [Built into the API](#d041), [No memory in bricks](#d042), [LLD 02 approved](#d043), [Linking](#d044), [Host controls](#d045), [Resolver](#d038), [Same-phase order](#d030), [Manifest and resolution](#d031), [Typed control bus](#d032), [Shared infrastructure only](#d033), [Manifest parsing](#d034), [No self-send](#d049), [Known targets, no brick names](#d050), [Settings are entities](#d055) |
 | Runtime | [Host errors](#d059), [World restore](#d062), [Time](#d007), [Randomness](#d018) (replaces [D008](#d008)), [Phases](#d021), [Separate ticks](#d027) (replaces [D022](#d022), [D023](#d023), [D025](#d025)), [Events](#d009), [Event timing](#d028) (replaces [D026](#d026)), [Scheduling](#d010), [Failures](#d011), [CLI](#d012), [Plain-value events](#d048), [Latest-tick drawing](#d051) |
-| Development | [Testing suite](#d029), [Guardrails](#d013), [Toolchains](#d014), [Dependency checks](#d015), [Wiki](#d016), [Conversation record](#d035), [Build workflow](#d046), [Tight gates](#d047), [Real test bricks](#d052), [Lint overrides and aliases](#d053), [Non-UTF-8 directory escaping](#d061), [Vendored dev process](#d063), [Review mistakes as checks](#d067), [Designs answer the vision](#d070), [Independent design review](#d072) |
+| Development | [Testing suite](#d029), [Guardrails](#d013), [Toolchains](#d014), [Dependency checks](#d015), [Wiki](#d016), [Conversation record](#d035), [Build workflow](#d046), [Tight gates](#d047), [Real test bricks](#d052), [Lint overrides and aliases](#d053), [Non-UTF-8 directory escaping](#d061), [Vendored dev process](#d063), [Review mistakes as checks](#d067), [Designs answer the vision](#d070), [Independent design review](#d072), [Tool-sent keys count](#d074) |
 | Platform | [GPU handoff](#d064), [LLD 06 approved](#d065), [Repeated device loss limit](#d066), [Renderer content and capture](#d068), [Entities tell the renderer](#d069), [LLD 07 approved, then restarted](#d071), [Restarted LLD 07 approved](#d073) |
 
 ## D001
@@ -744,3 +744,13 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Decision:** Build step 07 as [LLD 07](../lld/07-render-retro.md) and [plan 07](../plans/07-render-retro.md) describe, in three PRs. The kernel gains `every_tick`.
 - **Why:** The independent review ([D072](#d072)) found no conflict in either, and only this approach among four was free of one.
 - **Impact:** Replaces [D071](#d071). Each PR still stops for Ben's approval.
+
+## D074
+
+- **Title:** Key events that a tool sends count as the manual keyboard pass
+- **Recorded:** 2026-12-29
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-29: "Yes, it counts", answering whether the tool's check counts as the manual macOS keyboard check of [plan 06](../plans/06-platform.md) ([issue 58](https://github.com/benforcapita/marrow-engine/issues/58), [trace](traceability.md#19-platform-and-gpu-design)).
+- **Decision:** The pass in [PR 56](https://github.com/benforcapita/marrow-engine/pull/56), where a tool sent the key events at the macOS level, completes step 3b of plan 06. Nobody has to type the keys by hand.
+- **Why:** The plan asked for a manual pass and did not say whether a tool may press the keys. The documents first said "real arrow keys", which was not what happened.
+- **Impact:** The events reached the window through macOS, but no physical keyboard was tested, and left and up were not tried. A record of such a pass says how the keys were sent.

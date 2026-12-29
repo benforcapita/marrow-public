@@ -1054,6 +1054,7 @@ fn a_scene_name_that_is_not_utf8_fails_closed() -> Test {
         .ok_or("accepted a scene name that is not UTF-8")?;
     assert_eq!(error.code, "scene.invalid_format");
     assert!(error.message.contains("not valid UTF-8"), "{error:?}");
+    assert_eq!(error.file.as_deref(), Some("scenes"));
     Ok(())
 }
 
@@ -1073,6 +1074,23 @@ fn a_backslash_in_a_scene_name_never_stands_for_a_folder() -> Test {
         .ok_or("two scene names collapsed into one")?;
     assert_eq!(error.code, "scene.invalid_format");
     assert!(error.message.contains("contains a backslash"), "{error:?}");
+    assert_eq!(error.file.as_deref(), Some(r"scenes/a\b.scene.json"));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backslash_in_a_folder_name_is_refused_with_the_whole_path() -> Test {
+    let root = project("backslash-folder")?;
+    let empty = r#"{ "schema_version": 1, "entities": [] }"#;
+    write(&root, r"scenes/a\b/c.scene.json", empty)?;
+    let error = validate_project_structural(&root, None)
+        .err()
+        .ok_or("accepted a folder name with a backslash")?;
+    assert_eq!(error.code, "scene.invalid_format");
+    assert_eq!(error.file.as_deref(), Some(r"scenes/a\b/c.scene.json"));
+    assert!(error.message.starts_with("The path "), "{error:?}");
+    assert!(error.hint.contains("file or folder"), "{error:?}");
     Ok(())
 }
 

@@ -5,9 +5,10 @@
 
 use std::collections::BTreeMap;
 
-use eng_brick::{GameManifest, LinkedGame, LinkedRuntime, link};
+use eng_brick::{GameManifest, LinkedGame, LinkedRuntime, ManifestError, link};
 use eng_core::{FrameCount, InspectValue, Me, SystemError};
 use eng_gpu::{AdapterOverride, GpuAccess, Mode, Session};
+use eng_platform::error::PlatformError;
 use testing_keys::{self as keys, Key};
 use testing_renderer::{self as renderer, Paint};
 
@@ -88,21 +89,30 @@ fn define(game: &mut LinkedGame) {
 
 /// Composes the handoff exactly as a runner would: the access goes into the
 /// renderer's constructor, then link, define, initialize.
-pub fn compose_game(access: &GpuAccess) -> Result<LinkedRuntime, String> {
-    let bricks = vec![
-        keys::brick().map_err(text)?,
-        renderer::brick(access).map_err(text)?,
-    ];
-    let manifest = GameManifest::parse("game.toml", GPU_GAME).map_err(text)?;
-    let mut linked = link(&manifest, &bricks).map_err(text)?;
+pub fn compose_game(access: &GpuAccess) -> Result<LinkedRuntime, PlatformError> {
+    let linked = || {
+        let bricks = [keys::brick()?, renderer::brick(access)?];
+        link(&GameManifest::parse("game.toml", GPU_GAME)?, &bricks)
+    };
+    let mut linked = linked().map_err(manifest_error_to_platform)?;
     define(&mut linked);
-    linked.initialize().map_err(text)
+    linked.initialize().map_err(runtime_error_to_platform)
+}
+
+/// Keeps the code, the hint and the place of a brick or game that is refused.
+fn manifest_error_to_platform(error: ManifestError) -> PlatformError {
+    let place = match (error.file, error.line) {
+        (Some(file), Some(line)) => format!("{file}:{line}: "),
+        (Some(file), None) => format!("{file}: "),
+        (None, _) => String::new(),
+    };
+    PlatformError::new(error.code, format!("{place}{}", error.message), error.hint)
 }
 
 /// Creates a session for `mode` and composes the fixture game on it.
 fn gpu_game(mode: &Mode, adapter: AdapterOverride) -> Result<(LinkedRuntime, Session), String> {
     let session = Session::create(mode, adapter).map_err(text)?;
-    let runtime = compose_game(&session.access())?;
+    let runtime = compose_game(&session.access()).map_err(text)?;
     Ok((runtime, session))
 }
 
@@ -293,7 +303,7 @@ fn run_turn(
     runtime: &mut LinkedRuntime,
     ticks: u32,
     inputs: &[eng_platform::input::RawInput],
-) -> Result<(), eng_platform::error::PlatformError> {
+) -> Result<(), PlatformError> {
     use eng_platform::input::RawInput;
     let mut unspent = Some(inputs);
     runtime
@@ -319,17 +329,18 @@ fn run_turn(
 }
 
 /// Reads the marker entity's cell out of the runtime for the close report.
-fn marker_cell(runtime: &LinkedRuntime) -> Option<(i64, i64)> {
-    let fixture = runtime
-        .inspect()
-        .ok()?
-        .into_iter()
-        .find(|snapshot| snapshot.kind == "fixture")?;
-    let get = |name: &str| match fixture.values.get(name) {
-        Some(InspectValue::I64(value)) => Some(*value),
-        _ => None,
+fn marker_cell(runtime: &LinkedRuntime) -> Result<(i64, i64), PlatformError> {
+    let snapshots = runtime.inspect().map_err(runtime_error_to_platform)?;
+    let fixture = snapshots.iter().find(|snapshot| snapshot.kind == "fixture");
+    let get = |name: &str| match fixture.and_then(|fixture| fixture.values.get(name)) {
+        Some(InspectValue::I64(value)) => Ok(*value),
+        other => Err(PlatformError::new(
+            "platform.run_failed",
+            format!("The fixture entity has no marker {name}: {other:?}."),
+            "Keep one fixture entity in the game, with x and y in its inspect_with.",
+        )),
     };
-    Some((get("x")?, get("y")?))
+    Ok((get("x")?, get("y")?))
 }
 
 /// Whether the windowed proof is enabled in this process (`ENG_WINDOWED_PROOF=1`).
@@ -383,20 +394,12 @@ pub fn windowed_lifecycle() -> Verdict {
     if !windowed_proof_enabled() {
         return Ok(());
     }
-    use eng_platform::error::PlatformError;
     use eng_platform::input::{RawInput, RawKey, RawKeyCode};
     use eng_platform::windowed::{
         PilotCommand, WindowedHooks, adapter_override_from_env, run_windowed,
     };
     use std::sync::{Arc, Mutex};
 
-    let hook_error = |message: String| {
-        PlatformError::new(
-            "platform.run_failed",
-            message,
-            "Fix the failing runtime step in the windowed proof.",
-        )
-    };
     let runtime_error = runtime_error_to_platform;
 
     if matches!(adapter_override_from_env(), Ok(AdapterOverride::None)) {
@@ -405,7 +408,7 @@ pub fn windowed_lifecycle() -> Verdict {
             640,
             360,
             WindowedHooks::new(
-                move |access| compose_game(access).map_err(hook_error),
+                compose_game,
                 |_, _, _| Ok(()),
                 |_| Ok(()),
                 |_| String::new(),
@@ -431,7 +434,7 @@ pub fn windowed_lifecycle() -> Verdict {
         let access_slot = Arc::clone(&access_slot);
         move |access: &GpuAccess| {
             *access_slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(*access);
-            compose_game(access).map_err(hook_error)
+            compose_game(access)
         }
     };
     let turn = {
@@ -485,18 +488,10 @@ pub fn windowed_lifecycle() -> Verdict {
     let close = {
         let probe = Arc::clone(&probe);
         move |runtime: &LinkedRuntime| {
-            let marker = runtime
-                .inspect()
-                .ok()
-                .and_then(|snapshots| {
-                    snapshots
-                        .into_iter()
-                        .find(|snapshot| snapshot.kind == "fixture")
-                })
-                .and_then(|fixture| match fixture.values.get("x") {
-                    Some(InspectValue::I64(x)) => Some(*x),
-                    _ => None,
-                });
+            let marker_x = marker_cell(runtime).map_or_else(
+                |error| serde_json::json!(error.to_string()),
+                |(x, _)| serde_json::json!(x),
+            );
             let probe = probe.lock().unwrap_or_else(|p| p.into_inner());
             let sizes = probe
                 .sizes_presented
@@ -512,7 +507,7 @@ pub fn windowed_lifecycle() -> Verdict {
                 probe.presented_after_reshow,
                 sizes,
                 probe.suspended_turns,
-                marker.map_or_else(|| "null".into(), |x| x.to_string()),
+                marker_x,
             )
         }
     };
@@ -618,38 +613,52 @@ pub fn windowed_lifecycle() -> Verdict {
 }
 
 /// The manual macOS keyboard pass: a real window with no scripted input, so
-/// only real device key presses flow. Arrow keys move the white marker one
-/// cell per press; closing the window ends the run and prints a JSON report
-/// with the marker's final cell. Run it with
+/// only key presses from outside the process flow. Arrow keys move the white
+/// marker one cell per press. A cell is one pixel, so the window looks black;
+/// the evidence is the JSON report with the marker's final cell, printed when
+/// the window closes. The run fails if the marker cannot be read. Run it with
 /// `cargo run -p testing-suite -- --manual-keyboard`.
-pub fn manual_keyboard() -> Verdict {
-    use eng_platform::error::PlatformError;
+pub fn manual_keyboard() -> Result<(), PlatformError> {
     use eng_platform::windowed::{WindowedHooks, run_windowed};
+    use std::{cell::RefCell, rc::Rc};
 
-    let hook_error = |message: String| {
-        PlatformError::new(
-            "platform.run_failed",
-            message,
-            "Fix the failing runtime step in the manual keyboard pass.",
-        )
+    let marker = Rc::new(RefCell::new(None));
+    let close = {
+        let marker = Rc::clone(&marker);
+        move |runtime: &LinkedRuntime| {
+            *marker.borrow_mut() = Some(marker_cell(runtime));
+            String::new()
+        }
     };
-    let report = run_windowed(
+    run_windowed(
         "marrow manual keyboard pass",
         640,
         360,
         WindowedHooks::new(
-            move |access| compose_game(access).map_err(hook_error),
+            |access| {
+                let runtime = compose_game(access)?;
+                let instruction = serde_json::json!({
+                    "code": "testing.manual_keyboard",
+                    "message": "The window looks black, because each cell is one pixel.",
+                    "hint": "Press the arrow keys, then close the window to print the marker's cell.",
+                });
+                eprintln!("{instruction}");
+                Ok(runtime)
+            },
             run_turn,
             |runtime: &mut LinkedRuntime| runtime.draw().map_err(runtime_error_to_platform),
-            |runtime: &LinkedRuntime| match marker_cell(runtime) {
-                Some((x, y)) => format!("{{\"marker_x\":{x},\"marker_y\":{y}}}"),
-                None => "{\"marker_x\":null,\"marker_y\":null}".to_string(),
-            },
+            close,
             |_| vec![],
         ),
-    )
-    .map_err(text)?;
-    println!("{report}");
+    )?;
+    let (x, y) = marker.take().unwrap_or_else(|| {
+        Err(PlatformError::new(
+            "platform.run_failed",
+            "The run closed without reading the marker.",
+            "Read it in the close hook.",
+        ))
+    })?;
+    println!("{}", serde_json::json!({ "marker_x": x, "marker_y": y }));
     Ok(())
 }
 
@@ -657,23 +666,15 @@ pub fn manual_keyboard() -> Verdict {
 /// `platform.device_lost` and verifies that `run_windowed` propagates that
 /// exact error code and releases the GPU session before returning.
 pub fn windowed_failure_releases_session() -> Verdict {
-    use eng_platform::error::PlatformError;
     use eng_platform::windowed::{WindowedHooks, run_windowed};
     use std::sync::{Arc, Mutex};
 
-    let hook_error = |message: String| {
-        PlatformError::new(
-            "platform.run_failed",
-            message,
-            "Fix the failing runtime step in the windowed proof.",
-        )
-    };
     let failed_access: Arc<Mutex<Option<GpuAccess>>> = Arc::new(Mutex::new(None));
     let failed_compose = {
         let failed_access = Arc::clone(&failed_access);
         move |access: &GpuAccess| {
             *failed_access.lock().unwrap_or_else(|p| p.into_inner()) = Some(*access);
-            compose_game(access).map_err(hook_error)
+            compose_game(access)
         }
     };
     let failed_run = run_windowed(
@@ -743,6 +744,83 @@ mod tests {
             mapped.hint,
             "Restart the run; the graphics device could not be recovered."
         );
+        Ok(())
+    }
+
+    #[test]
+    fn input_lands_once_on_the_first_of_several_due_ticks() -> Verdict {
+        use eng_platform::input::{RawInput, RawKey, RawKeyCode};
+        let session = Session::create(&Mode::Dormant, AdapterOverride::None).map_err(text)?;
+        let bricks = [
+            keys::brick().map_err(text)?,
+            renderer::brick(&session.access()).map_err(text)?,
+        ];
+        let manifest = GameManifest::parse("game.toml", GPU_GAME).map_err(text)?;
+        let mut game = link(&manifest, &bricks).map_err(text)?;
+        define(&mut game);
+        game.entity("witness", |kind| {
+            kind.uses(keys::NAME)
+                .at_start(0)
+                .inspect_with(|tick| BTreeMap::from([("tick".into(), InspectValue::U64(*tick))]))
+                .on(|tick: &mut u64, _: &Key, me: &mut Me| {
+                    *tick = me.tick().0;
+                    Ok(())
+                });
+        });
+        let mut runtime = game.initialize().map_err(text)?;
+        let press = RawInput::Key(RawKey {
+            code: RawKeyCode::ArrowRight,
+            pressed: true,
+        });
+        run_turn(&mut runtime, 4, &[press]).map_err(text)?;
+        assert_eq!(marker_cell(&runtime), Ok((2, 1)));
+        let snapshots = runtime.inspect().map_err(text)?;
+        let witness = snapshots.iter().find(|entity| entity.kind == "witness");
+        assert_eq!(
+            witness.and_then(|entity| entity.values.get("tick")),
+            Some(&InspectValue::U64(1))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_manifest_keeps_its_code_and_place() -> Verdict {
+        let refused = GameManifest::parse("game.toml", "[bricks.keys]\nversion = 1\n");
+        let error = refused.err().ok_or("accepted a number as a version")?;
+        let mapped = manifest_error_to_platform(error.clone());
+        assert_eq!(
+            (mapped.code, mapped.hint.as_str()),
+            (error.code, error.hint)
+        );
+        assert!(mapped.message.starts_with("game.toml"), "{mapped:?}");
+        assert!(mapped.message.ends_with(&error.message), "{mapped:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn an_unreadable_marker_keeps_its_cause() -> Verdict {
+        let session = Session::create(&Mode::Dormant, AdapterOverride::None).map_err(text)?;
+        let source = format!("{GPU_GAME}\n[bricks.faulty]\nversion = \"1.0.0\"\n");
+        let manifest = GameManifest::parse("game.toml", &source).map_err(text)?;
+        let bricks = [
+            keys::brick().map_err(text)?,
+            renderer::brick(&session.access()).map_err(text)?,
+            testing_faulty::brick().map_err(text)?,
+        ];
+        let linked = || link(&manifest, &bricks).map_err(text);
+
+        let empty = linked()?.initialize().map_err(text)?;
+        let missing = marker_cell(&empty).err().ok_or("found a marker")?;
+        assert_eq!(missing.code, "platform.run_failed");
+        assert!(missing.message.contains("marker x"), "{missing:?}");
+
+        let mut game = linked()?;
+        define(&mut game);
+        let mut runtime = game.initialize().map_err(text)?;
+        let stopped = runtime.run(FrameCount(testing_faulty::TICK));
+        assert!(stopped.is_err_and(|error| error.code == "runtime.system_failed"));
+        let failed = marker_cell(&runtime).map_err(|error| error.code);
+        assert_eq!(failed, Err("runtime.failed"));
         Ok(())
     }
 

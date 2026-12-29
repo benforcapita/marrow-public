@@ -269,8 +269,23 @@ fn accepts_any_error(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
                 || calls(cx, expr, "core::option::", "is_some")
                     && calls(cx, receiver, "core::result::", "err")
         }
-        ExprKind::Match(_, [arm, ..], _) => {
-            arm.guard.is_none() && is_any_err(arm.pat) && is_true(arm.body)
+        // The first arm that is not for `Ok` decides, wherever it stands.
+        ExprKind::Match(_, arms, _) => {
+            let oks = arms
+                .iter()
+                .take_while(|arm| variant_fields(arm.pat, "Ok").is_some())
+                .count();
+            let only_errors_left = || {
+                arms[..oks]
+                    .iter()
+                    .any(|arm| arm.guard.is_none() && is_any(arm.pat, "Ok"))
+            };
+            arms.get(oks).is_some_and(|arm| {
+                arm.guard.is_none()
+                    && is_true(arm.body)
+                    && (is_any(arm.pat, "Err")
+                        || matches!(arm.pat.kind, PatKind::Wild) && only_errors_left())
+            })
         }
         _ => false,
     }
@@ -288,16 +303,21 @@ fn is_true(expr: &Expr<'_>) -> bool {
     }
 }
 
-fn is_any_err(pat: &Pat<'_>) -> bool {
-    let PatKind::TupleStruct(QPath::Resolved(_, path), fields, _) = pat.kind else {
-        return false;
-    };
-    path.segments
-        .last()
-        .is_some_and(|segment| segment.ident.as_str() == "Err")
-        && fields
+/// Whether the pattern takes this variant whatever it holds.
+fn is_any(pat: &Pat<'_>, variant: &str) -> bool {
+    variant_fields(pat, variant).is_some_and(|fields| {
+        fields
             .iter()
             .all(|field| matches!(field.kind, PatKind::Wild))
+    })
+}
+
+/// What the pattern holds, if it is for this variant.
+fn variant_fields<'a>(pat: &Pat<'a>, variant: &str) -> Option<&'a [Pat<'a>]> {
+    let PatKind::TupleStruct(QPath::Resolved(_, path), fields, _) = pat.kind else {
+        return None;
+    };
+    (path.segments.last()?.ident.as_str() == variant).then_some(fields)
 }
 
 /// Whether the error says nothing beyond its type: a poisoned lock, a closed

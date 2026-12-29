@@ -821,20 +821,26 @@ fn check_contained(root: &Path, path: &Path, display: &str) -> Result<(), SceneE
 /// not UTF-8 fails closed, and so does one with a backslash, which only
 /// Windows treats as a separator: two such names could collapse into one.
 fn project_name(relative: &Path) -> Result<String, SceneError> {
-    let refuse = |problem: &str| {
+    let refuse = |problem: &str, file: String| {
         error(
             "scene.invalid_format",
-            format!("The file name {} {problem}.", relative.display()),
+            format!("The path {} {problem}.", relative.display()),
+            Some(file),
             None,
-            None,
-            "Rename the file with UTF-8 characters and no backslash.",
+            "Rename the file or folder with UTF-8 characters and no backslash.",
         )
     };
     let mut parts = Vec::new();
     for part in relative.components() {
         match part.as_os_str().to_str() {
-            None => return Err(refuse("is not valid UTF-8")),
-            Some(name) if name.contains('\\') => return Err(refuse("contains a backslash")),
+            // The text cannot hold this name, so it points to the folder.
+            None => return Err(refuse("is not valid UTF-8", parts.join("/"))),
+            Some(name) if name.contains('\\') => {
+                let file = relative
+                    .to_str()
+                    .map_or_else(|| parts.join("/"), Into::into);
+                return Err(refuse("contains a backslash", file));
+            }
             Some(name) => parts.push(name),
         }
     }

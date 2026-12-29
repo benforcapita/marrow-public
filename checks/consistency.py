@@ -375,7 +375,7 @@ def unsourced_approvals(root):
 
 def scan(text):
     """The characters that no backslash escapes, each with the quote around it,
-    and the text of every $(...). Inside $(...) and ${...} counts as quoted."""
+    and the text of every $(...) or `...`. Inside these and ${...} counts as quoted."""
     chars, inner, quote, index, opened = [], [], None, 0, []
     while index < len(text):
         ch = text[index]
@@ -395,6 +395,9 @@ def scan(text):
                 index += 1
                 opened.append((")", quote, index + 1) if text[index] == "(" else ("}", quote, None))
                 quote = None
+            elif quote != "'" and ch == "`":
+                opened.append(("`", quote, index + 1))
+                quote = None
             elif opened and quote is None and ch == "(":
                 opened.append((")", None, None))
         index += 1
@@ -402,7 +405,7 @@ def scan(text):
 
 
 def commands(text):
-    """The words of each command, those inside $(...) included."""
+    """The words of each command, those inside $(...) or `...` included."""
     chars, inner = scan(text)
     words, start = [], 0
     for index, ch, quote in [*chars, (len(text), ";", None)]:
@@ -487,25 +490,31 @@ def grep_patterns(words):
 
 def has_shell_var(word):
     """Whether the shell expands a variable or a command in this word."""
-    return any(ch == "$" and quote != "'" and re.match(r"[\w{(@*]", word[index + 1:])
+    return any(quote != "'" and (ch == "`" or ch == "$" and re.match(r"[\w{(@*]", word[index + 1:]))
                for index, ch, quote in scan(word)[0])
+
+
+# What may stand before a command, in a script or in a workflow step.
+BEFORE_A_COMMAND = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "-", "run:"}
 
 
 def shell_traps(root):
     """A name with a space, a star or a dot must stay one literal name."""
     for place, line in shell_text(root):
         unquoted = re.sub(r""""[^"]*"|'[^']*'""", "", line)
-        if re.search(r"\bfor\s+\w+\s+in\s[^;]*\$", unquoted):
+        if re.search(r"\bfor\s+\w+\s+in\s[^;]*[$`]", unquoted):
             yield f"{place}: read the names with `while IFS= read -r`; an unquoted list splits on spaces"
         for words in commands(line):
+            first = next((index for index, word in enumerate(words) if word not in BEFORE_A_COMMAND), len(words))
+            if re.fullmatch(r"(?:\S*/)?ls", "".join(words[first:first + 1])) and words[first + 1:]:
+                yield f"{place}: use `compgen -G` or `[ -e ]`; `ls` fails when only one of its names is missing"
+            call = next((index for index, word in enumerate(words) if re.fullmatch(r"(?:\S*/)?grep", word)), None)
             # A message is not a call, even without quotes.
-            if "grep" not in words or {"echo", "printf"} & set(words[:words.index("grep")]):
+            if call is None or {"echo", "printf"} & set(words[:call]):
                 continue
-            patterns, literal = grep_patterns(words[words.index("grep") + 1:])
+            patterns, literal = grep_patterns(words[call + 1:])
             if not literal and any(has_shell_var(pattern) for pattern in patterns):
                 yield f"{place}: use `grep -F` for a name held in a variable; it is not a pattern"
-        if re.search(r"(?:^\s*|[;|&(!]\s*|\b(?:if|then|do|else|while)\s+)ls\s", line):
-            yield f"{place}: use `compgen -G` or `[ -e ]`; `ls` fails when only one of its names is missing"
 
 
 def unmutated_crates(root):
