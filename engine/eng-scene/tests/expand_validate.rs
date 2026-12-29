@@ -1032,6 +1032,50 @@ fn validate_project_discovers_dedupes_and_sorts() -> Test {
     Ok(())
 }
 
+// macOS refuses such names at the filesystem layer, so this can only run on
+// other unixes. Other files may still carry any name.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn a_scene_name_that_is_not_utf8_fails_closed() -> Test {
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = project("non-utf8-name")?;
+    let empty = r#"{ "schema_version": 1, "entities": [] }"#;
+    write(&root, "scenes/a.scene.json", empty)?;
+    let scenes = root.join("scenes");
+    let named = |bytes: &[u8]| scenes.join(std::ffi::OsStr::from_bytes(bytes));
+    std::fs::write(named(b"\xff.notes"), "")?;
+    let summary = validate_project_structural(&root, None)?;
+    assert_eq!(summary.scenes, ["scenes/a.scene.json"]);
+
+    std::fs::write(named(b"\xff.scene.json"), empty)?;
+    let error = validate_project_structural(&root, None)
+        .err()
+        .ok_or("accepted a scene name that is not UTF-8")?;
+    assert_eq!(error.code, "scene.invalid_format");
+    assert!(error.message.contains("not valid UTF-8"), "{error:?}");
+    Ok(())
+}
+
+// On Windows a backslash separates folders, so no file name can hold one.
+#[cfg(unix)]
+#[test]
+fn a_backslash_in_a_scene_name_never_stands_for_a_folder() -> Test {
+    let root = project("backslash-name")?;
+    let empty = r#"{ "schema_version": 1, "entities": [] }"#;
+    write(&root, "scenes/a/b.scene.json", empty)?;
+    let summary = validate_project_structural(&root, None)?;
+    assert_eq!(summary.scenes, ["scenes/a/b.scene.json"]);
+
+    write(&root, r"scenes/a\b.scene.json", empty)?;
+    let error = validate_project_structural(&root, None)
+        .err()
+        .ok_or("two scene names collapsed into one")?;
+    assert_eq!(error.code, "scene.invalid_format");
+    assert!(error.message.contains("contains a backslash"), "{error:?}");
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn discovery_visits_a_symlinked_directory_cycle_only_once() -> Test {

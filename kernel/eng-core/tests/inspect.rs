@@ -286,7 +286,8 @@ fn inspect_rejects_failed_runtime() -> Result<(), Box<dyn std::error::Error>> {
         });
     });
     let mut runtime = game.initialize()?;
-    assert!(runtime.step().is_err());
+    let stopped = runtime.step().err();
+    assert_eq!(stopped.map(|e| e.code), Some("runtime.system_failed"));
     assert!(runtime.is_failed());
     let err = runtime.inspect().err();
     assert_eq!(err.as_ref().map(|e| e.code), Some("runtime.failed"));

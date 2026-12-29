@@ -60,7 +60,7 @@ pub struct SceneStartupHandle {
 }
 
 fn lock(outcome: &Arc<Mutex<Outcome>>) -> Result<MutexGuard<'_, Outcome>, RuntimeError> {
-    outcome.lock().map_err(|_| {
+    outcome.lock().map_err(|_poison| {
         RuntimeError::new(
             "startup.outcome_poisoned",
             "The scene startup outcome slot is poisoned.",

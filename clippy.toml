@@ -3,3 +3,20 @@ disallowed-types = [
     { path = "std::collections::HashSet", reason = "its order changes on every run", replacement = "std::collections::BTreeSet" },
     { path = "std::hash::RandomState", reason = "it is seeded by the host, so runs would differ" },
 ]
+
+# Calls that broke the engine once and look harmless at the call site. The one
+# sanctioned caller of each carries #[expect(clippy::disallowed_methods, ...)],
+# which also fails the build if a path here ever stops resolving. The callers
+# are listed in checks/consistency.py, so a new one is a visible decision.
+disallowed-methods = [
+    { path = "wgpu::Device::poll", reason = "it panics when the driver reports a lost device; GpuAccess::frame in eng-gpu finds and recovers a loss without polling" },
+    { path = "wgpu::Surface::configure", reason = "it panics when the device or the surface is lost; use configure_surface in eng-gpu/src/session.rs, which returns the error" },
+    { path = "wgpu::Surface::get_current_texture", reason = "it panics when the surface is not configured; use acquire in eng-gpu/src/access.rs" },
+    { path = "wgpu::Adapter::request_device", reason = "a device without loss and error handlers panics on the first reset; use open_device in eng-gpu/src/session.rs" },
+    { path = "std::env::var", reason = "a second reader drifts from the first; use the setting's one parser, such as eng_platform::windowed::adapter_override_from_env" },
+    { path = "std::env::var_os", reason = "a second reader drifts from the first; use the setting's one parser, such as eng_platform::windowed::adapter_override_from_env" },
+    { path = "std::env::vars", reason = "it reads every setting past its one parser; name the setting, as eng_platform::windowed::adapter_override_from_env does" },
+    { path = "std::env::vars_os", reason = "it reads every setting past its one parser; name the setting, as eng_platform::windowed::adapter_override_from_env does" },
+    { path = "std::path::Path::to_string_lossy", reason = "two names can collapse into one; use to_str and return an error, escape_path_segment in eng-control, or display() in a message" },
+    { path = "std::ffi::OsStr::to_string_lossy", reason = "two names can collapse into one; use to_str and return an error, escape_path_segment in eng-control, or display() in a message" },
+]

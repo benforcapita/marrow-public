@@ -49,7 +49,7 @@ fn repo_root_has_seven_manifest_only_planned_mvp_bricks() -> TestResult {
         );
         let manifest_path = dir.join("brick.toml");
         let raw = fs::read_to_string(&manifest_path)?;
-        let rel = format!("bricks/{}/brick.toml", entry.file_name().to_string_lossy());
+        let rel = format!("bricks/{}/brick.toml", entry.file_name().display());
         let parsed = BrickManifest::parse(&rel, &raw)?;
         assert_eq!(parsed.status(), BrickStatus::Planned);
         assert_eq!(parsed.version().to_string(), "0.1.0");
@@ -924,7 +924,7 @@ fn concurrent_write_graph_files_succeeds_without_temp_collisions() -> TestResult
     }
 
     for handle in handles {
-        let res = handle.join().map_err(|_| "worker thread panicked")?;
+        let res = handle.join().map_err(|_panic| "worker thread panicked")?;
         assert!(res.is_ok(), "concurrent write_graph_files failed: {res:?}");
     }
 
@@ -932,7 +932,7 @@ fn concurrent_write_graph_files_succeeds_without_temp_collisions() -> TestResult
     assert!(out.join("graph.html").is_file());
     assert!(out.join("graph.mmd").is_file());
     for entry in fs::read_dir(&*out)? {
-        let name = entry?.file_name().to_string_lossy().into_owned();
+        let name = entry?.file_name().display().to_string();
         assert!(!name.starts_with(".graph.tmp."), "leftover staging: {name}");
     }
 
@@ -974,7 +974,7 @@ fn concurrent_different_model_writes_never_leave_mixed_generation_output() -> Te
             }));
         }
         for handle in handles {
-            let res = handle.join().map_err(|_| "worker thread panicked")?;
+            let res = handle.join().map_err(|_panic| "worker thread panicked")?;
             assert!(res.is_ok(), "round {round} write failed: {res:?}");
         }
 
@@ -1006,7 +1006,7 @@ fn concurrent_different_model_writes_never_leave_mixed_generation_output() -> Te
             );
         }
         for entry in fs::read_dir(&*out)? {
-            let name = entry?.file_name().to_string_lossy().into_owned();
+            let name = entry?.file_name().display().to_string();
             assert!(
                 !name.starts_with(".graph.tmp."),
                 "round {round}: leftover staging entry {name}"

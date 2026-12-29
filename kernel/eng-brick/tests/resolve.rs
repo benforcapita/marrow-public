@@ -288,7 +288,7 @@ fn the_kernel_runs_the_plan_in_the_order_it_shows() -> Test {
             builder.adjust(&brick, &system, |system| system.after_brick(other));
         }
         builder.initialize()?.step()?;
-        let ran = std::mem::take(&mut *ran.lock().map_err(|_| "poisoned")?);
+        let ran = std::mem::take(&mut *ran.lock().map_err(|_poison| "poisoned")?);
         assert_eq!(ran, names(&plan), "imported as {order:?}");
     }
     Ok(())

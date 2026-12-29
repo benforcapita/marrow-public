@@ -228,7 +228,8 @@ impl Expander {
                 let real = child_canonical
                     .strip_prefix(&self.root)
                     .unwrap_or(&child_canonical)
-                    .to_string_lossy()
+                    .display()
+                    .to_string()
                     .replace('\\', "/");
                 // A symlink can close the cycle under another name.
                 chain.push(if child_display == real {
@@ -816,6 +817,30 @@ fn check_contained(root: &Path, path: &Path, display: &str) -> Result<(), SceneE
     Ok(())
 }
 
+/// The slash-separated name a scene or prefab is looked up by. A part that is
+/// not UTF-8 fails closed, and so does one with a backslash, which only
+/// Windows treats as a separator: two such names could collapse into one.
+fn project_name(relative: &Path) -> Result<String, SceneError> {
+    let refuse = |problem: &str| {
+        error(
+            "scene.invalid_format",
+            format!("The file name {} {problem}.", relative.display()),
+            None,
+            None,
+            "Rename the file with UTF-8 characters and no backslash.",
+        )
+    };
+    let mut parts = Vec::new();
+    for part in relative.components() {
+        match part.as_os_str().to_str() {
+            None => return Err(refuse("is not valid UTF-8")),
+            Some(name) if name.contains('\\') => return Err(refuse("contains a backslash")),
+            Some(name) => parts.push(name),
+        }
+    }
+    Ok(parts.join("/"))
+}
+
 fn discover(root: &Path, directory: &str, suffix: &str) -> Result<Vec<String>, SceneError> {
     let base = root.join(directory);
     if !base.exists() {
@@ -828,7 +853,8 @@ fn discover(root: &Path, directory: &str, suffix: &str) -> Result<Vec<String>, S
         let dir_display = dir
             .strip_prefix(root)
             .unwrap_or(&dir)
-            .to_string_lossy()
+            .display()
+            .to_string()
             .replace('\\', "/");
         check_contained(root, &dir, &dir_display)?;
         let identity = std::fs::canonicalize(&dir).map_err(|cause| {
@@ -869,24 +895,17 @@ fn discover(root: &Path, directory: &str, suffix: &str) -> Result<Vec<String>, S
         }
         entries.sort();
         for path in entries {
-            let relative = path
-                .strip_prefix(root)
-                .map_err(|_| {
-                    error(
-                        "scene.invalid_format",
-                        "A discovered path escaped the project root.".into(),
-                        None,
-                        None,
-                        "Keep scene and prefab files inside the project.",
-                    )
-                })?
-                .to_string_lossy()
-                .replace('\\', "/");
-            check_contained(root, &path, &relative)?;
+            let relative = path.strip_prefix(root).unwrap_or(&path);
+            let shown = relative.display().to_string().replace('\\', "/");
+            check_contained(root, &path, &shown)?;
             if path.is_dir() {
                 pending.push(path);
-            } else if relative.ends_with(suffix) {
-                found.push(relative);
+            } else if relative
+                .as_os_str()
+                .as_encoded_bytes()
+                .ends_with(suffix.as_bytes())
+            {
+                found.push(project_name(relative)?);
             }
         }
     }

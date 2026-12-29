@@ -155,7 +155,7 @@ fn tcp_client_disconnect_preserves_session_and_queued_controls()
         }
     }
 
-    server.join().map_err(|_| "server panicked")??;
+    server.join().map_err(|_panic| "server panicked")??;
 
     // Non-loopback bind addresses are rejected before opening a socket.
     let non_loopback = jsonrpc::serve_tcp(None, "0.0.0.0:0").err();

@@ -5,6 +5,7 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 const BRICK: &str = include_str!("fixtures/brick.toml");
 const GAME: &str = include_str!("fixtures/game.toml");
 const MINIMAL: &str = "name = 'test-switch'\nversion = '1.2.3'\n";
+const INVALID: &str = "brick.invalid_manifest";
 
 #[test]
 fn parses_full_brick_contract_and_game_overrides() -> Test {
@@ -94,10 +95,8 @@ fn rejects_unknown_keys_and_duplicates_with_source_locations() -> Test {
         "[controls.enabled]\neffect = 'read'\nreturns = 'bool'\nother = true",
         "[capabilities.switch]\nother = true",
     ] {
-        assert!(
-            BrickManifest::parse("brick.toml", &format!("{MINIMAL}{addition}")).is_err(),
-            "{addition}"
-        );
+        let error = BrickManifest::parse("brick.toml", &format!("{MINIMAL}{addition}")).err();
+        assert_eq!(error.map(|e| e.code), Some(INVALID), "{addition}");
     }
     for source in [
         "other = true",
@@ -105,10 +104,8 @@ fn rejects_unknown_keys_and_duplicates_with_source_locations() -> Test {
         "[bricks.test-switch]\nversion = '1.2.3'\n[bricks.test-switch.systems.update]\nother = true",
         "[bricks.test-switch]\nversion = '1.2.3'\n[bricks.test-switch]\nversion = '2.0.0'",
     ] {
-        assert!(
-            GameManifest::parse("game.toml", source).is_err(),
-            "{source}"
-        );
+        let error = GameManifest::parse("game.toml", source).err();
+        assert_eq!(error.map(|e| e.code), Some(INVALID), "{source}");
     }
     Ok(())
 }
@@ -126,13 +123,12 @@ fn rejects_non_exact_versions_in_identity_and_selection() -> Test {
         " 1.2.3",
         "18446744073709551616.0.0",
     ] {
-        assert!(
-            BrickManifest::parse(
-                "brick.toml",
-                &format!("name = 'test-switch'\nversion = '{version}'")
-            )
-            .is_err()
-        );
+        let error = BrickManifest::parse(
+            "brick.toml",
+            &format!("name = 'test-switch'\nversion = '{version}'"),
+        )
+        .err();
+        assert_eq!(error.map(|e| e.code), Some(INVALID), "{version}");
         let error = GameManifest::parse(
             "game.toml",
             &format!("[bricks.test-switch]\nversion = '{version}'"),
@@ -220,10 +216,8 @@ fn validates_names_references_exports_and_read_only_declarations() -> Test {
         ("after_bricks = []", "after_bricks = ['test-a', 'test-a']"),
     ] {
         assert!(GAME.contains(from), "missing fixture input: {from}");
-        assert!(
-            GameManifest::parse("game.toml", &GAME.replace(from, to)).is_err(),
-            "{to}"
-        );
+        let error = GameManifest::parse("game.toml", &GAME.replace(from, to)).err();
+        assert_eq!(error.map(|e| e.code), Some(INVALID), "{to}");
     }
     Ok(())
 }

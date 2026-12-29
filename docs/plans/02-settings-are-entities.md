@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 1.97.1, serde/toml manifest parsing, bevy_ecs behind the kernel adapter, Dylint project lints.
 
-**Spec:** [docs/lld/02-brick-system.md](../lld/02-brick-system.md), second revision (approved by Ben 2026-12-24), especially "Bricks have no memory", "Settings are entities", "Manifests and registration" and "Control bus". Build-order item 4.
+**Spec:** [docs/lld/02-brick-system.md](../lld/02-brick-system.md), second revision (approved by Ben 2026-12-24, [D055](../wiki/decisions.md#d055)), especially "Bricks have no memory", "Settings are entities", "Manifests and registration" and "Control bus". Build-order item 4.
 
 ## Global Constraints
 
@@ -183,7 +183,7 @@ Append one correcting sentence to each of D019, D031, D034, D038, D042, D043, D0
 
 - [x] **Step 3: Flip LLD 02 to built**
 
-In `docs/lld/02-brick-system.md`: mark the second revision approved by Ben on 24 December 2026 (drop "awaiting Ben's approval"), set the settings rows in the state and failures tables and build-order item 4 to Done/Built.
+In `docs/lld/02-brick-system.md`: mark the second revision approved by Ben on 24 December 2026 ([D055](../wiki/decisions.md#d055)) (drop "awaiting Ben's approval"), set the settings rows in the state and failures tables and build-order item 4 to Done/Built.
 
 - [x] **Step 4: Update the traceability log**
 

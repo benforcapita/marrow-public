@@ -1,6 +1,6 @@
 # LLD 00: Engine architecture and dependency boundaries
 
-**Approved by Ben on 24 December 2026.** Steps 01 and 02 were built on it, and he confirmed the approval when accepting the review follow-up plan.
+**Approved by Ben on 24 December 2026** ([trace](../wiki/traceability.md#13-day-four-how-agents-build)). Steps 01 and 02 were built on it, and he confirmed the approval when accepting the review follow-up plan.
 Applies across the [15 milestones](../TASKS.md).
 This defines responsibilities, not a new workspace layout or a requirement
 to create crates before they have callers.

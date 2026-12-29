@@ -369,6 +369,7 @@ dependencies = [
  "eng-brick",
  "eng-core",
  "fixture-foreign",
+ "wgpu",
 ]
 
 [[package]]
@@ -974,6 +975,10 @@ dependencies = [
  "js-sys",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "wgpu"
+version = "0.0.0"
 
 [[package]]
 name = "wgpu-types"

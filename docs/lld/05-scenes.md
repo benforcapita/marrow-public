@@ -641,7 +641,7 @@ project-relative `file` (forward slashes), and actionable `hint`:
 
 | Code | JSON-RPC | CLI exit | Trigger |
 | --- | --- | --- | --- |
-| `scene.invalid_format` | `-32002` | `1` | Invalid UTF-8, malformed JSON, unknown envelope field, invalid logical ID grammar, absolute/drive/`..` path component, or symlink escaping the project root. |
+| `scene.invalid_format` | `-32002` | `1` | Invalid UTF-8, malformed JSON, unknown envelope field, invalid logical ID grammar, absolute/drive/`..` path component, symlink escaping the project root, or a scene or prefab file name that is not UTF-8 or holds a backslash (outside Windows, where it separates folders). |
 | `scene.unsupported_version` | `-32002` | `1` | `schema_version` missing or not equal to `1`. |
 | `scene.prefab_not_found` | `-32002` | `1` | Referenced prefab file does not exist. |
 | `scene.prefab_cycle` | `-32002` | `1` | Recursive prefab instantiation (keyed by canonical file identity); `message` includes the full cycle chain (`a -> b -> a`). |
@@ -653,6 +653,22 @@ project-relative `file` (forward slashes), and actionable `hint`:
 | `scene.dangling_ref` | `-32002` | `1` | `entity` field points to a non-existent logical ID on load, or a despawned `Entity` on save. |
 | `scene.invalid_override` | `-32002` | `1` | Prefab `overrides` targets a child ID that does not exist in that prefab instance. |
 | `inspect.non_finite_float` | `-32003` | `1` | Live `inspect` encounters a non-finite `InspectValue::F32` (`NaN` / `±Infinity`), preventing silent wire collision with `InspectValue::Null`. |
+
+The startup hook reports its own codes, as runtime failures. Only host code
+that builds a `StartupPlan` can cause them; `SceneStartupHandle::finish` turns
+`startup.scene_load` back into the `scene.*` error behind it.
+
+| Code | When |
+| --- | --- |
+| `runtime.duplicate_startup_plan` | The host gave the builder two startup plans. |
+| `startup.allocation_order` | Logical IDs were not allocated in sorted order, each once. |
+| `startup.allocation_missing` | A scene entity reached phase 2 without being allocated. |
+| `startup.unprepared_entity` | An entity was spawned twice, or was not allocated by this plan. |
+| `startup.unconstructed_entity` | An allocated entity was never constructed. |
+| `startup.unknown_kind` | No registered kind has that value type. |
+| `startup.kind_mismatch` | A constructor returned another kind's values. |
+| `startup.outcome_poisoned` | The plan panicked while it held its result. |
+| `startup.scene_load` | An entity failed to construct. |
 
 ### Verification and runnable exit checks
 

@@ -51,6 +51,19 @@ fn solid_red(device: &wgpu::Device) -> wgpu::RenderPipeline {
     })
 }
 
+/// Destroys the device and delivers its lost callback, as a driver reset does.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Only a test loses a device on purpose."
+)]
+fn lose(device: &wgpu::Device) {
+    device.destroy();
+    let _ = device.poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: None,
+    });
+}
+
 #[test]
 fn a_dormant_frame_never_runs() -> Result<(), GpuError> {
     let session = Session::create(&Mode::Dormant, AdapterOverride::None)?;
@@ -141,11 +154,7 @@ fn device_loss_is_detected_and_recovered_on_next_frame() -> Result<(), GpuError>
     })?;
     assert_eq!(created, 1);
     if let Some(device) = device {
-        device.destroy();
-        let _ = device.poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: None,
-        });
+        lose(&device);
     }
     access.frame(|frame| {
         frame.pipeline("solid-red", |d| {
@@ -279,11 +288,7 @@ fn mid_frame_device_loss_returns_false_and_recovers_on_next_frame() -> Result<()
     // flag set so the next frame recovers automatically.
     let lost_frame = access.frame(|frame| {
         let device = frame.device().clone();
-        device.destroy();
-        let _ = device.poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: None,
-        });
+        lose(&device);
     })?;
     assert!(
         !lost_frame,
@@ -319,11 +324,7 @@ fn mid_frame_device_loss_with_buffer_write_and_pass_returns_false_and_recovers()
     // already-lost device instead of panicking, returning Ok(false).
     let lost_frame = access.frame(|frame| {
         let device = frame.device().clone();
-        device.destroy();
-        let _ = device.poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: None,
-        });
+        lose(&device);
         let buffer = frame.device().create_buffer(&wgpu::BufferDescriptor {
             label: Some("lost-device vertex buffer"),
             size: 16,

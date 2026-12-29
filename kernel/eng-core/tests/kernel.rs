@@ -964,7 +964,8 @@ fn a_panic_stops_the_game_for_good() -> Test {
     })
     .initialize()?;
     let burst = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| game.step()));
-    assert!(burst.is_err());
+    let payload = burst.err().and_then(|panic| panic.downcast::<&str>().ok());
+    assert_eq!(payload.map(|text| *text), Some("on purpose"));
     assert!(matches!(game.step(), Err(error) if error.code == "runtime.failed"));
     Ok(())
 }

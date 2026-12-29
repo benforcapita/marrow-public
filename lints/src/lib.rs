@@ -9,8 +9,13 @@ extern crate rustc_session;
 extern crate rustc_span;
 
 use dylint_linting::{declare_lint, declare_lint_pass};
+use rustc_hir::def::Res;
 use rustc_hir::def_id::{DefId, LOCAL_CRATE};
-use rustc_hir::{Expr, ExprKind, Item, ItemKind, Mutability};
+use rustc_hir::intravisit::{self, Visitor};
+use rustc_hir::{
+    AmbigArg, Expr, ExprKind, GenericArg, HirId, Item, ItemKind, Mutability, Node, Pat, PatKind,
+    PrimTy, QPath, Ty, TyKind, UnOp,
+};
 use rustc_lint::{LateContext, LateLintPass, LintContext, LintStore};
 use rustc_macros::Diagnostic;
 use rustc_middle::ty;
@@ -25,6 +30,9 @@ pub fn register_lints(session: &Session, store: &mut LintStore) {
         MARROW_SIMULATION_WALL_CLOCK,
         MARROW_HIDDEN_MEMORY,
         MARROW_HANDWRITTEN_EVENT,
+        MARROW_UNTYPED_ERROR,
+        MARROW_VAGUE_FAILURE,
+        MARROW_LOST_CAUSE,
     ]);
     store.register_late_lint_pass(Box::new(|_| Box::new(Marrow)));
 }
@@ -50,6 +58,26 @@ struct HiddenMemory;
 )]
 struct HandwrittenEvent;
 
+#[derive(Diagnostic)]
+#[diag("a public API must not return text as its error")]
+#[help(
+    "return the crate's error type with a stable code, a message and a hint, such as PlatformError in eng-platform or GpuError in eng-gpu"
+)]
+struct UntypedError;
+
+#[derive(Diagnostic)]
+#[diag("this test passes whatever the error is")]
+#[help(
+    "compare the code or the variant instead: assert_eq!(result.err().map(|error| error.code), Some(\"...\"))"
+)]
+struct VagueFailure;
+
+#[derive(Diagnostic)]
+#[diag("this drops the error that caused the failure")]
+// No braces here: a diagnostic reads them as its own placeholders.
+#[help("name the cause in map_err and put it in the new error's message")]
+struct LostCause;
+
 declare_lint! {
     pub MARROW_SIMULATION_WALL_CLOCK,
     Forbid,
@@ -71,7 +99,35 @@ declare_lint! {
     report_in_external_macro
 }
 
-declare_lint_pass!(Marrow => [MARROW_SIMULATION_WALL_CLOCK, MARROW_HIDDEN_MEMORY, MARROW_HANDWRITTEN_EVENT]);
+declare_lint! {
+    pub MARROW_UNTYPED_ERROR,
+    Forbid,
+    "a public API returns errors with a stable code, never bare text",
+    report_in_external_macro
+}
+
+declare_lint! {
+    pub MARROW_VAGUE_FAILURE,
+    Forbid,
+    "an assertion about a failure names the failure",
+    report_in_external_macro
+}
+
+declare_lint! {
+    pub MARROW_LOST_CAUSE,
+    Forbid,
+    "a replaced error keeps its cause",
+    report_in_external_macro
+}
+
+declare_lint_pass!(Marrow => [
+    MARROW_SIMULATION_WALL_CLOCK,
+    MARROW_HIDDEN_MEMORY,
+    MARROW_HANDWRITTEN_EVENT,
+    MARROW_UNTYPED_ERROR,
+    MARROW_VAGUE_FAILURE,
+    MARROW_LOST_CAUSE,
+]);
 
 /// The crates that talk to the host. Every other crate is simulation, so a new
 /// brick is covered without anyone listing it.
@@ -126,6 +182,196 @@ fn from_event_macro(span: rustc_span::Span, cx: &LateContext<'_>) -> bool {
     false
 }
 
+/// Whether the type names a `Result` whose error is `String` or `&str`.
+fn is_text_result(cx: &LateContext<'_>, ty: &Ty<'_, AmbigArg>) -> bool {
+    let TyKind::Path(QPath::Resolved(_, path)) = ty.kind else {
+        return false;
+    };
+    let named = |res: Res, name: &str| {
+        res.opt_def_id()
+            .is_some_and(|id| canonical_path(cx, id) == name)
+    };
+    if !named(path.res, "core::result::Result") {
+        return false;
+    }
+    let error = path.segments.last().and_then(|segment| {
+        let types = segment.args().args.iter().filter_map(|arg| match arg {
+            GenericArg::Type(ty) => Some(ty.as_unambig_ty()),
+            _ => None,
+        });
+        types.last()
+    });
+    let Some(error) = error else {
+        return false;
+    };
+    let error = match error.kind {
+        TyKind::Ref(_, inner, _) => inner,
+        _ => error,
+    };
+    match error.kind {
+        TyKind::Path(QPath::Resolved(_, path)) => {
+            path.res == Res::PrimTy(PrimTy::Str) || named(path.res, "alloc::string::String")
+        }
+        _ => false,
+    }
+}
+
+/// Whether the expression is part of an `assert!` condition.
+fn is_asserted(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
+    cx.tcx
+        .hir_parent_iter(expr.hir_id)
+        .take(6)
+        .any(|(_, node)| {
+            let Node::Expr(parent) = node else {
+                return false;
+            };
+            let span = parent.span;
+            span.from_expansion()
+                && span
+                    .ctxt()
+                    .outer_expn_data()
+                    .macro_def_id
+                    .is_some_and(|id| {
+                        cx.tcx.item_name(id).as_str() == "assert"
+                            && cx.tcx.crate_name(id.krate).as_str() == "core"
+                    })
+        })
+}
+
+/// Whether the user, not the `assert!` macro, negated this expression.
+fn is_negated(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
+    matches!(
+        cx.tcx.parent_hir_node(expr.hir_id),
+        Node::Expr(parent)
+            if matches!(parent.kind, ExprKind::Unary(UnOp::Not, _)) && !parent.span.from_expansion()
+    )
+}
+
+/// Whether the expression calls this method of `core`'s `Result` or `Option`.
+fn calls(cx: &LateContext<'_>, expr: &Expr<'_>, home: &str, method: &str) -> bool {
+    matches!(expr.kind, ExprKind::MethodCall(..))
+        && cx
+            .typeck_results()
+            .type_dependent_def_id(expr.hir_id)
+            .is_some_and(|id| {
+                cx.tcx.item_name(id).as_str() == method && canonical_path(cx, id).starts_with(home)
+            })
+}
+
+/// Whether the expression is true for every error: `is_err()`,
+/// `err().is_some()` or `matches!(.., Err(_))`.
+fn accepts_any_error(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
+    match expr.kind {
+        ExprKind::MethodCall(_, receiver, ..) => {
+            calls(cx, expr, "core::result::", "is_err")
+                || calls(cx, expr, "core::option::", "is_some")
+                    && calls(cx, receiver, "core::result::", "err")
+        }
+        ExprKind::Match(_, [arm, ..], _) => arm.guard.is_none() && is_any_err(arm.pat),
+        _ => false,
+    }
+}
+
+fn is_any_err(pat: &Pat<'_>) -> bool {
+    let PatKind::TupleStruct(QPath::Resolved(_, path), fields, _) = pat.kind else {
+        return false;
+    };
+    path.segments
+        .last()
+        .is_some_and(|segment| segment.ident.as_str() == "Err")
+        && fields
+            .iter()
+            .all(|field| matches!(field.kind, PatKind::Wild))
+}
+
+/// Whether the error says nothing beyond its type: a poisoned lock, a closed
+/// channel, or the payload of a panic or of a failed downcast.
+fn tells_nothing<'tcx>(cx: &LateContext<'tcx>, error: ty::Ty<'tcx>) -> bool {
+    let ty::Adt(adt, args) = error.kind() else {
+        return false;
+    };
+    if adt.is_box() {
+        return matches!(args.type_at(0).kind(), ty::Dynamic(bounds, ..)
+            if bounds.principal_def_id().is_some_and(|id| canonical_path(cx, id) == "core::any::Any"));
+    }
+    cx.tcx.crate_name(adt.did().krate).as_str() == "std"
+        && matches!(
+            cx.tcx.item_name(adt.did()).as_str(),
+            "PoisonError" | "RecvError" | "SendError"
+        )
+}
+
+/// Looks for a read of one local variable.
+struct Reads {
+    local: HirId,
+    found: bool,
+}
+
+impl<'v> Visitor<'v> for Reads {
+    fn visit_expr(&mut self, expr: &'v Expr<'v>) {
+        if let ExprKind::Path(QPath::Resolved(_, path)) = expr.kind {
+            self.found |= path.res == Res::Local(self.local);
+        }
+        intravisit::walk_expr(self, expr);
+    }
+}
+
+/// Whether this is a `map_err` whose closure ignores an error worth keeping,
+/// under a name or not.
+fn drops_the_cause(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
+    let ExprKind::MethodCall(_, _, [argument], _) = expr.kind else {
+        return false;
+    };
+    let ExprKind::Closure(closure) = argument.kind else {
+        return false;
+    };
+    if !calls(cx, expr, "core::result::", "map_err") {
+        return false;
+    }
+    let body = cx.tcx.hir_body(closure.body);
+    let [cause] = body.params else {
+        return false;
+    };
+    let ignored = match cause.pat.kind {
+        PatKind::Wild => true,
+        // Without the underscore, rustc itself reports an unused cause.
+        PatKind::Binding(_, local, name, None) if name.as_str().starts_with('_') => {
+            let mut reads = Reads {
+                local,
+                found: false,
+            };
+            reads.visit_expr(body.value);
+            !reads.found
+        }
+        _ => false,
+    };
+    ignored && !tells_nothing(cx, cx.typeck_results().pat_ty(cause.pat))
+}
+
+/// Whether other crates can name the type at this place. A field counts by its
+/// own visibility, since its struct may be public while it is not.
+fn is_public_api(cx: &LateContext<'_>, ty: &Ty<'_, AmbigArg>) -> bool {
+    let private_field = cx
+        .tcx
+        .hir_parent_iter(ty.hir_id)
+        .find_map(|(_, node)| match node {
+            Node::Field(field) => Some(!cx.tcx.visibility(field.def_id).is_public()),
+            _ => None,
+        });
+    private_field != Some(true)
+        && cx
+            .effective_visibilities
+            .is_exported(ty.hir_id.owner.def_id)
+}
+
+/// The testing suite reports failures to a person as text.
+fn is_testing_suite(cx: &LateContext<'_>) -> bool {
+    cx.tcx
+        .crate_name(LOCAL_CRATE)
+        .as_str()
+        .starts_with("testing_")
+}
+
 fn is_simulation(cx: &LateContext<'_>) -> bool {
     !HOST.contains(&cx.tcx.crate_name(LOCAL_CRATE).as_str())
 }
@@ -168,7 +414,24 @@ impl<'tcx> LateLintPass<'tcx> for Marrow {
         }
     }
 
+    fn check_ty(&mut self, cx: &LateContext<'tcx>, ty: &'tcx Ty<'tcx, AmbigArg>) {
+        // Signatures only: a body may pass text around before it wraps it.
+        if cx.enclosing_body.is_none()
+            && is_text_result(cx, ty)
+            && !is_testing_suite(cx)
+            && is_public_api(cx, ty)
+        {
+            cx.emit_span_lint(MARROW_UNTYPED_ERROR, ty.span, UntypedError);
+        }
+    }
+
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
+        if accepts_any_error(cx, expr) && is_asserted(cx, expr) && !is_negated(cx, expr) {
+            cx.emit_span_lint(MARROW_VAGUE_FAILURE, expr.span, VagueFailure);
+        }
+        if drops_the_cause(cx, expr) {
+            cx.emit_span_lint(MARROW_LOST_CAUSE, expr.span, LostCause);
+        }
         if !is_simulation(cx) {
             return;
         }

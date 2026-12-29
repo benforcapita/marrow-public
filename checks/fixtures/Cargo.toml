@@ -20,11 +20,14 @@ invalid-external = ["dep:fixture-foreign"]
 invalid-override = []
 invalid-external-override = ["dep:fixture-foreign"]
 invalid-order-override = []
+invalid-calls = []
 
 [dependencies]
 eng-core = { path = "../../kernel/eng-core" }
 eng-brick = { path = "../../kernel/eng-brick" }
 fixture-foreign = { path = "foreign", optional = true }
+# A stand-in with the banned calls, so the fixtures need no graphics crates.
+wgpu = { path = "wgpu" }
 
 [lib]
 path = "simulation.rs"
@@ -65,9 +68,15 @@ path = "levels.rs"
 name = "silenced"
 path = "silenced.rs"
 
+[[bin]]
+name = "calls"
+path = "calls.rs"
+
 # The same levels as the root workspace; test_lint.py holds them equal.
 [lints.rust]
 unsafe_code = "forbid"
 
 [lints.clippy]
 disallowed_types = "forbid"
+disallowed_methods = "deny"
+map_err_ignore = "deny"

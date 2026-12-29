@@ -1,6 +1,6 @@
 # LLD 06: Platform and GPU
 
-**Approved by Ben on 2026-12-28 with Q1=B ([D065](../wiki/decisions.md#d065)); [plan 06](../plans/06-platform.md) approved by Ben in chat on 2026-12-28.** Needs
+**Approved by Ben on 2026-12-28 with Q1=B ([D065](../wiki/decisions.md#d065)); [plan 06](../plans/06-platform.md) approved by Ben in chat on 2026-12-28 ("Yes, I approved it").** Needs
 [00](00-architecture.md) and [01](01-kernel-runtime.md). Follows
 [D021](../wiki/decisions.md#d021), [D028](../wiki/decisions.md#d028),
 [D036](../wiki/decisions.md#d036) to [D043](../wiki/decisions.md#d043),

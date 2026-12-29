@@ -85,7 +85,8 @@ params = { force = "i64" }
         Tick(2),
         &ControlArgs::from([("force".into(), ControlValue::I64(-1))]),
     )?;
-    assert!(runtime.step().is_err());
+    let stopped = runtime.step().err();
+    assert_eq!(stopped.map(|e| e.code), Some("runtime.entity_failed"));
     assert!(runtime.is_failed());
     Ok(())
 }

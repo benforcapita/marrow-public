@@ -35,12 +35,13 @@ class ProjectLints(unittest.TestCase):
             with self.subTest(feature=feature):
                 self.check_rejections(command, feature, fixture / source)
 
-    def test_random_order(self):
+    def test_clippy_rules(self):
         fixture = Path("checks/fixtures")
         command = ["cargo", "clippy", "--manifest-path", str(fixture / "Cargo.toml"), "--locked"]
         env = {**os.environ, "CLIPPY_CONF_DIR": str(Path.cwd()), "RUSTFLAGS": "-D warnings"}
         subprocess.run(command, check=True, env=env)
-        for feature, source in (("invalid-order", "order.rs"), ("invalid-order-override", "levels.rs")):
+        for feature, source in (("invalid-order", "order.rs"), ("invalid-order-override", "levels.rs"),
+                                ("invalid-calls", "calls.rs")):
             with self.subTest(feature=feature):
                 self.check_rejections(command, feature, fixture / source, env)
 
@@ -50,6 +51,10 @@ class ProjectLints(unittest.TestCase):
         for tool, lint in (("rust", "unsafe_code"), ("clippy", "disallowed_types")):
             self.assertEqual(fixture[tool][lint], "forbid")
             self.assertEqual(workspace[tool].get(lint), "forbid", lint)
+        # deny, not forbid: each banned call has one sanctioned caller.
+        for lint in ("disallowed_methods", "map_err_ignore"):
+            self.assertEqual(fixture["clippy"][lint], "deny")
+            self.assertEqual(workspace["clippy"].get(lint), "deny", lint)
 
     def check_rejections(self, command, feature, path, env=None):
         source = path.name

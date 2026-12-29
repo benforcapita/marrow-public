@@ -17,6 +17,19 @@ fn link_renderer(session: &Session) -> Result<eng_brick::LinkedRuntime, String> 
     linked.initialize().map_err(text)
 }
 
+/// Destroys the device and delivers its lost callback, as a driver reset does.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Only a test loses a device on purpose."
+)]
+fn lose(device: &wgpu::Device) {
+    device.destroy();
+    let _ = device.poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: None,
+    });
+}
+
 #[test]
 fn a_dormant_access_draw_is_a_clean_no_op() -> Result<(), String> {
     let session = Session::create(&Mode::Dormant, AdapterOverride::None).map_err(text)?;
@@ -67,12 +80,7 @@ fn mid_frame_device_loss_does_not_fail_the_runtime() -> Result<(), String> {
             let drawn = access
                 .frame(|frame| {
                     if tick.0 == 1 {
-                        let device = frame.device().clone();
-                        device.destroy();
-                        let _ = device.poll(wgpu::PollType::Wait {
-                            submission_index: None,
-                            timeout: None,
-                        });
+                        lose(frame.device());
                     } else {
                         let view = frame.target();
                         let _pass =

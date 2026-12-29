@@ -267,6 +267,20 @@ fn record_lost_surface_failure(gpu: &mut crate::session::Gpu) -> Result<(), GpuE
     Ok(())
 }
 
+/// Asks the window's surface for its next texture; `None` when the target is
+/// offscreen. wgpu panics if the surface is not configured, so only
+/// [`acquire`] calls this, once `ensure_configured` has succeeded.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "The one acquisition call; acquire configures the surface first."
+)]
+fn next_texture(target: &Target) -> Option<wgpu::CurrentSurfaceTexture> {
+    match target {
+        Target::Windowed { surface, .. } => Some(surface.get_current_texture()),
+        Target::Offscreen(_) => None,
+    }
+}
+
 /// Acquires the window's next texture. An unconfigured or outdated surface is
 /// configured once (recreating the surface if it was lost on a live device)
 /// and retried; a lost surface is recreated from the retained window handle
@@ -289,9 +303,8 @@ fn acquire(gpu: &mut crate::session::Gpu) -> Result<Option<wgpu::SurfaceTexture>
             return Ok(None);
         }
     }
-    let current = match &gpu.target {
-        Target::Windowed { surface, .. } => surface.get_current_texture(),
-        Target::Offscreen(_) => return Ok(None),
+    let Some(current) = next_texture(&gpu.target) else {
+        return Ok(None);
     };
     match current {
         wgpu::CurrentSurfaceTexture::Success(texture)
@@ -306,9 +319,8 @@ fn acquire(gpu: &mut crate::session::Gpu) -> Result<Option<wgpu::SurfaceTexture>
             if !ensure_configured(gpu)? {
                 return Ok(None);
             }
-            let retry = match &gpu.target {
-                Target::Windowed { surface, .. } => surface.get_current_texture(),
-                Target::Offscreen(_) => return Ok(None),
+            let Some(retry) = next_texture(&gpu.target) else {
+                return Ok(None);
             };
             match retry {
                 wgpu::CurrentSurfaceTexture::Success(texture)
@@ -347,9 +359,8 @@ fn acquire(gpu: &mut crate::session::Gpu) -> Result<Option<wgpu::SurfaceTexture>
             if !ensure_configured(gpu)? {
                 return Ok(None);
             }
-            let retry = match &gpu.target {
-                Target::Windowed { surface, .. } => surface.get_current_texture(),
-                Target::Offscreen(_) => return Ok(None),
+            let Some(retry) = next_texture(&gpu.target) else {
+                return Ok(None);
             };
             match retry {
                 wgpu::CurrentSurfaceTexture::Success(texture)

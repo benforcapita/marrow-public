@@ -337,10 +337,7 @@ impl Session {
         buffer.map_async(wgpu::MapMode::Read, .., move |result| {
             drop(sender.send(result));
         });
-        if let Err(error) = gpu.device.poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: None,
-        }) {
+        if let Err(error) = wait_idle(&gpu.device) {
             return Err(readback_device_failed(format!(
                 "The device could not finish the readback copy: {error}."
             )));
@@ -384,10 +381,7 @@ impl Session {
         let inner = try_lock_inner(self.inner)?;
         if let Some(gpu) = inner.gpu.as_ref() {
             gpu.device.destroy();
-            let _ = gpu.device.poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            });
+            let _ = wait_idle(&gpu.device);
         }
         Ok(())
     }
@@ -531,9 +525,27 @@ fn surface_config(
     Ok(config)
 }
 
+/// Blocks until the device is idle. wgpu 31.0.1 panics here when the driver
+/// reports a loss, so readback checks `Gpu::lost` first and no frame calls
+/// this. A device we destroyed ourselves is safe to wait for.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "The one blocking poll: readback and orderly destruction need it."
+)]
+fn wait_idle(device: &wgpu::Device) -> Result<wgpu::PollStatus, wgpu::PollError> {
+    device.poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: None,
+    })
+}
+
 /// Configures a surface inside a validation error scope, returning any
 /// validation error so callers can distinguish a real configuration failure on
 /// a healthy device from concurrent device loss.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "The one configure call, inside the error scope that keeps it from panicking."
+)]
 pub(crate) fn configure_surface(
     device: &wgpu::Device,
     surface: &wgpu::Surface<'_>,
@@ -628,6 +640,10 @@ fn open_candidate(
         ))
     })?;
     let software = selected.get_info().device_type == wgpu::DeviceType::Cpu;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "The one place a device opens; its loss and error handlers are set below."
+    )]
     let (device, queue) = block_on(selected.request_device(&wgpu::DeviceDescriptor::default()))
         .map_err(|error| {
             GpuError::new(

@@ -150,7 +150,7 @@ fn run_cli_scenario() -> Result<AdapterOutcome, String> {
     assert_eq!(code, ExitCode::SUCCESS, "err={err:?}");
     server
         .join()
-        .map_err(|_| "server thread panicked")?
+        .map_err(|_panic| "server thread panicked")?
         .map_err(|e| format!("{e:?}"))?;
 
     Ok(AdapterOutcome {

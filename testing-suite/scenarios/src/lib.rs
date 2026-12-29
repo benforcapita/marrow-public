@@ -349,7 +349,7 @@ mod tests {
 
     #[test]
     fn redraw_check_rejects_no_pictures() {
-        assert!(check_redraws(&[]).is_err(), "accepted no pictures");
+        assert_eq!(check_redraws(&[]), Err("no pictures were drawn".into()));
     }
 
     #[test]
@@ -368,8 +368,9 @@ mod tests {
             ..first.clone()
         };
         for (field, second) in [("line", changed_line), ("marks", changed_marks)] {
+            let error = check_redraws(&[first.clone(), second]).err();
             assert!(
-                check_redraws(&[first.clone(), second]).is_err(),
+                error.is_some_and(|text| text.starts_with("two drawings of one tick differ")),
                 "accepted different {field} at the same tick"
             );
         }

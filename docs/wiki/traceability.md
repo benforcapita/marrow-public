@@ -593,3 +593,18 @@ does the build carry as proof that it works?
 
 **Next:** complete or drop the manual macOS keyboard pass; step 07 ([`render-retro`](../lld/07-render-retro.md))
 follows.
+
+## 20 Review mistakes become checks
+
+**29 December 2026 | branch `guardrails/review-findings` | on top of PR 52**
+
+**Question:** which of the bugs that reviews found can a check catch, so that
+they never need a review again?
+
+| Ben asked or directed | Outcome |
+| --- | --- |
+| "take all of those bugs and add them to the guardrails because everything that we were having troubles with should be part of a guardrail so it won't happen again" | Recorded as [D067](decisions.md#d067). The findings on PRs 10 to 52 and issues 45, 50 and 51 fall into [ten kinds](../rust-guardrails.md#mistakes-that-reviews-kept-finding). Nine gained a check, and one stays with the regression tests that came with its fixes. |
+
+**Evidence:** `checks/consistency.py` takes the root of another checkout. It rejects
+`7a3bf15` (`sync.sh` in PR 47), `cbaac93` (`bootstrap.sh` in PR 48) and `5d4b0ce`
+(plan 06 built while it awaited approval), and accepts this tree.

@@ -26,10 +26,20 @@ kernel's macros, in host crates too. The project lints, `unsafe_code` and
 `clippy::disallowed_types` are `forbid`, so source cannot allow them, and the
 project lints also report inside macros from other crates ([D053](wiki/decisions.md#d053)).
 
+`marrow_untyped_error` rejects a public signature that returns `String` or
+`&str` as its error, outside the testing suite. `marrow_vague_failure` rejects
+`assert!(result.is_err())`, `assert!(result.err().is_some())` and
+`assert!(matches!(result, Err(_)))`, which pass on any mistake.
+`marrow_lost_cause` rejects a `map_err` that ignores its error, under a name or
+not, unless the error says nothing: a poisoned lock, a closed channel, a panic
+or a failed downcast. All three apply in every crate, tests included. The first
+sees the written type, not one behind an alias.
+
 The architecture check restricts direct `bevy_ecs` edges to `eng-core`, and
 restricts direct `wgpu` (and `wgpu-*`) edges to `eng-gpu` and renderer bricks,
-enforcing exact `=X.Y.Z` pins with `default-features = false` in workspace
-`Cargo.toml` ([LLD 06](lld/06-platform.md), [D065](wiki/decisions.md#d065)).
+enforcing exact `=X.Y.Z` pins with `default-features = false` for every
+dependency in the workspace `Cargo.toml`, and that members inherit them instead of naming a version. Only
+`serde`, `serde_json` and `toml` keep a range ([LLD 06](lld/06-platform.md), [D065](wiki/decisions.md#d065)).
 On Linux hosts without a hardware GPU, headless GPU tests require Mesa's
 software Vulkan driver (`mesa-vulkan-drivers` and `libvulkan1`, with
 `VK_DRIVER_FILES` pointing at the lavapipe ICD manifest when needed); CI
@@ -97,6 +107,29 @@ Remaining gap, if any:
 | A missing tool, stale fixture or flaky test blocks the loop | Check prerequisites, isolate inputs and record seed/order; fix the cause | Clean setup works; deliberately missing prerequisites produce a specific remedy. Never retry to green. |
 | A waiting branch silently duplicates a decision number or log entry when main appends its own | Merge main into the branch and rerun `checks/verify.sh` before merging the PR; renumber any decision main took first | `test_wiki.py` rejects duplicate decision IDs on the merged tree. |
 | A PR merges while its checks are still running | Watch `gh pr checks` until every check passes before merging | The merge state is clean, not unstable, at merge time. |
+
+## Mistakes that reviews kept finding
+
+The reviews of PRs 10 to 52 found the same kinds of mistake more than once.
+Each kind now fails a check, as far as a check can see it ([D067](wiki/decisions.md#d067)).
+
+| Kind of mistake | What rejects it now | What no check sees |
+| --- | --- | --- |
+| A test passes on broken code | `marrow_vague_failure`; `compile_fail` codes compared on the pinned nightly; `checks/mutants.sh` covers every product crate | A test that checks the wrong thing exactly, or a vague check spelled another way, such as `if let Err(_)`. `mutants.sh` runs by hand, and window code needs a display |
+| Documents and code disagree | `checks/consistency.py`: every error code, flag, `ENG_*` variable and command is documented, and the files of ticked plan steps and finished tasks exist | Whether a sentence is true, or a manual step was really done. A plan whose steps were never ticked. A code that the documents list and nothing sends, since a design may come first |
+| An error loses its cause, code or file | `clippy::map_err_ignore`, `marrow_lost_cause`, `marrow_untyped_error` | `let _ = result`, which is legitimate when a client is already gone. `.ok()`, `.or(...)` and a closure that uses the cause without putting it in the new error |
+| A lost GPU device or surface panics inside `wgpu` | `clippy.toml` bans `poll`, `configure`, `get_current_texture` and `request_device` outside one guarded caller each in `eng-gpu`; `checks/consistency.py` lists who may silence the ban | A `wgpu` call that starts to panic in a new version. Read its notes on an upgrade |
+| Bad input is accepted or altered | `clippy.toml` bans `to_string_lossy`; tests cover repeated keys, `null`, unknown fields and file names | A new input format. It needs its own malformed cases. `display().to_string()` and `String::from_utf8_lossy` lose the same bytes, and are fine only in a message |
+| One setting is read in several places | `clippy.toml` bans `env::var`, `vars` and their `_os` forms outside the function that owns the setting | A setting read by a dependency |
+| A dependency is not pinned | `checks/architecture.py`: every dependency is pinned in the root `Cargo.toml` and inherited, a new one included | The three ranges, which `Cargo.lock` pins, and what a dependency itself depends on |
+| A shell script treats a name as a pattern or splits it | `checks/consistency.py` rejects an unquoted list, `grep` on a variable without `-F`, and `ls` as a test | Other quoting mistakes. `test_process.py` runs `sync.sh` on hostile names |
+| An approval has no source, or code comes before it | `checks/consistency.py`: quoted words or a linked record, and no planned file while its LLD says the plan awaits approval | Whether the quote is real, or belongs to that approval. Six older records whose words were not kept, listed in the script. An approval mentioned elsewhere than in a Source, an LLD or a plan |
+| An interrupted write leaves half a result, a scene rule is missed, work is reported that was not done | The regression test written with each fix | The next one of its kind. Add the case to that test file |
+
+A banned call is allowed only in the function that owns it, marked
+`#[expect(clippy::disallowed_methods, reason = "...")]`. A second one belongs in
+that function, not under a second `#[expect]`: `checks/consistency.py` rejects an
+exemption in any function that its `SANCTIONED` list does not name.
 
 ## Rust rules and enforcement
 

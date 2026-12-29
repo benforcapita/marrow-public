@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Breaks the kernel, eng-scene and eng-control lines this branch changed, and
-# fails when no test notices a break. Run before opening a PR that changes
+# Breaks the lines this branch changed in every crate outside the testing suite,
+# and fails when no test notices a break. Run before opening a PR that changes
 # them. On main itself the diff is empty, so there is nothing to check.
+# checks/consistency.py fails when a crate is missing from the list below.
+# Window code that needs a display survives here: the windowed proof covers it,
+# and cargo-mutants does not run that proof.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -22,4 +25,6 @@ fi
 mkdir -p target
 diff_file="$PWD/target/branch.diff"
 git diff "$base" > "$diff_file"
-cargo mutants --in-diff "$diff_file" -p eng-core -p eng-brick -p eng-scene -p eng-control --output target/mutants -- --locked
+cargo mutants --in-diff "$diff_file" \
+    -p eng-core -p eng-brick -p eng-scene -p eng-gpu -p eng-platform -p eng-control -p eng-cli \
+    --output target/mutants -- --locked

@@ -21,6 +21,49 @@ impl Event for Own {
 }
 impl Field for Own {}
 
+// A typed error is the contract, and private code may still pass text around.
+pub struct Failure {
+    pub code: &'static str,
+}
+pub fn typed(name: &str) -> Result<u64, Failure> {
+    text(name).map_err(|message| Failure {
+        code: if message.is_empty() { "x.empty" } else { "x.y" },
+    })
+}
+fn text(name: &str) -> Result<u64, String> {
+    Err(name.into())
+}
+pub fn names_the_failure() {
+    let result = typed("a");
+    assert!(matches!(&result, Err(error) if error.code == "x.y"));
+    assert!(typed("a").is_err_and(|error| error.code == "x.y"));
+    let _ = typed("a").is_err();
+    assert!(!matches!(typed("a"), Ok(1)));
+    let fine: Result<u64, Failure> = Ok(1);
+    assert!(!fine.is_err());
+}
+// These errors carry nothing that a message could repeat.
+pub fn nothing_to_keep(lock: &std::sync::Mutex<u64>) -> Result<u64, Failure> {
+    let value = lock.lock().map_err(|_poison| Failure { code: "x.y" })?;
+    let boxed: Box<dyn std::any::Any> = Box::new(*value);
+    let number = boxed.downcast::<u64>();
+    number.map(|n| *n).map_err(|_other| Failure { code: "x.y" })
+}
+// An odd name for a cause that is kept all the same.
+pub fn kept(text: &str) -> Result<u8, Box<dyn std::error::Error>> {
+    text.parse::<u8>()
+        .map_err(|_cause| format!("not a number: {_cause}").into())
+}
+// A private field is nobody's API, even in a public struct.
+pub struct Hooks {
+    draw: Box<dyn Fn() -> Result<(), String>>,
+}
+impl Hooks {
+    pub fn draw(&self) -> bool {
+        (self.draw)().is_ok()
+    }
+}
+
 // The macros are the door, and they pass the lint.
 eng_core::event!(Ping { at: u64 });
 eng_brick::publish!(Pong { at: u64 });
@@ -56,6 +99,35 @@ mod handwritten {
             None
         }
     }
+}
+
+#[cfg(feature = "invalid")]
+pub trait Untyped {
+    fn text(&self) -> Result<u64, String>; // reject marrow_untyped_error
+    fn borrowed(&self) -> Result<u64, &'static str>; // reject marrow_untyped_error
+    // A hook is part of the API too: its text would replace the caller's code.
+    fn hook(&self, draw: &dyn Fn() -> Result<(), String>); // reject marrow_untyped_error
+}
+
+#[cfg(feature = "invalid")]
+pub struct OpenHooks {
+    pub draw: Box<dyn Fn() -> Result<(), String>>, // reject marrow_untyped_error
+}
+
+#[cfg(feature = "invalid")]
+pub fn vague() {
+    assert!(typed("a").is_err()); // reject marrow_vague_failure
+    let result = typed("b");
+    assert!(result.is_err(), "accepted b"); // reject marrow_vague_failure
+    assert!(typed("c").err().is_some()); // reject marrow_vague_failure
+    assert!(matches!(typed("d"), Err(_))); // reject marrow_vague_failure
+}
+
+#[cfg(feature = "invalid")]
+pub fn lost(text: &str) -> Result<u8, Failure> {
+    let fail = || Failure { code: "x.y" };
+    let _ = text.parse::<u8>().map_err(|_unparsed| fail()); // reject marrow_lost_cause
+    text.parse::<u8>().map_err(|_| fail()) // reject marrow_lost_cause
 }
 
 #[cfg(feature = "invalid")]

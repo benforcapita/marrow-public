@@ -644,7 +644,7 @@ mod tests {
         assert_eq!(fs::read_to_string(out.join("graph.html"))?, "OLD_HTML");
         assert_eq!(fs::read_to_string(out.join("graph.mmd"))?, "OLD_MMD");
         for entry in fs::read_dir(&out)? {
-            let name = entry?.file_name().to_string_lossy().into_owned();
+            let name = entry?.file_name().display().to_string();
             assert!(!name.starts_with(".graph.tmp."), "leftover staging: {name}");
         }
 

@@ -43,6 +43,10 @@ pub enum PilotCommand {
 /// with a software fallback, `software` forces the fallback adapter, `none`
 /// behaves exactly as if no adapter exists. Anything else (including
 /// non-UTF-8 values) fails closed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "The one place that reads ENG_GPU_ADAPTER; every host calls this."
+)]
 pub fn adapter_override_from_env() -> Result<AdapterOverride, PlatformError> {
     match std::env::var("ENG_GPU_ADAPTER") {
         Ok(value) => parse_adapter_override(Some(value.as_str())),

@@ -350,7 +350,7 @@ fn write_preserves_typed_fields_and_targeting() -> Test {
         ]),
     )?;
     runtime.step()?;
-    let output = output.lock().map_err(|_| "trace lock poisoned")?;
+    let output = output.lock().map_err(|_poison| "trace lock poisoned")?;
     assert_eq!(
         output.as_slice(),
         [(true, true, 1.5, u64::MAX, "fixture".into())]
@@ -458,7 +458,7 @@ fn a_linked_runtime_can_move_to_another_thread() -> Test {
     runtime.enqueue("first/change", Tick(1), &amount(4))?;
     std::thread::spawn(move || runtime.step().map(drop))
         .join()
-        .map_err(|_| "the thread stopped")??;
+        .map_err(|_panic| "the thread stopped")??;
     assert_eq!(entries(trace), [(Tick(1), 4)]);
     Ok(())
 }

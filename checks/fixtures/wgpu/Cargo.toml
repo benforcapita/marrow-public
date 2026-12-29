@@ -1,0 +1,8 @@
+[package]
+name = "wgpu"
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[lib]
+path = "lib.rs"

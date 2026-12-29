@@ -175,6 +175,23 @@ use the canonical name directly.
 | `shutdown` | Session | `Paused`, `Running`, `Failed` | Stops session | `{}` | `{ stopped: true, tick: u64 }` | `session.not_running` |
 | `serve` | Transport | `Offline` (CLI entry) | Hosts session | `{ transport: "jsonrpc" \| "mcp", stdio?: bool, listen?: string }` | Transport stream until shutdown | `serve.invalid_args`, `io.failed` |
 
+### Command line flags
+
+| Command | Flags |
+| --- | --- |
+| `eng new <path>` | `--name <kebab-name>`; the folder name otherwise |
+| `eng brick new <name>` | `--path <dir>`, `--provides <capability>` (repeatable) |
+| `eng brick list`, `eng check` | `--path <dir>` |
+| `eng schema` | `--target commands\|project\|session`, `--path <dir>`, `--connect <host:port>` |
+| `eng run` | `--headless`, `--frames N` |
+| `eng step` | `--frames N`, `--connect <host:port>` |
+| `eng ctl <address>` | `--tick N`, `--params <json>`, `--connect <host:port>` |
+| `eng inspect` | `--kind <kind>`, `--entity <id>`, `--connect <host:port>` |
+| `eng pause`, `eng resume`, `eng draw`, `eng status`, `eng shutdown` | `--connect <host:port>` |
+| `eng serve` | `--stdio`, `--listen ADDR` or `--mcp` |
+
+The flags of `eng graph` are in [LLD 04](04-system-graph.md).
+
 ### Command contract details
 
 - **`new`:** creates `<path>/game.toml` (valid empty brick selection) and
@@ -326,6 +343,31 @@ omitted when `None`, matching [LLD 01](01-kernel-runtime.md#cli-and-failure-cont
 | Project / manifest / schedule error | `project.not_found`, `project.already_exists`, `brick.invalid_manifest`, `brick.registration_mismatch`, `brick.competing_providers`, `brick.contract_mismatch`, `schedule.*`, `ecs.*` | Exit `1`; stdout empty; `EngineError` on stderr | `code: -32002`; `message: error.message`; `data: EngineError` | `isError: true`; JSON text content containing `EngineError` |
 | Runtime failure | `runtime.tick_overflow`, `runtime.system_failed`, `runtime.entity_failed`, `runtime.failed`, `entity.*`, `input.unknown_event` | Exit `1`; stdout empty; `EngineError` on stderr | `code: -32003`; `message: error.message`; `data: EngineError` | `isError: true`; JSON text content containing `EngineError` |
 | Output / filesystem I/O failure | `run.output_failed`, `io.failed` | Exit `1`; `EngineError` on stderr if writable | `code: -32004`; `message: error.message`; `data: EngineError` | `isError: true`; JSON text content containing `EngineError` |
+
+### Codes of the commands and the transports
+
+The kernel's codes are in [LLD 01](01-kernel-runtime.md#cli-and-failure-contract)
+and [LLD 02](02-brick-system.md), scene codes in
+[LLD 05](05-scenes.md#diagnostic-codes) and platform codes in
+[LLD 06](06-platform.md#failure-cases-and-diagnostic-codes). The rest are
+here, with the class that sets their exit code and JSON-RPC code above.
+`checks/consistency.py` fails when the code gains one that no LLD names.
+
+| Code | Class | When |
+| --- | --- | --- |
+| `command.unknown` | Usage | No command or `eng` subcommand has that name. |
+| `draw.invalid_args`, `inspect.invalid_args`, `pause.invalid_args`, `resume.invalid_args`, `shutdown.invalid_args`, `status.invalid_args` | Usage | An unknown, repeated or malformed argument for that command. |
+| `step.invalid_frames` | Usage | `step` got something other than a frame count. |
+| `schema.invalid_target` | Usage | `target` is not `commands`, `project` or `session`. |
+| `serve.transport_required` | Usage | `serve` was sent as a request; only a transport can start it. |
+| `serve.unsupported_game` | Project | `game.toml` selects bricks, which `eng serve` cannot link before step 15. |
+| `graph.invariant_violation` | Project | The built graph breaks its own rules; an engine defect. |
+| `graph.serialize_failed` | Project | The graph could not be written as JSON; an engine defect. |
+| `session.busy` | Session state | A second client connected to `eng serve --listen`. |
+| `rpc.parse_error` | Usage | The line is not UTF-8 or not JSON. JSON-RPC code `-32700`. |
+| `rpc.invalid_request` | Usage | The JSON is not a JSON-RPC 2.0 request. JSON-RPC code `-32600`. |
+| `rpc.remote_error` | From the server's JSON-RPC code | `--connect` got an error that carries no `EngineError`. |
+| `mcp.invalid_params` | Usage | `tools/call` has no usable `name` or `arguments`. |
 
 Across all three adapters, `code`, `message`, `hint` and all present
 optional fields are byte-for-byte identical for the same failure.

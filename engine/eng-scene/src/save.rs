@@ -319,11 +319,10 @@ pub fn save_scene_file(
                 "Remove stale .tmp files next to the target scene.",
             )
         })?;
-        let temp = parent.join(format!(
-            ".{}.tmp-{}-{attempt}",
-            file_name.to_string_lossy(),
-            std::process::id()
-        ));
+        let mut temp_name = std::ffi::OsString::from(".");
+        temp_name.push(file_name);
+        temp_name.push(format!(".tmp-{}-{attempt}", std::process::id()));
+        let temp = parent.join(temp_name);
         let mut file = match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)

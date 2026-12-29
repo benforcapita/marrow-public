@@ -56,7 +56,7 @@ jobs:
             ~/.cargo/git
             target/debug
             target/dylint
-          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: cargo-v3-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'lints/rust-toolchain.toml') }}
       - run: bash checks/bootstrap.sh
       - run: bash checks/verify.sh
       # The windowed proof needs a main-thread display: the suite binary,

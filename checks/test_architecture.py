@@ -8,7 +8,7 @@ from contextlib import chdir, redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
-from architecture import adapter_leaks, main, release_wraps, violations
+from architecture import adapter_leaks, loose_pins, main, release_wraps, unshared_pins, violations
 
 
 def graph(*edges, members=("eng-cli", "eng-core")):
@@ -98,6 +98,55 @@ overflow-checks = true
                 status, diagnostic = self.run_main()
                 self.assertEqual(status, 1)
                 self.assertIn("pin workspace winit to =X.Y.Z with default features off", diagnostic)
+
+    def test_a_new_workspace_dependency_is_pinned_without_being_listed(self):
+        base = (self.root / "Cargo.toml").read_text()
+        for line, accepted in (
+            ('cpal = { version = "=0.18.2", default-features = false }', True),
+            ('cpal = { version = "0.18", default-features = false }', False),
+            ('cpal = { version = "=0.18.2" }', False),
+            ('cpal = "=0.18.2"', False),
+        ):
+            with self.subTest(line=line):
+                self.write("Cargo.toml", base.replace("[profile.release]", f"{line}\n[profile.release]"))
+                status, diagnostic = self.run_main()
+                self.assertEqual(status, 0 if accepted else 1, diagnostic)
+                self.assertEqual("pin workspace cpal to =X.Y.Z" in diagnostic, not accepted)
+
+    def test_a_missing_required_pin_is_reported(self):
+        self.assertEqual(len(list(loose_pins({}))), 3)
+
+    def test_any_member_inherits_any_pin(self):
+        pins = {"cpal": {"version": "=0.18.2", "default-features": False}}
+        shared = {"dependencies": {"cpal": {"workspace": True}, "serde": "1"}}
+        self.assertEqual(list(unshared_pins("eng-audio", shared, pins)), [])
+        for own in (
+            {"dependencies": {"cpal": "0.18"}},
+            {"dev-dependencies": {"cpal": {"version": "=0.18.1"}}},
+            {"dependencies": {"sound": {"package": "cpal", "version": "=0.18.1"}}},
+            {"target": {"cfg(unix)": {"dependencies": {"cpal": "0.18"}}}},
+        ):
+            with self.subTest(manifest=own):
+                self.assertEqual(list(unshared_pins("eng-audio", own, pins)),
+                                 ["eng-audio: inherit the workspace cpal pin"])
+        loud = {"dependencies": {"cpal": {"workspace": True, "default-features": True}}}
+        self.assertEqual(list(unshared_pins("eng-audio", loud, pins)), [
+            "eng-audio: remove default-features = true from cpal; the workspace pin turns them off"])
+        self.assertEqual(list(unshared_pins("eng-audio", {"dependencies": {
+            "cpal": {"workspace": True, "features": ["asio"]}}}, pins)), [])
+        renamed = {"sound": {"package": "cpal", "version": "=0.18.2", "default-features": False}}
+        self.assertEqual(list(unshared_pins("eng-audio", {"dependencies": {"cpal": "0.18"}}, renamed)),
+                         ["eng-audio: inherit the workspace cpal pin"])
+        # A crate the workspace does not know yet must be pinned there first.
+        for own in ({"dependencies": {"rodio": "0.23"}},
+                    {"dev-dependencies": {"rodio": {"git": "https://example.com/rodio"}}},
+                    {"build-dependencies": {"sound": {"package": "rodio", "version": "=0.23.0"}}}):
+            with self.subTest(manifest=own):
+                self.assertEqual(list(unshared_pins("eng-audio", own, pins)),
+                                 ["eng-audio: pin rodio in [workspace.dependencies] and inherit it"])
+        self.assertEqual(list(unshared_pins("eng-audio", {"dependencies": {
+            "eng-core": {"path": "../eng-core"}, "toml": {"version": "1", "features": ["parse"]}}}, pins)), [])
+        self.assertEqual(list(unshared_pins("eng-gpu", {}, pins)), ["eng-gpu: inherit the workspace wgpu pin"])
 
     def test_winit_crate_must_inherit_workspace_pin(self):
         manifest = self.write("engine/eng-platform/Cargo.toml", """

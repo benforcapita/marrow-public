@@ -75,14 +75,14 @@ impl SessionHandle {
                 request: request.clone(),
                 reply: reply_tx,
             })
-            .map_err(|_| {
+            .map_err(|_unsent| {
                 EngineError::session_state(
                     "session.not_running",
                     "The live session has shut down.",
                     "Start a new session before issuing session commands.",
                 )
             })?;
-        reply_rx.recv().map_err(|_| {
+        reply_rx.recv().map_err(|_closed| {
             EngineError::session_state(
                 "session.not_running",
                 "The live session terminated before replying.",

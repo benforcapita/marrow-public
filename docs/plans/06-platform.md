@@ -74,7 +74,7 @@
 ### Task 3: `GpuAccess`, frame scoping and the keyed store
 
 **Files:**
-- Create: `engine/eng-gpu/src/access.rs`, `engine/eng-gpu/src/store.rs`
+- Create: `engine/eng-gpu/src/access.rs` (the planned `store.rs` was folded into it)
 - Modify: `engine/eng-gpu/src/session.rs`, `engine/eng-gpu/tests/session.rs`
 
 **Interfaces:**

@@ -352,9 +352,9 @@ pub(crate) fn parse_document(
     display: &str,
     is_scene: bool,
 ) -> Result<Document, SceneError> {
-    let text = std::str::from_utf8(bytes).map_err(|_| {
+    let text = std::str::from_utf8(bytes).map_err(|cause| {
         invalid(
-            "File is not valid UTF-8.".into(),
+            format!("File is not valid UTF-8: {cause}."),
             Some(display.into()),
             "Save the file as UTF-8 text.",
         )

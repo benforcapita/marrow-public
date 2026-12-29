@@ -29,6 +29,10 @@ fn auto_selects_the_adapter_the_host_offers() -> Result<(), GpuError> {
 
 #[test]
 fn forcing_software_selects_a_cpu_adapter_or_fails_closed() -> Result<(), GpuError> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Asks what the test host promises; no engine setting is parsed."
+    )]
     let ci_software_driver =
         std::env::var_os("VK_DRIVER_FILES").is_some() || std::env::var_os("CI").is_some();
     match Session::create(&OFFSCREEN, AdapterOverride::Software) {

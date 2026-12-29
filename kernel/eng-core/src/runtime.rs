@@ -407,7 +407,7 @@ impl Runtime {
     /// Host-only read snapshot of all living entities in deterministic order
     /// (kind name, then creation order). Never reachable from brick systems.
     ///
-    /// ```compile_fail
+    /// ```compile_fail,E0277
     /// use eng_core::{Runtime, RuntimeBuilder};
     /// RuntimeBuilder::new().import("bad", |brick| {
     ///     brick.simulate("peek", |_: &Runtime| Ok(()));
@@ -427,7 +427,7 @@ impl Runtime {
     ///
     /// Host-only on `&Runtime` so bricks cannot fabricate entity IDs from raw bits.
     ///
-    /// ```compile_fail
+    /// ```compile_fail,E0624
     /// let _ = eng_core::Entity::from_bits(1);
     /// ```
     pub fn entity_from_bits(&self, bits: u64) -> Option<crate::Entity> {

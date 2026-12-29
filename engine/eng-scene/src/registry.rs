@@ -241,7 +241,7 @@ impl TypeRegistry {
                     None => BTreeMap::new(),
                 }),
                 spawn: Arc::new(move |ctx, entity, boxed| {
-                    let concrete = boxed.downcast::<V>().map_err(|_| {
+                    let concrete = boxed.downcast::<V>().map_err(|_value| {
                         RuntimeError::new(
                             "startup.kind_mismatch",
                             format!("A constructed value is not {}.", type_name::<V>()),

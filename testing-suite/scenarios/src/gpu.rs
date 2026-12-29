@@ -274,6 +274,10 @@ struct WindowProbe {
 }
 
 /// Whether the windowed proof is enabled in this process (`ENG_WINDOWED_PROOF=1`).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "The one place that reads ENG_WINDOWED_PROOF."
+)]
 pub fn windowed_proof_enabled() -> bool {
     matches!(
         std::env::var("ENG_WINDOWED_PROOF").ok().as_deref(),
@@ -322,7 +326,9 @@ pub fn windowed_lifecycle() -> Verdict {
     }
     use eng_platform::error::PlatformError;
     use eng_platform::input::{RawInput, RawKey, RawKeyCode};
-    use eng_platform::windowed::{PilotCommand, WindowedHooks, run_windowed};
+    use eng_platform::windowed::{
+        PilotCommand, WindowedHooks, adapter_override_from_env, run_windowed,
+    };
     use std::sync::{Arc, Mutex};
 
     let hook_error = |message: String| {
@@ -334,7 +340,7 @@ pub fn windowed_lifecycle() -> Verdict {
     };
     let runtime_error = runtime_error_to_platform;
 
-    if std::env::var("ENG_GPU_ADAPTER").ok().as_deref() == Some("none") {
+    if matches!(adapter_override_from_env(), Ok(AdapterOverride::None)) {
         let result = run_windowed(
             "marrow windowed missing-adapter proof",
             640,

@@ -326,7 +326,7 @@ Each has a stable code, a message, a hint and a file and line where known.
 | A manifest or game file declares settings | `brick.invalid_manifest` | Built |
 | Selected brick or version not available | `brick.registration_mismatch` | Built |
 | Two providers of one capability | `brick.competing_providers` | Built |
-| Impossible order | `schedule.unknown_system`, `schedule.unknown_brick`, `schedule.later_phase`, `schedule.cycle` | Built |
+| Impossible order | `schedule.unknown_system`, `schedule.unknown_brick`, `schedule.later_phase`, `schedule.fixed_phase`, `schedule.cycle` | Built |
 | Two systems send one event without an order | `ecs.ambiguous_order` | Built in the kernel |
 | Rust brick and manifest disagree | `brick.contract_mismatch` | Built |
 | An entity uses a brick the game did not import | `entity.unknown_brick` | Built in the kernel |
