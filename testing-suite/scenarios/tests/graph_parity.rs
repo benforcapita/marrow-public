@@ -158,7 +158,7 @@ fn graph_parity_across_offline_cli_jsonrpc_mcp_and_linked_fixture() -> TestResul
             .find(|n| n.id == format!("brick:{brick_name}@0.1.0"))
             .ok_or_else(|| format!("missing brick node {brick_name}"))?;
         let status = if brick_name == "render-retro" {
-            "in-progress"
+            "implemented"
         } else {
             "planned"
         };

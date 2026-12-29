@@ -110,6 +110,11 @@ pub const ALL: &[Scenario] = &[
         run: gpu::windowed_lifecycle,
         skip_reason: windowed_skip_reason,
     },
+    Scenario {
+        name: "a game plays in a window at two sizes",
+        run: retro::a_game_plays_in_a_window,
+        skip_reason: windowed_skip_reason,
+    },
 ];
 
 const TICKS: u64 = 70;

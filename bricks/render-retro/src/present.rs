@@ -7,19 +7,19 @@ use eng_core::SystemError;
 use eng_gpu::{Frame, GpuAccess, GpuError};
 
 use crate::requests::{Scene, View};
-use crate::{deep, flat, quads, solids};
+use crate::{deep, enlarge, flat, quads, solids};
 
-/// Draws the picture, or nothing when there is none. The window behind it is
-/// black either way.
+/// Draws the picture and shows it in the window, which is black when there is none.
 pub fn present(access: &GpuAccess, scene: Option<&Scene>) -> Result<(), SystemError> {
     let mut drawn = Ok(());
     access
         .frame(|frame| {
-            let window = frame.target();
-            let black = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
-            drop(pass(frame, &window, black, None));
             if let Some(scene) = scene {
                 drawn = draw(frame, scene);
+            } else {
+                let window = frame.target();
+                let black = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+                drop(pass(frame, &window, black, None));
             }
         })
         .and(drawn)
@@ -62,6 +62,7 @@ fn draw(frame: &mut Frame<'_>, scene: &Scene) -> Result<(), GpuError> {
             }
         }
     }
+    enlarge::draw(frame, &target.color, size);
     Ok(())
 }
 

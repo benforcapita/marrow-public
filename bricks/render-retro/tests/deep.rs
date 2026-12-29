@@ -1344,6 +1344,25 @@ fn sprites_at_one_distance_keep_the_2d_order() -> Result<(), Failure> {
     Ok(())
 }
 
+/// Two thousand sprites at one distance do not pass one that is a little nearer.
+#[test]
+fn many_sprites_at_one_distance_stay_behind_a_nearer_one() -> Result<(), Failure> {
+    let picture = picture(things(), |_, me| {
+        me.send(deep());
+        me.send(DrawSprite {
+            tint: RED,
+            layer: -1,
+            z: 0.01,
+            ..sprite("wall", 0.0, 0.0)
+        });
+        for _ in 0..2000 {
+            me.send(sprite("wall", 0.0, 0.0));
+        }
+    })?;
+    assert_eq!((count(&picture, 'R'), count(&picture, 'W')), (64, 0));
+    Ok(())
+}
+
 #[test]
 fn a_frame_of_a_wide_sprite_is_the_right_one() -> Result<(), Failure> {
     let mut library = dots();

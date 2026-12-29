@@ -1,6 +1,6 @@
 name = "render-retro"
 version = "0.1.0"
-status = "in-progress"
+status = "implemented"
 provides = ["renderer"]
 
 [capabilities.renderer]

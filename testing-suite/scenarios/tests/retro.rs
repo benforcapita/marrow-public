@@ -263,3 +263,26 @@ fn every_way_to_ask_captures_the_same_files() -> Result<(), Failure> {
     assert_eq!(result(&answer)?, expected);
     Ok(())
 }
+
+/// A wrong call never opens a window, so this runs without a display.
+#[test]
+fn a_wrong_call_of_play_fails_with_a_code() -> Result<(), Failure> {
+    for args in [
+        &["play"][..],
+        &["play", "--game", "tall"],
+        &["play", "--game", "flat", "--game", "flat"],
+        &["play", "--game", "flat", "--resize", "500"],
+        &["play", "--game", "flat", "--resize", "0x300"],
+        &["play", "--game", "flat", "--resize", "+5x300"],
+        &["play", "--game", "flat", "--frames", "2"],
+    ] {
+        let output = suite(args)?;
+        assert!(
+            !output.status.success() && output.stdout.is_empty(),
+            "{args:?}"
+        );
+        let error: Value = serde_json::from_slice(&output.stderr)?;
+        assert_eq!(error["code"], "play.invalid_args", "{args:?}");
+    }
+    Ok(())
+}

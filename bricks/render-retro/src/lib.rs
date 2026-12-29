@@ -7,6 +7,7 @@
 //! left. Colors are `0xRRGGBBAA` and angles are degrees.
 
 mod deep;
+mod enlarge;
 mod flat;
 mod present;
 mod quads;

@@ -29,8 +29,8 @@ the host-side [control bus](lld/02-brick-system.md#control-bus), the shared
 the deterministic [system graph](lld/04-system-graph.md) (`eng graph`, JSON/HTML/Mermaid, seven planned MVP manifests),
 text [scenes and prefabs](lld/05-scenes.md) (`eng-scene`, checked by `eng check`),
 [platform and GPU](lld/06-platform.md) (`eng-gpu`, `eng-platform`, offscreen and windowed proofs),
-and 2D and 3D pictures with [`render-retro`](lld/07-render-retro.md) (sprites, tilemaps, meshes, text and `capture` to PNG).
-**Next:** windows, PR 3 of [plan 07](plans/07-render-retro.md).
+and 2D and 3D pictures with [`render-retro`](lld/07-render-retro.md) (sprites, tilemaps, meshes, text, `capture` to PNG and windows).
+**Next:** [LLD 08: input and record/replay](lld/08-input-replay.md).
 See [where we left off](TASKS.md#where-we-left-off). The other commands in the design
 documents describe targets, not necessarily installed features.
 

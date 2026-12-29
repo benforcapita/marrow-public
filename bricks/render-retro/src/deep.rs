@@ -150,39 +150,49 @@ impl Upright<'_, '_> {
     }
 }
 
-/// Counts the sprites and maps that could lie at one depth, back to front. Maps
-/// share a plane. A sprite is flat to the picture, so it also shares its distance
-/// from the camera with other sprites, whatever plane they are in.
+/// The places of sprites and maps that could lie at one depth, back to front.
+/// Maps share a plane. A sprite is flat to the picture, so it also shares its
+/// distance from the camera with other sprites, whatever plane they are in.
+///
+/// Sprites at one distance have exactly the same depth, and the later one wins,
+/// so only a map takes a place of its own. However many sprites there are, they
+/// never come nearer than the maps before them ask for.
 #[derive(Default)]
 struct Places {
-    in_plane: BTreeMap<u32, u32>,
+    in_plane: BTreeMap<u32, Plane>,
     at_distance: BTreeMap<u32, u32>,
-    maps_in_plane: BTreeMap<u32, u32>,
+}
+
+#[derive(Default)]
+struct Plane {
+    /// The first place that is free for a sprite, and for a map.
+    sprite: u32,
+    map: u32,
+    maps: u32,
 }
 
 /// Adding zero makes -0 and 0 one place.
-fn count(places: &mut BTreeMap<u32, u32>, at: f32) -> &mut u32 {
-    places.entry((at + 0.0).to_bits()).or_default()
+fn at<T: Default>(places: &mut BTreeMap<u32, T>, number: f32) -> &mut T {
+    places.entry((number + 0.0).to_bits()).or_default()
 }
 
 impl Places {
-    /// A place before all earlier things in its plane or at its distance.
-    fn sprite(&mut self, z: f32, distance: f64) -> u32 {
-        let in_plane = count(&mut self.in_plane, z);
-        let at_distance = count(&mut self.at_distance, distance as f32);
-        let place = 1 + (*in_plane).max(*at_distance);
-        (*in_plane, *at_distance) = (place, place);
+    fn sprite(&mut self, z: f32, distance: f32) -> u32 {
+        let plane = at(&mut self.in_plane, z);
+        let at_distance = at(&mut self.at_distance, distance);
+        let place = plane.sprite.max(*at_distance);
+        (plane.sprite, plane.map) = (place, plane.map.max(place + 1));
+        *at_distance = place;
         place
     }
 
     /// The same for a map, and how many other maps are behind it.
     fn map(&mut self, z: f32) -> (u32, u32) {
-        let maps = count(&mut self.maps_in_plane, z);
-        *maps += 1;
-        let behind = *maps - 1;
-        let in_plane = count(&mut self.in_plane, z);
-        *in_plane += 1;
-        (*in_plane, behind)
+        let plane = at(&mut self.in_plane, z);
+        let place = plane.map;
+        (plane.sprite, plane.map) = (place + 1, place + 1);
+        plane.maps += 1;
+        (place, plane.maps - 1)
     }
 }
 
@@ -233,7 +243,10 @@ pub fn arrange<'a>(scene: &Scene<'a>, view: &View3d) -> World<'a> {
         match one {
             Upright::Sprite((ask, found)) => {
                 let at = camera.sees(ask.x, ask.y, ask.z);
-                let nearer = nearer(places.sprite(ask.z, at[2]));
+                // Rounded first, so that equal distances stay equal.
+                let distance = at[2] as f32;
+                let at = [at[0], at[1], f64::from(distance)];
+                let nearer = nearer(places.sprite(ask.z, distance));
                 if at.iter().any(|number| number.abs() >= FARTHEST) {
                     continue;
                 }
@@ -468,14 +481,15 @@ mod tests {
         let mut places = Places::default();
         assert_eq!(
             [0.0, -0.0, 5.0].map(|z| places.map(z)),
-            [(1, 0), (2, 1), (1, 0)]
+            [(0, 0), (1, 1), (0, 0)]
         );
-        // In a plane with two maps, then at the distance of that sprite.
-        assert_eq!(places.sprite(0.0, -8.0), 3);
-        assert_eq!(places.sprite(7.0, -8.0), 4);
-        assert_eq!(places.sprite(7.0, -9.0), 5);
-        assert_eq!(places.sprite(-7.0, -10.0), 1);
-        // Sprites do not move a map along its slant.
-        assert_eq!(places.map(7.0), (6, 0));
+        // Before both maps of its plane; the next one shares its place.
+        assert_eq!([places.sprite(0.0, -8.0), places.sprite(0.0, -8.0)], [2, 2]);
+        // At the distance of those sprites, then in the plane of that one.
+        assert_eq!(places.sprite(7.0, -8.0), 2);
+        assert_eq!(places.sprite(7.0, -9.0), 2);
+        assert_eq!(places.sprite(-7.0, -10.0), 0);
+        // A map lies before the sprites of its plane, and they do not count.
+        assert_eq!([places.map(7.0), places.map(0.0)], [(3, 0), (3, 2)]);
     }
 }

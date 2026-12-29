@@ -229,7 +229,7 @@ The phases are suggestions. The default list and order are still [open](../READM
 | [`input`](../lld/08-input-replay.md) | `prepare` | Sends actions | Planned. The kernel cannot yet place device input in a tick (step 08). |
 | [`collision`](../lld/11a-collision.md) | `simulate` | Asks entities where they are, tells them what they touched | Planned |
 | [`tween`](../lld/11c-tween.md) | `simulate` | Sends the next value; the entity applies it | Planned |
-| [`render-retro`](../lld/07-render-retro.md) | `draw` | Draws what entities ask it to draw ([D069](decisions.md#d069)) | 2D and 3D work. Windows follow in step 07 |
+| [`render-retro`](../lld/07-render-retro.md) | `draw` | Draws what entities ask it to draw ([D069](decisions.md#d069)) | Works, in 2D, in 3D and in a window |
 | [`hud`](../lld/11d-hud.md) | `draw` | Draws what entities send it | Planned |
 | [`debug`](../lld/11e-debug.md) | `draw` | Draws what entities send it | Planned |
 | [`audio`](../lld/11b-audio.md) | `draw` | Reads events such as a hit | Planned. Needs the audio device (step 11; defined in step 06). |

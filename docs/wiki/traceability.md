@@ -662,4 +662,9 @@ one plane flickered. The mutation run led to the test that found it.
 behavior ([D077](decisions.md#d077)). Sprites at one distance now keep their order
 when the camera turns, and sprites no longer push a map forward.
 
-**Next:** Ben reviews PR 2, then PR 3 enlarges the picture in a window.
+**Built in PR 3:** tasks 12 and 13. The window reads each of its pixels from one
+pixel of the picture. Two findings of the last review of PR 60 are fixed too:
+sprites at one distance share a place, and no sentence can hide in a link of a
+design's status.
+
+**Next:** Ben reviews PR 3. Then the design of step 08.

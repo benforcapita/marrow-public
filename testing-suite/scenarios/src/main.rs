@@ -40,70 +40,88 @@ fn offscreen_check() -> ExitCode {
     }
 }
 
+/// Reads `--name value` pairs. Each name may come once.
+fn flags<const N: usize>(
+    mut args: impl Iterator<Item = OsString>,
+    names: [&str; N],
+    usage: impl Fn(String) -> EngineError,
+) -> Result<[Option<String>; N], EngineError> {
+    let mut values = [const { None }; N];
+    while let Some(flag) = args.next() {
+        let place = names.iter().position(|name| flag == *name);
+        let place = place.ok_or_else(|| usage(format!("Unknown argument {flag:?}.")))?;
+        let value = args.next().and_then(|value| value.into_string().ok());
+        if values[place].is_some() || value.is_none() {
+            return Err(usage(format!("Pass {flag:?} once, with a value.")));
+        }
+        values[place] = value;
+    }
+    Ok(values)
+}
+
+fn number<T: std::str::FromStr>(text: &str) -> Option<T> {
+    let digits = text.bytes().all(|byte| byte.is_ascii_digit());
+    digits.then(|| text.parse().ok()).flatten()
+}
+
 /// `capture --game flat --frames 2,60 --out shots/`. As strict as `eng capture`,
 /// which will do this for any project from step 15.
-fn capture(mut args: impl Iterator<Item = OsString>) -> Result<serde_json::Value, EngineError> {
+fn capture(args: impl Iterator<Item = OsString>) -> Result<serde_json::Value, EngineError> {
     const USE: &str = "Use capture --game flat|deep --frames N,N,... --out <dir>.";
-    let usage = |code: &str, problem: String| EngineError::usage(code, problem, USE);
-    let (mut game, mut frames, mut out) = (None, None, None);
-    while let Some(flag) = args.next() {
-        let place = match flag.to_str() {
-            Some("--game") => &mut game,
-            Some("--frames") => &mut frames,
-            Some("--out") => &mut out,
-            _ => {
-                return Err(usage(
-                    "capture.invalid_args",
-                    format!("Unknown argument {flag:?}."),
-                ));
-            }
-        };
-        let value = args.next().and_then(|value| value.into_string().ok());
-        if place.is_some() || value.is_none() {
-            return Err(usage(
-                "capture.invalid_args",
-                format!("Pass {flag:?} once, with a value."),
-            ));
-        }
-        *place = value;
-    }
-    let (Some(game), Some(frames), Some(out)) = (game, frames, out) else {
-        return Err(usage(
-            "capture.invalid_args",
-            "An argument is missing.".into(),
-        ));
-    };
-    let number = |text: &str| {
-        let digits = text.bytes().all(|byte| byte.is_ascii_digit());
-        digits.then(|| text.parse::<u64>().ok()).flatten()
+    let usage = |problem| EngineError::usage("capture.invalid_args", problem, USE);
+    let [Some(game), Some(frames), Some(out)] =
+        flags(args, ["--game", "--frames", "--out"], usage)?
+    else {
+        return Err(usage("An argument is missing.".into()));
     };
     let frames: Option<Vec<u64>> = frames.split(',').map(number).collect();
     let frames = frames.ok_or_else(|| {
-        usage(
-            "capture.invalid_frames",
-            "--frames is not a list of tick numbers.".into(),
-        )
+        let problem = "--frames is not a list of tick numbers.";
+        EngineError::usage("capture.invalid_frames", problem, USE)
     })?;
     let adapter = adapter_override_from_env()
         .map_err(|error| EngineError::usage(error.code, error.message, error.hint))?;
     testing_suite::retro::capture_game(&game, adapter, &frames, out.as_ref())
 }
 
+/// `play --game flat`: a window until it is closed. `--resize 500x300` is for the
+/// proof, which has nobody to close it.
+fn play(args: impl Iterator<Item = OsString>) -> Result<String, EngineError> {
+    const USE: &str = "Use play --game flat|deep [--resize WIDTHxHEIGHT].";
+    let usage = |problem| EngineError::usage("play.invalid_args", problem, USE);
+    let [game, resize] = flags(args, ["--game", "--resize"], usage)?;
+    let game = game.filter(|game| ["flat", "deep"].contains(&game.as_str()));
+    let game = game.ok_or_else(|| usage("Name a game to play.".into()))?;
+    let size = |text: String| {
+        let (width, height) = text.split_once('x')?;
+        Some((number(width)?, number(height)?)).filter(|(width, height)| *width > 0 && *height > 0)
+    };
+    let resize = resize
+        .map(|text| size(text).ok_or_else(|| usage("--resize is not a size.".into())))
+        .transpose()?;
+    testing_suite::retro::play(&game, resize)
+}
+
+/// Prints the JSON of a command, or its error.
+fn finish(result: Result<impl std::fmt::Display, EngineError>) -> ExitCode {
+    match result {
+        Ok(report) => {
+            println!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{}", serde_json::json!(error));
+            ExitCode::from(error.cli_exit_code())
+        }
+    }
+}
+
 fn main() -> ExitCode {
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|first| first == "capture")
-    {
-        return match capture(std::env::args_os().skip(2)) {
-            Ok(shots) => {
-                println!("{shots}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("{}", serde_json::json!(error));
-                ExitCode::from(error.cli_exit_code())
-            }
-        };
+    let mut args = std::env::args_os().skip(1);
+    match args.next().as_deref().and_then(|first| first.to_str()) {
+        Some("capture") => return finish(capture(args)),
+        Some("play") => return finish(play(args)),
+        _ => {}
     }
     if std::env::args().any(|arg| arg == "--offscreen-check") {
         return offscreen_check();

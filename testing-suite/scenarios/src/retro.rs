@@ -2,9 +2,11 @@
 //! walks through a level, past a crate behind her and one in front of her.
 //! [`deep`] is a 3D one. All content is made in Rust, because reading files arrives in step 10.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 
 use eng_assets::{
     AssetError, Content, FIRST_CHARACTER, Font, Image, LAST_CHARACTER, Library, Map, Sprite,
@@ -14,9 +16,12 @@ use eng_control::capture::{self, TakePicture};
 use eng_control::{EngineError, ErrorClass};
 use eng_core::{Entity, FrameCount, InspectValue, Me, SystemError, event};
 use eng_gpu::{AdapterOverride, GpuAccess, GpuError, Mode, Picture, Session};
+use eng_platform::error::PlatformError;
+use eng_platform::windowed::adapter_override_from_env;
 use render_retro::{self as renderer, DrawMap, DrawSprite, DrawText, Focus, View2d};
 
 use crate::deep;
+use crate::gpu::{runtime_error_to_platform, windowed_proof_enabled};
 
 type Outcome = Result<(), SystemError>;
 type Verdict = Result<(), String>;
@@ -374,26 +379,167 @@ fn define(game: &mut LinkedGame) {
     });
 }
 
+type Define = fn(&mut LinkedGame);
+
+/// The content of a game by its name, and its entities.
+fn game(name: &str) -> Option<(Result<Content, AssetError>, Define)> {
+    match name {
+        "flat" => Some((flat_content(), define)),
+        "deep" => Some((deep::content(), deep::define)),
+        _ => None,
+    }
+}
+
 /// Links a game by its name, as a host would: both handles go to the renderer.
 pub fn compose(name: &str, access: &GpuAccess) -> Result<LinkedRuntime, EngineError> {
-    type Define = fn(&mut LinkedGame);
-    let (content, define): (_, Define) = match name {
-        "flat" => (flat_content(), define),
-        "deep" => (deep::content(), deep::define),
-        _ => {
-            return Err(EngineError::usage(
-                "capture.invalid_args",
-                format!("There is no game {name:?}."),
-                "Pass --game flat or --game deep.",
-            ));
-        }
-    };
+    let (content, define) = game(name).ok_or_else(|| {
+        EngineError::usage(
+            "capture.invalid_args",
+            format!("There is no game {name:?}."),
+            "Pass --game flat or --game deep.",
+        )
+    })?;
     let content =
         content.map_err(|error| EngineError::project(error.code, error.message, error.hint))?;
     let game = GameManifest::parse("game.toml", GAME)?;
     let mut game = link(&game, &[renderer::brick(access, &content)?])?;
     define(&mut game);
     Ok(game.initialize()?)
+}
+
+/// What the windows of one run showed: each size, and how many ticks had passed.
+#[derive(Default)]
+struct Shown {
+    access: Option<GpuAccess>,
+    windows: Vec<((u32, u32), u64)>,
+    /// Why the game could not start, with its own code.
+    refused: Option<EngineError>,
+}
+
+/// `testing-suite play`: a game in a window until somebody closes it. With
+/// `resize`, the window takes that size after half a second and closes after one.
+/// Returns the last tick and every size that was shown, as JSON.
+pub fn play(name: &str, resize: Option<(u32, u32)>) -> Result<String, EngineError> {
+    use eng_platform::windowed::{PilotCommand, WindowedHooks, run_windowed};
+    let shown = Rc::new(RefCell::new(Shown::default()));
+    let compose = {
+        let (shown, name) = (Rc::clone(&shown), name.to_string());
+        move |access: &GpuAccess| {
+            shown.borrow_mut().access = Some(*access);
+            compose(&name, access).map_err(|error| {
+                let failed =
+                    PlatformError::new("platform.run_failed", &*error.message, &*error.hint);
+                shown.borrow_mut().refused = Some(error);
+                failed
+            })
+        }
+    };
+    let turn = |runtime: &mut LinkedRuntime, ticks: u32, _: &[_]| {
+        let ran = runtime.run(FrameCount(ticks.into()));
+        ran.map(drop).map_err(runtime_error_to_platform)
+    };
+    let draw = {
+        let shown = Rc::clone(&shown);
+        move |runtime: &mut LinkedRuntime| {
+            let mut shown = shown.borrow_mut();
+            let presented = |access: Option<GpuAccess>| access.map_or(0, |a| a.presented_frames());
+            let before = presented(shown.access);
+            runtime.draw().map_err(runtime_error_to_platform)?;
+            let size = shown.access.and_then(|access| access.target_size());
+            if let Some(size) = size.filter(|_| presented(shown.access) > before) {
+                let tick = runtime.tick().0;
+                match shown.windows.last_mut() {
+                    Some((last, until)) if *last == size => *until = tick,
+                    _ => shown.windows.push((size, tick)),
+                }
+            }
+            Ok(())
+        }
+    };
+    let close = {
+        let shown = Rc::clone(&shown);
+        move |runtime: &LinkedRuntime| {
+            let windows = shown.borrow().windows.clone();
+            let windows = windows.iter().map(|((width, height), until)| {
+                serde_json::json!({ "width": width, "height": height, "until_tick": until })
+            });
+            let windows: Vec<_> = windows.collect();
+            serde_json::json!({ "tick": runtime.tick().0, "windows": windows }).to_string()
+        }
+    };
+    let mut stage = 0;
+    let pilot = move |frames: u64| {
+        let command = match (stage, resize) {
+            (0, Some((width, height))) if frames >= 30 => PilotCommand::Resize { width, height },
+            (1, Some(_)) if frames >= 60 => PilotCommand::Close,
+            _ => return vec![],
+        };
+        stage += 1;
+        vec![command]
+    };
+    // Three times the picture of either game.
+    let height = if name == "deep" { deep::HEIGHT } else { HEIGHT };
+    let hooks = WindowedHooks::new(compose, turn, draw, close, pilot);
+    let run = run_windowed(
+        &format!("Marrow: {name}"),
+        WIDTH as u32 * 3,
+        height as u32 * 3,
+        hooks,
+    );
+    run.map_err(|error| {
+        let refused = shown.borrow_mut().refused.take();
+        refused.unwrap_or_else(|| {
+            EngineError::new(ErrorClass::Runtime, error.code, error.message, error.hint)
+        })
+    })
+}
+
+/// Plays both games in a real window at two sizes. Each run is a process of its
+/// own, because a process can open only one event loop.
+pub fn a_game_plays_in_a_window() -> Verdict {
+    if !windowed_proof_enabled() {
+        return Ok(());
+    }
+    let suite = std::env::current_exe().map_err(text)?;
+    if suite.file_stem().and_then(|name| name.to_str()) != Some("testing-suite") {
+        return Err(format!("run the suite itself, not {}", suite.display()));
+    }
+    let blind = matches!(adapter_override_from_env(), Ok(AdapterOverride::None));
+    for (name, size) in [("flat", [960, 540]), ("deep", [960, 720])] {
+        let run = std::process::Command::new(&suite)
+            .args(["play", "--game", name, "--resize", "500x300"])
+            .output()
+            .map_err(text)?;
+        let (out, problem) = (
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr),
+        );
+        if blind {
+            let error: serde_json::Value = serde_json::from_str(&problem).map_err(text)?;
+            if run.status.success() || error["code"] != "platform.no_adapter" {
+                return Err(format!("{name} without an adapter: {out} {problem}"));
+            }
+            continue;
+        }
+        if !run.status.success() {
+            return Err(format!("{name} did not play: {problem}"));
+        }
+        let report: serde_json::Value = serde_json::from_str(&out).map_err(text)?;
+        let windows = report["windows"].as_array().ok_or("no windows")?;
+        // The first picture exists at tick 2.
+        let showed = |[width, height]: [u64; 2]| {
+            windows.iter().any(|window| {
+                window["width"] == width
+                    && window["height"] == height
+                    && window["until_tick"].as_u64() >= Some(2)
+            })
+        };
+        if !showed(size) || !showed([500, 300]) {
+            return Err(format!("{name} did not show both sizes: {out}"));
+        }
+        println!("{name} in a window: {}", out.trim());
+    }
+    Ok(())
 }
 
 /// The window behind a capture. Its size does not matter.

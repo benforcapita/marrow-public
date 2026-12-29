@@ -119,7 +119,9 @@ class VisionReview(unittest.TestCase):
                      "**Implemented like this: the renderer polls.**\n",
                      "# LLD\n\n**Draft. The renderer polls every entity.**\n",
                      "# LLD\n\n**Approved by Ben on 2026-12-29. The renderer polls.**\n",
-                     "# LLD\n\n**Approved by Ben on 2026-12-29 ([The renderer polls](d)), with a brick.**\n"):
+                     "# LLD\n\n**Approved by Ben on 2026-12-29 ([The renderer polls](d)), with a brick.**\n",
+                     "# LLD\n\n**Implemented ([the renderer polls](d)).**\n",
+                     "# LLD\n\n**Implemented ([D1](d-the-renderer-polls-entities \"the renderer polls\")).**\n"):
             with self.subTest(body):
                 self.assertIn("the renderer polls", consistency.reviewed_text(body).lower())
         # A second one is not the status.

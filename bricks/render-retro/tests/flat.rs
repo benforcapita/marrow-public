@@ -418,40 +418,15 @@ fn the_brick_only_listens() -> Result<(), Failure> {
 }
 
 #[test]
-fn an_empty_world_shows_its_background_and_the_window_behind_it_is_black() -> Result<(), Failure> {
-    let mut stage = Stage::new(&SMALL, dots().finish()?, |_, me| {
+fn an_empty_world_shows_its_background() -> Result<(), Failure> {
+    let picture = picture(dots(), |_, me| {
         me.send(View2d {
             background: 0x8040_20FF,
             ..view()
         });
     })?;
-    // Something else was in the window before.
-    stage.session.access().frame(|frame| {
-        frame.queue().write_texture(
-            frame.target_texture().as_image_copy(),
-            &[200; 4 * 4 * 4],
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(16),
-                rows_per_image: None,
-            },
-            wgpu::Extent3d {
-                width: 4,
-                height: 4,
-                depth_or_array_layers: 1,
-            },
-        );
-    })?;
-    stage.play(2).map_err(|error| format!("{error:?}"))?;
-    let picture = stage.session.picture()?;
-    assert!(
-        picture
-            .rgba
-            .chunks_exact(4)
-            .all(|pixel| pixel == [0x80, 0x40, 0x20, 0xFF])
-    );
-    let window = stage.session.readback()?;
-    assert!(window.chunks_exact(4).all(|pixel| pixel == [0, 0, 0, 255]));
+    let mut pixels = picture.rgba.chunks_exact(4);
+    assert!(pixels.all(|pixel| pixel == [0x80, 0x40, 0x20, 0xFF]));
     Ok(())
 }
 

@@ -1,6 +1,6 @@
 # LLD 07: `render-retro`
 
-**Approved by Ben on 2026-12-29 ([D073](../wiki/decisions.md#d073)), with [plan 07](../plans/07-render-retro.md). PRs 1 and 2 are built.** Written after a restart with the independent reviewer ([D072](../wiki/decisions.md#d072)). Needs
+**Approved by Ben on 2026-12-29 ([D073](../wiki/decisions.md#d073)), with [plan 07](../plans/07-render-retro.md). PRs 1, 2 and 3 are built.** Written after a restart with the independent reviewer ([D072](../wiki/decisions.md#d072)). Needs
 [02](02-brick-system.md), [03](03-control-api.md), [05](05-scenes.md) and
 [06](06-platform.md). Follows [D068](../wiki/decisions.md#d068) and
 [D069](../wiki/decisions.md#d069).
@@ -188,7 +188,7 @@ eng capture --frames 2,60,120 --out shots/
 - Offline it starts at tick 0. In a paused session it starts at the current tick, advances at most 10,000 ticks and stays paused.
 - `eng-control` gets a function that returns a picture from whoever linked the game, so it never names the GPU.
 - The PNG writer uses `std` only and does not compress. A 320x180 picture is about 170 KB. Step 10 needs a PNG reader and can revisit this.
-- Until step 15 the testing suite runs it: `cargo run -p testing-suite -- capture --game flat --frames 2,60,120 --out shots/`. `flat` is 2D and `deep` is 3D. `-- play --game flat` opens a window. Stock `eng capture` returns `capture.no_renderer`.
+- Until step 15 the testing suite runs it: `cargo run -p testing-suite -- capture --game flat --frames 2,60,120 --out shots/`. `flat` is 2D and `deep` is 3D. `-- play --game flat` opens a window until it is closed; `--resize 500x300`, for the proof, changes its size after half a second and closes it after one. Stock `eng capture` returns `capture.no_renderer`.
 
 If the graphics device is lost, `capture` draws that tick once more before it fails. A failure names its frame.
 
@@ -233,7 +233,7 @@ Nothing is replaced with a placeholder, because an agent would not notice.
 | `render.unknown_content` | A request names an ID or frame that the library does not have |
 | `render.invalid_draw` | A number is not finite, a color is longer than `0xRRGGBBAA`, `far` is not beyond `near`, or a 3D request comes with `View2d` |
 | `platform.no_picture` | There is no picture to read, for example at tick 1 or while the window is minimized |
-| `capture.invalid_args` | Arguments are unknown or missing |
+| `capture.invalid_args`, `play.invalid_args` | Arguments are unknown or missing |
 | `capture.invalid_frames` | Frames are empty, not rising, already past or over the limit |
 | `capture.no_renderer` | Nobody gave the host a way to take pictures |
 

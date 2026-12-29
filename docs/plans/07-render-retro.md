@@ -162,18 +162,18 @@
 **Files:** `bricks/render-retro/src/enlarge.rs`, `bricks/render-retro/tests/enlarge.rs`
 
 **Interfaces:**
-- Produces: `enlarge::place(picture: (u32, u32), window: (u32, u32)) -> Place { scale: u32, x: i64, y: i64 }`
+- Produces: `enlarge::place(picture: (u32, u32), window: (u32, u32)) -> Place { left: i32, top: i32, scale: i32 }`
 
-- [ ] **Step 1: Write the failing tests.** For a 320x180 picture: 320x180 gives scale 1 at (0, 0); 1000x700 gives 3 at (20, 80); 100x100 gives 1 at (-110, -40). Offscreen targets of these sizes have black bars, whole blocks of 3x3, and the center. `Session::picture()` is identical in all three. With no view the target is black.
-- [ ] **Step 2: Implement.** Commit.
+- [x] **Step 1: Write the failing tests.** For a 320x180 picture: 320x180 gives scale 1 at (0, 0); 1000x700 gives 3 at (20, 80); 100x100 gives 1 at (-110, -40). Offscreen targets of these sizes have black bars, whole blocks of 3x3, and the center. `Session::picture()` is identical in all three. With no view the target is black.
+- [x] **Step 2: Implement.** Commit.
 
 ### Task 13: `play`, and closing the step
 
 **Files:** `testing-suite/scenarios/src/main.rs`, `testing-suite/scenarios/src/retro.rs`, `.github/workflows/guardrails.yml`, `bricks/render-retro/brick.toml`, `docs/TASKS.md`, `docs/README.md`, `docs/wiki/kernel.md`, `docs/wiki/traceability.md`
 
-- [ ] **Step 1: Write the failing proof.** Under `ENG_WINDOWED_PROOF=1`, `play --game flat` opens, shows a picture at two sizes and closes. A second run under xvfb covers it in CI.
-- [ ] **Step 2: Implement** with `run_windowed`.
-- [ ] **Step 3:** Set `status = "implemented"`, update the documents and run `bash checks/verify.sh`. Attach a picture of the window and open the PR. **Stop for Ben.**
+- [x] **Step 1: Write the failing proof.** Under `ENG_WINDOWED_PROOF=1`, `play --game flat` opens, shows a picture at two sizes and closes. A second run under xvfb covers it in CI.
+- [x] **Step 2: Implement** with `run_windowed`.
+- [x] **Step 3:** Set `status = "implemented"`, update the documents and run `bash checks/verify.sh`. Attach a picture of the window and open the PR. **Stop for Ben.**
 
 ## Verification
 
