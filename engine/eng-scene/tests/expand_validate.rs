@@ -1032,6 +1032,35 @@ fn validate_project_discovers_dedupes_and_sorts() -> Test {
     Ok(())
 }
 
+/// `room` replaces the wrong value of `squad`, so only the check of `squad` itself
+/// can see it.
+#[test]
+fn an_outer_override_does_not_hide_a_wrong_value_from_the_project_check() -> Test {
+    let root = project("hidden-override")?;
+    write(
+        &root,
+        "prefabs/one.prefab.json",
+        r#"{ "schema_version": 1, "entities": [{ "id": "scout", "kind": "fighter", "values": { "health": 5 } }] }"#,
+    )?;
+    write(
+        &root,
+        "prefabs/squad.prefab.json",
+        r#"{ "schema_version": 1, "prefabs": [{ "id": "a", "prefab": "prefabs/one.prefab.json", "overrides": { "scout": { "health": "high" } } }] }"#,
+    )?;
+    write(
+        &root,
+        "prefabs/room.prefab.json",
+        r#"{ "schema_version": 1, "prefabs": [{ "id": "b", "prefab": "prefabs/squad.prefab.json", "overrides": { "a/scout": { "health": 10 } } }] }"#,
+    )?;
+    validate_prefab_typed(&root, "prefabs/room.prefab.json", &registry()?)?;
+    let error = validate_project(&root, None, &registry()?)
+        .err()
+        .ok_or("accepted text as health")?;
+    assert_eq!(error.code, "scene.type_mismatch");
+    assert_eq!(error.file.as_deref(), Some("prefabs/squad.prefab.json"));
+    Ok(())
+}
+
 // macOS refuses such names at the filesystem layer, so this can only run on
 // other unixes. Other files may still carry any name.
 #[cfg(all(unix, not(target_os = "macos")))]

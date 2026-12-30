@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source checks/env.sh
 
-if ! command -v dylint-link >/dev/null || ! cargo dylint --version; then
-    echo "Missing Dylint tools. Run bash checks/bootstrap.sh first." >&2
+if ! command -v dylint-link >/dev/null || [ "$(cargo dylint --version)" != "cargo-dylint 6.7.0" ]; then
+    echo "Missing the pinned Dylint tools. Run bash checks/bootstrap.sh first." >&2
     exit 1
 fi
 

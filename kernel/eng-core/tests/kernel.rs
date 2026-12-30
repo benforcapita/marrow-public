@@ -150,6 +150,7 @@ fn enemy(kind: &mut Kind<Enemy>, seen: &Log<(u64, &'static str, i64)>) {
 // A brick's exported event, written the way a brick writes it: no game would
 // select its brick, so sending it must be loud.
 eng_brick::publish!(LeftOut {});
+eng_brick::publish!(Selected {});
 
 #[test]
 fn expect_exports_accumulates_across_calls() -> Test {
@@ -204,6 +205,68 @@ fn an_entity_sending_an_event_no_selected_brick_exports_is_loud() -> Test {
             .contains("me.send(LeftOut {})")
     );
     assert!(matches!(runtime.step(), Err(error) if error.code == "runtime.failed"));
+    Ok(())
+}
+
+#[test]
+fn a_selected_event_does_not_hide_one_that_no_brick_exports() -> Test {
+    let mut builder = without_bricks();
+    builder.expect_exports([EventType::of::<Selected>()]);
+    builder.entity("enemy", |kind| {
+        kind.at_start(Enemy { health: 1 }).every_tick(|_, me| {
+            me.send(Selected {});
+            me.send(Selected {});
+            if me.tick() == Tick(2) {
+                me.send(LeftOut {});
+            }
+            Ok(())
+        });
+    });
+    let mut runtime = builder.initialize()?;
+    runtime.run(FrameCount(1))?;
+    let error = runtime.step().err().ok_or("the game ran")?;
+    assert_eq!(error.code, "entity.unknown_event");
+    assert!(error.message.contains("LeftOut"), "{error}");
+    Ok(())
+}
+
+/// The first mistake is reported, not one that it led to.
+#[test]
+fn nothing_reacts_after_an_event_that_no_selected_brick_exports() -> Test {
+    let reacted: &'static Mutex<Vec<&str>> = Box::leak(Box::default());
+    let note = move |name| {
+        if let Ok(mut reacted) = reacted.lock() {
+            reacted.push(name);
+        }
+    };
+    let mut builder = without_bricks();
+    builder.entity("enemy", |kind| {
+        kind.at_start(Enemy { health: 1 });
+        kind.at_start(Enemy { health: 2 });
+        kind.on(move |_: &mut Enemy, _: &Roll, me| {
+            note("send");
+            me.send(LeftOut {});
+            Err(SystemError::new("enemy.late", "too late", "None."))
+        });
+        kind.on(move |_: &mut Enemy, _: &Roll, _| {
+            note("second reaction");
+            Ok(())
+        });
+        kind.create_on(move |_: &Roll| {
+            note("create");
+            Enemy { health: 3 }
+        });
+    });
+    let mut runtime = builder.initialize()?;
+    let error = runtime
+        .run_with_input(FrameCount(1), |_, input| input.send(Roll {}))
+        .err()
+        .ok_or("the game ran")?;
+    assert_eq!(error.code, "entity.unknown_event");
+    assert_eq!(error.system.as_deref(), Some("enemy"));
+    assert_eq!(error.tick, Some(Tick(1)));
+    let reacted = reacted.lock().map_err(|error| error.to_string())?;
+    assert_eq!(*reacted, ["send"]);
     Ok(())
 }
 

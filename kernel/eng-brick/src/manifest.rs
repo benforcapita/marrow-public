@@ -131,15 +131,9 @@ pub struct Control {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "effect", rename_all = "lowercase", deny_unknown_fields)]
 enum ControlData {
-    /// Kept only so validation can reject it: a brick holds nothing to read.
-    Read {
-        #[serde(default)]
-        #[expect(dead_code, reason = "The field exists so the rejection is tailored.")]
-        config: Option<String>,
-        #[serde(default)]
-        #[expect(dead_code, reason = "The field exists so the rejection is tailored.")]
-        returns: Option<FieldType>,
-    },
+    /// Kept only so validation can reject it, whatever else it says: a brick
+    /// holds nothing to read.
+    Read,
     Write {
         event: String,
         #[serde(default)]
@@ -184,7 +178,7 @@ struct BrickData {
     capabilities: BTreeMap<String, Capability>,
     /// Kept only so validation can reject it: a brick holds no values.
     #[serde(default)]
-    config: Option<toml::Table>,
+    config: Option<toml::Value>,
     #[serde(default)]
     events: BTreeMap<String, Schema>,
     #[serde(default)]
@@ -216,7 +210,7 @@ impl BrickManifest {
         let mut controls = BTreeMap::new();
         for (name, control) in data.controls {
             match control {
-                ControlData::Read { .. } => {
+                ControlData::Read => {
                     return Err(ManifestError::manifest(
                         file,
                         format!("controls.{name} declares effect 'read'"),
@@ -297,7 +291,7 @@ impl BrickData {
         names.kebab("name", &self.name)?;
         names.kebab_list("provides", &self.provides)?;
         if let Some(config) = &self.config {
-            let what = match config.keys().next() {
+            let what = match config.as_table().and_then(|table| table.keys().next()) {
                 Some(key) => format!("config.{key} declares a setting"),
                 None => "config declares settings".into(),
             };
@@ -428,7 +422,7 @@ pub struct GameBrick {
     pub version: Version,
     /// Kept only so validation can reject it: a brick holds no values.
     #[serde(default)]
-    config: Option<toml::Table>,
+    config: Option<toml::Value>,
     #[serde(default)]
     pub systems: BTreeMap<String, SystemOverride>,
 }

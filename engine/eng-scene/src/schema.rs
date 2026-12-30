@@ -114,6 +114,14 @@ fn entity_branch(kind: &crate::registry::KindSchema, partial: bool, id_pattern: 
     ])
 }
 
+/// One of these schemas, or nothing at all: Draft 2020-12 forbids an empty list.
+fn choice(keyword: &str, schemas: Vec<Value>) -> Value {
+    if schemas.is_empty() {
+        return json!(false);
+    }
+    object([(keyword.into(), Value::Array(schemas))])
+}
+
 fn prefab_instance_schema(any_of: Vec<Value>) -> Value {
     object([
         ("type".into(), json!("object")),
@@ -135,9 +143,10 @@ fn prefab_instance_schema(any_of: Vec<Value>) -> Value {
                     object([
                         ("type".into(), json!("object")),
                         (
-                            "additionalProperties".into(),
-                            object([("anyOf".into(), Value::Array(any_of))]),
+                            "propertyNames".into(),
+                            object([("pattern".into(), json!(EXPANDED_PATTERN))]),
                         ),
+                        ("additionalProperties".into(), choice("anyOf", any_of)),
                     ]),
                 ),
             ]),
@@ -184,10 +193,7 @@ fn document(registry: &TypeRegistry, scene: bool, defs: &Value) -> Result<Value,
         "entities".into(),
         object([
             ("type".into(), json!("array")),
-            (
-                "items".into(),
-                object([("oneOf".into(), Value::Array(branches))]),
-            ),
+            ("items".into(), choice("oneOf", branches)),
         ]),
     ));
     properties.push((

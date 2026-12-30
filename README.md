@@ -58,10 +58,16 @@ bash checks/verify.sh     # run the same checks as CI
 On Linux without a GPU, install the software Vulkan driver first and select it:
 
 ```sh
-sudo apt-get install -y mesa-vulkan-drivers libvulkan1 xvfb libxkbcommon-x11-0
-export VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json)
+sudo apt-get update
+sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+export VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-$(mktemp -d)}  # unset in containers; the driver then prints errors that fail tests
-export RUST_TEST_THREADS=1  # Ubuntu 22.04 only: its driver can crash when tests draw in parallel
+```
+
+Only on Ubuntu 22.04, whose driver can crash when tests draw in parallel:
+
+```sh
+export RUST_TEST_THREADS=1
 ```
 
 The first run builds the lint driver. The stable workspace contains only

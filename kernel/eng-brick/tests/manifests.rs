@@ -315,6 +315,7 @@ fn a_brick_cannot_declare_settings() -> Test {
         "[config.enabled]\ntype = 'bool'\ndefault = false",
         "[config]",
         "config = {}",
+        "config = false",
     ] {
         let error = BrickManifest::parse("brick.toml", &format!("{MINIMAL}{source}"))
             .err()
@@ -331,6 +332,7 @@ fn a_brick_cannot_declare_settings() -> Test {
         "[bricks.test-switch]\nversion = '1.2.3'\n[bricks.test-switch.config]",
         "[bricks.test-switch]\nversion = '1.2.3'\nconfig = { enabled = true }",
         "[bricks.test-switch]\nversion = '1.2.3'\nconfig = {}",
+        "[bricks.test-switch]\nversion = '1.2.3'\nconfig = 'none'",
     ] {
         let error = GameManifest::parse("game.toml", source)
             .err()
@@ -351,6 +353,8 @@ fn a_read_control_is_rejected() -> Test {
         "effect = 'read'\nconfig = 'enabled'\nreturns = 'bool'",
         "effect = 'read'\nconfig = 'enabled'",
         "effect = 'read'",
+        "effect = 'read'\nreturns = 'banana'",
+        "effect = 'read'\nparams = {}\nevent = 'Changed'",
     ] {
         let source = format!("{MINIMAL}[controls.enabled]\n{control}");
         let error = BrickManifest::parse("brick.toml", &source)
@@ -375,7 +379,6 @@ fn event_and_control_fields_use_a_fixed_list_of_types() -> Test {
     for addition in [
         "[events.Changed.fields]\nvalue = 'banana'",
         "[events.Changed.fields]\nvalue = 'Bool'",
-        "[controls.get]\neffect = 'read'\nconfig = 'enabled'\nreturns = 'banana'",
         "[controls.set]\neffect = 'write'\nevent = 'Changed'\nparams = { value = 'banana' }",
     ] {
         let error = BrickManifest::parse("brick.toml", &format!("{MINIMAL}{addition}"))

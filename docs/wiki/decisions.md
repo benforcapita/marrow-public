@@ -191,7 +191,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Title:** Make seeded random numbers a stateless brick
 - **Recorded:** 2026-12-22
 - **Status:** Accepted
-- **Source:** Ben on 2026-12-21: "the random seed should not be in the kernel", and on 2026-12-22 that the seed should keep no state ([trace](traceability.md#11-the-five-part-kernel)).
+- **Source:** Ben on 2026-12-21: "the random seed should not be in the kernel", and on 2026-12-22 that the seed should keep no state ([trace](traceability.md#11-the-five-part-kernel)). The original design is at `a91f8f9`, in `docs/lld/11f-seed-manager.md`.
 - **Decision:** Replace [D008](#d008). The `seed-manager` brick calculates each number from the seed, tick, a label and an index. Remove the seed from the runtime, run report and CLI. The exact calculation is an implementation choice.
 - **Why:** A shared generator needs stored state, and any new brick that draws from it shifts every other brick's numbers.
 - **Impact:** Numbers differ from the D008 sequence; no recordings existed. Repeating a label and index in one tick repeats the number. Supersedes PR 4, closed unmerged, which planned a stored generator under its own number D017. [D033](#d033) removes the early implementation and supersedes the plan to wire it up in step 02; randomness remains outside the kernel.
@@ -790,7 +790,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Title:** Link only what outsiders can open
 - **Recorded:** 2026-12-30
 - **Status:** Implemented
-- **Source:** The scheduled check of the public mirror on 2026-12-30, under the rule for [links](contributing.md#link-for-outsiders).
+- **Source:** A scheduled Devin session that checked the public mirror on 2026-12-30 ([trace](traceability.md#21-render-retro-design)). Ben has not confirmed the rule.
 - **Decision:** Markdown links to this project's repositories go only to `marrow-public`. A merged PR is linked by the commit that carried it there. Issues, CI runs, and PRs or commits that the mirror does not have are named in plain text.
 - **Why:** The documents are copied to `marrow-public`, where 114 links into the private repository returned 404. Rewriting links during the copy would hide the problem from whoever writes them.
 - **Impact:** A PR cannot link itself or its issue in the documents; its commit can be linked once the mirror has it. `checks/consistency.py` rejects other repositories of the owner and links into gitignored folders, and `test_wiki` now checks the links and headings of every Markdown file that is not gitignored, so a new page is checked before it is committed. The mirror starts with a snapshot, so PRs before 21 have no commit there.

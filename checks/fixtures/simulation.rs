@@ -60,6 +60,15 @@ pub fn names_the_failure() {
     #[rustfmt::skip]
     assert!(match Some(2) { Some(value) => value == 2, _ => true });
 }
+// Its variants only share their names with those of a `Result`.
+pub enum Door {
+    Ok(u64),
+    Err(u64),
+}
+pub fn a_door_is_no_result(door: &Door) {
+    assert!(matches!(door, Door::Err(_)));
+    assert!(!matches!(door, Door::Ok(_)));
+}
 // These errors carry nothing that a message could repeat.
 pub fn nothing_to_keep(lock: &std::sync::Mutex<u64>) -> Result<u64, Failure> {
     let value = lock.lock().map_err(|_poison| Failure { code: "x.y" })?;

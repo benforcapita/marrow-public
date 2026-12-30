@@ -17,7 +17,7 @@ The [decision log](decisions.md) records individual choices; the
 
 ## 01 Establish the starting point
 
-The initial commit contained a README and agent instructions, not a Rust engine. Ben's
+The initial commit, `7c4c40c`, contained a README and agent instructions, not a Rust engine. Ben's
 [research and high-level design](../hld/marrow-mvp.md) supplied the goals,
 alternatives and 15-step build order. The shared research link required a
 login, so Ben provided the Markdown export. We kept it intact rather than
@@ -37,9 +37,9 @@ commit. PRs before 21 are older than the public repository, so they have no link
 
 | Merged | Work that entered main | Merge and evidence |
 | --- | --- | --- |
-| 04:34 | PR 1: `e26434c` plan, then `9a73f85` development checks | `5736381` · main CI passed |
-| 08:21 | PR 2: `3dfdfe1` added the ECS adapter design, not the implementation | `f9d4598` · main CI passed |
-| 08:50 | PR 3: `458384b` implemented the runtime, recorded Option B and added the wiki | `9666c1e` · main CI passed |
+| 04:34 | PR 1: `e26434c` plan, then `9a73f85` development checks | `5736381` · CI run 50729060423 passed |
+| 08:21 | PR 2: `3dfdfe1` added the ECS adapter design, not the implementation | `f9d4598` · CI run 50759214609 passed |
+| 08:50 | PR 3: `458384b` implemented the runtime, recorded Option B and added the wiki | `9666c1e` · CI run 50763843101 passed |
 
 Ben authorized the first merge while its checks were running; they passed
 afterward. PRs 2 and 3 had passing checks before merge. A successful merge
@@ -244,9 +244,9 @@ The interleaved test checks the same stream with batched and individual steps.
 
 The baseline suite passed **23 tests**: 7 kernel tests,
 4 CLI tests, 4 Rust documentation examples and 8 Python checks. Formatting,
-Clippy and Dylint ran separately. The PR run
-and merged run
-are separate evidence. No sample game or visual capture existed to test.
+Clippy and Dylint ran separately. The PR run 50762294494 and the merged run
+50763843101 are separate evidence. No sample game or visual capture existed to
+test.
 
 ## 09 Where the evidence stops
 
@@ -300,10 +300,9 @@ the kernel owned a random generator.
 `Entities` in `ecs/adapter/query.rs`. [Section 12](#12-day-three-the-brick-system)
 replaced much of it.
 
-**Evidence:** `bash checks/verify.sh` passed locally and in
-CI. Six scenarios
-passed. Eight deliberate kernel breaks in a throwaway copy were each caught by
-the suite. On an M1 Pro, a tick with 10,000 moving entities, 1,000 creations and
+**Evidence:** `bash checks/verify.sh` passed locally and in CI run 51029963542.
+Six scenarios passed. Eight deliberate kernel breaks in a throwaway copy were
+each caught by the suite. On an M1 Pro, a tick with 10,000 moving entities, 1,000 creations and
 1,000 removals took about 0.33 ms of the 16.7 ms available.
 
 **Limits:**
@@ -325,9 +324,9 @@ the choice is valid before anything runs?
 
 | Merged (UTC) | Work that entered main | Main CI |
 | --- | --- | --- |
-| 04:47 | PR 6: the full [LLD 02](../lld/02-brick-system.md) design | Passed |
-| 05:08 | PR 7: approval recorded, `seed-manager` removed | Passed |
-| 08:15 | PR 8: `eng-brick` reads and checks `brick.toml` and `game.toml` | Passed |
+| 04:47 | PR 6: the full [LLD 02](../lld/02-brick-system.md) design | CI run 51250077278 passed |
+| 05:08 | PR 7: approval recorded, `seed-manager` removed | CI run 51253388962 passed |
+| 08:15 | PR 8: `eng-brick` reads and checks `brick.toml` and `game.toml` | CI run 51284385992 passed |
 
 | Choice | Alternatives considered | Decision |
 | --- | --- | --- |
@@ -684,5 +683,25 @@ step 12 needs for its golden images. The lint for vague assertions also rejects
 picture are laid out before they are dropped, which costs little, and the effect
 of `capture` in the schema stays `advance_ticks`, because its description now says
 that it writes files.
+
+**Review comments on earlier steps (2026-12-30):** 35 were still open on GitHub, on
+PRs 15 to 60. Most had been fixed without being closed. These were not, and are
+now, each with a test where one can be written:
+
+- An entity that sent an event of a brick the game left out stopped the game only after other reactions had run. The first mistake is now the one reported.
+- The JSON Schema of scenes took override names that the loader refuses, and was not valid for a game without kinds of entity.
+- A read control or a `config` of any type now gets the hint that says what to do.
+- `checks/consistency.py` took a redirection for a part of the word before it.
+- `checks/mutants.sh` skipped edits that were not committed, and `checks/bootstrap.sh` accepted any version of Dylint on `PATH`.
+
+One is left for Ben, because its fix adds to the kernel's host API: issue 65, in
+the [open decisions](../README.md#decisions-for-ben).
+
+**Links for outsiders (2026-12-30):** a scheduled Devin session checked the public
+mirror from a fresh clone, as a newcomer would, and opened PR 63. Ben asked to
+merge the open PRs that day; he has not confirmed the rule itself
+([D078](decisions.md#d078)). The PR had also removed commit hashes and CI run
+numbers together with their links. The review of it found that, and they are back
+as plain text.
 
 **Next:** the design of step 08.

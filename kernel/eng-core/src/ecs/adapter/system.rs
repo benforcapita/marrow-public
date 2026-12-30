@@ -33,18 +33,14 @@ pub(crate) struct Exports(pub(crate) std::collections::BTreeSet<EventType>);
 
 /// Sending an exported event whose brick the game did not select. `None` when
 /// the event is a game's own, when no export list exists, or when it is listed.
-fn unknown_export<T: Event>(
+pub(crate) fn unknown_export(
     world: &World,
+    event: EventType,
     at: &'static std::panic::Location<'static>,
     code: &'static str,
     tick: Tick,
 ) -> Option<RuntimeError> {
-    if !T::EXPORTED {
-        return None;
-    }
-    let exports = world.get_resource::<Exports>()?;
-    let event = EventType::of::<T>();
-    if exports.0.contains(&event) {
+    if !event.exported() || world.get_resource::<Exports>()?.0.contains(&event) {
         return None;
     }
     let message = format!(
@@ -83,21 +79,10 @@ pub(crate) fn channel<T: Send + Sync + 'static>(world: &mut World) {
         .push(deliver::<T>);
 }
 
-/// Sends what entities announced, after everything the bricks sent. An event of
-/// a brick the game left out is an error, not a delivery.
-pub(crate) fn announce<T: Event>(
-    world: &mut World,
-    events: &mut Vec<Stamped<T>>,
-) -> Result<(), RuntimeError> {
+/// Sends what entities announced, after everything the bricks sent.
+pub(crate) fn announce<T: Event>(world: &mut World, events: &mut Vec<Stamped<T>>) {
     channel::<T>(world);
-    if let Some((_, at)) = events.first()
-        && let Some(error) =
-            unknown_export::<T>(world, at, "entity.unknown_event", world.resource::<Now>().0)
-    {
-        return Err(error);
-    }
     world.resource_mut::<Sent<T>>().0.append(events);
-    Ok(())
 }
 
 pub(super) fn send_input<T: Event>(
@@ -105,8 +90,9 @@ pub(super) fn send_input<T: Event>(
     event: T,
     at: &'static std::panic::Location<'static>,
 ) {
-    if let Some(error) = unknown_export::<T>(
+    if let Some(error) = unknown_export(
         world,
+        EventType::of::<T>(),
         at,
         "input.unknown_event",
         Tick(world.resource::<Now>().0.0 + 1),

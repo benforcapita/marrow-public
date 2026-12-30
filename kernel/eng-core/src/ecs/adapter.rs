@@ -211,12 +211,22 @@ impl Runner {
     fn step_entities(&mut self, tick: Tick) -> Result<(), RuntimeError> {
         for kind in &self.kinds {
             kind.react(&mut self.world, tick, &mut self.out)
-                .map_err(|cause| RuntimeError::from_entity(kind.name(), tick, cause))?;
+                .map_err(|cause| {
+                    let failed = RuntimeError::from_entity(kind.name(), tick, cause);
+                    match self.out.refused.take() {
+                        Some(refused) => RuntimeError {
+                            system: failed.system,
+                            ..refused
+                        },
+                        None => failed,
+                    }
+                })?;
         }
         for kind in &mut self.kinds {
             kind.renew(&mut self.world);
         }
-        self.out.post(&mut self.world)
+        self.out.post(&mut self.world);
+        Ok(())
     }
 
     pub fn draw(&mut self) -> Result<(), RuntimeError> {

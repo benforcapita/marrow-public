@@ -221,7 +221,11 @@ Every `FieldSpec` carries:
     are enforced post-expansion by `eng-scene`.
   - `prefabs[].overrides` maps accept partial field objects matching `anyOf` of
     `#/$defs/<kind>_override` (since a child entity's concrete kind is only
-    known after expanding the referenced `.prefab.json`).
+    known after expanding the referenced `.prefab.json`). Their names match the
+    pattern of an expanded ID, so `self` is refused as the loader refuses it.
+  - Without any registered kind, `entities[]` items and `overrides` values are
+    `false`, because Draft 2020-12 forbids an empty `oneOf` or `anyOf`. Only an
+    empty list or map then passes.
   - `entity` fields carry `type: "string"` (or `["string", "null"]` when
     `optional`) with the **entity-reference grammar** regex
     `^(self|/?[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*)*)$` (matching `"self"`,

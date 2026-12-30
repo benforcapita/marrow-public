@@ -70,5 +70,6 @@ For timing questions, prefer responsiveness over throughput when they conflict (
 | Needed by | Decision | Current recommendation, not approval |
 | --- | --- | --- |
 | After work on bricks starts | Default bricks and their order | Deliberately left open until then. Each brick needs a recommended phase ([D020](wiki/decisions.md#d020)). |
+| Any time | Issue 65: a scene starts even when the game registers its kind of entity under another name | Give `StartupContext::spawn_prepared`, which only hosts can call, the kind's name, and return `startup.kind_mismatch`. This adds to the kernel's host API. |
 | 11 | Collision implementation | Lightweight AABB and capsule tests first; defer Rapier. |
 | 14 | Shared brick library | Git repository rather than a local folder or registry. |

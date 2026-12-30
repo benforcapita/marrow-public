@@ -29,7 +29,7 @@ date in the source when known. Use an actual source, not an inferred approval.
 - **Title:** Short, searchable name
 - **Recorded:** YYYY-MM-DD
 - **Status:** Accepted
-- **Source:** Who decided, with a link to the relevant design, rule or code
+- **Source:** Who decided, with a link to the relevant design, rule, code or merged PR
 - **Decision:** What changes and which part of the engine it affects
 - **Why:** Problem, alternatives and reason for the choice
 - **Impact:** Trade-off, affected contracts and how to verify the result
@@ -48,7 +48,7 @@ an illustrative signature into a requirement.
 
 These documents are copied to the public `marrow-public`, whose readers cannot
 open this repository ([D078](decisions.md#d078)). Name a PR, issue, commit or
-CI run in plain text, such as "PR 62". To link a merged PR, use its commit in
+CI run in plain text, with its number or short hash, such as "PR 62". To link a merged PR, use its commit in
 `marrow-public`: the one whose message says `Synced from` with the PR's number.
 Never link a gitignored path such as `.process/`.
 

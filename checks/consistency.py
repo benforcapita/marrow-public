@@ -8,6 +8,7 @@ Every rule here comes from mistakes that reviews kept finding
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -414,16 +415,24 @@ def scan(text):
 
 
 def commands(text):
-    """The words of each command, those inside $(...) or `...` included."""
+    """The words of each command, those inside $(...) or `...` included, and
+    without redirections, which the command never sees."""
     chars, inner = scan(text)
-    words, start = [], 0
+    words, start, operator, to_file = [], 0, None, False
     for index, ch, quote in [*chars, (len(text), ";", None)]:
-        if quote is None and (ch.isspace() or ch in "|;&()" or text.startswith("<<<", index)):
-            words += [text[start:index]] if index > start else []
-            start = index + 1
-            if words and not ch.isspace():
-                yield words
-                words = []
+        if quote is None and (ch.isspace() or ch in "|;&()<>"):
+            word, start = text[start:index], index + 1
+            if word:
+                # The 2 of 2>log belongs to the redirection too.
+                words += [] if to_file or ch in "<>" and word.isdigit() else [word]
+                to_file = False
+            # &>log sends all output to a file; it does not end the command.
+            if ch in "<>" or text.startswith("&>", index):
+                operator, to_file = index, True
+            elif not ch.isspace() and not (ch in "&|" and operator == index - 1):
+                if words:
+                    yield words
+                words, to_file = [], False
     for part in inner:
         yield from commands(part)
 
@@ -535,36 +544,59 @@ def unmutated_crates(root):
                 yield f"checks/mutants.sh: add -p {name}"
 
 
+def git(root, *arguments, given=None, fine=(0,)):
+    """What git prints. When it refuses the folder, its own message says why."""
+    done = subprocess.run(["git", "-C", str(root), *arguments], input=given, capture_output=True, text=True)
+    if done.returncode not in fine:
+        raise SystemExit(f"consistency: git cannot read {root}: {done.stderr.strip()}")
+    return [name for name in done.stdout.split("\0") if name]
+
+
 def markdown_files(root):
-    """Every page that git does not ignore, whichever .gitignore says so. In a
-    downloaded archive, which has no git, only the .gitignore at the root counts."""
-    if not (root / ".git").exists():
-        hidden = ignored_names(root)
-        return [path for path in sorted(root.rglob("*.md")) if not hidden & set(path.relative_to(root).parts)]
-    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.md"],
-                            check=True, capture_output=True, text=True).stdout
-    return [path for name in sorted(set(listed.split("\0")) - {""}) if (path := root / name).is_file()]
+    """Every page that git does not ignore, whichever .gitignore says so."""
+    if (root / ".git").exists():
+        names = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.md")
+    else:
+        names = [str(path.relative_to(root)) for path in root.rglob("*.md")]
+        names = set(names) - ignored(root, names)
+    return [path for name in sorted(set(names)) if (path := root / name).is_file()]
 
 
-def ignored_names(root):
+def ignored(root, names):
+    """Those that git ignores. In a downloaded archive, which has no git, only
+    the .gitignore at the root counts."""
+    if (root / ".git").exists():
+        return set(git(root, "check-ignore", "-z", "--stdin", given="\0".join(names), fine=(0, 1)))
     listed = root / ".gitignore"
-    lines = listed.read_text().split() if listed.is_file() else []
-    return {line.strip("/").rpartition("/")[2] for line in lines if not line.startswith("#")}
+    lines = listed.read_text().splitlines() if listed.is_file() else []
+    hidden = {line.strip().strip("/").rpartition("/")[2] for line in lines if line.strip() and not line.startswith("#")}
+    return {name for name in names if hidden & set(name.split("/"))}
+
+
+def without_code(text):
+    """A page without its code blocks, whose links nobody can click. The lines
+    keep their numbers."""
+    return re.sub(r"```.*?```", lambda block: "\n" * block[0].count("\n"), text, flags=re.S)
 
 
 def private_links(root):
     """The documents are published, and outsiders can open only the public copy."""
-    hidden = ignored_names(root)
+    local = []
     for path in markdown_files(root):
-        for number, line in enumerate(path.read_text().splitlines(), 1):
+        for number, line in enumerate(without_code(path.read_text()).splitlines(), 1):
             where = f"{path.relative_to(root)}:{number}"
             for repo in OWN_REPO.findall(line):
                 if repo.lower().removesuffix(".git").rstrip(".") != PUBLIC_REPO:
                     yield (f"{where}: outsiders cannot open {repo}; link the {PUBLIC_REPO} commit that says "
                            "'Synced from' with the PR's number, or keep the text without a link")
             for target in LINK_TARGET.findall(line):
-                if "://" not in target and hidden & set(target.partition("#")[0].split("/")):
-                    yield f"{where}: {target} is gitignored, so a fresh clone does not have it; name it in plain text"
+                name = os.path.normpath(path.relative_to(root).parent / target.partition("#")[0])
+                if "://" not in target and not name.startswith(("..", "/")):
+                    local.append((where, target, name))
+    hidden = ignored(root, [name for _, _, name in local])
+    for where, target, name in local:
+        if name in hidden:
+            yield f"{where}: {target} is gitignored, so a fresh clone does not have it; name it in plain text"
 
 
 RULES = (undocumented_codes, undocumented_settings, undocumented_commands, missing_plan_files,

@@ -17,7 +17,14 @@ if ! command -v cargo-mutants >/dev/null; then
 fi
 
 base=$(git merge-base HEAD "${1:-origin/main}")
-if [ "$base" = "$(git rev-parse HEAD)" ]; then
+untracked=$(git ls-files --others --exclude-standard -- 'kernel/*.rs' 'engine/*.rs' 'tools/*.rs' 'bricks/*.rs')
+if [ -n "$untracked" ]; then
+    echo "git diff does not show these new files. Run git add -N on them first:" >&2
+    echo "$untracked" >&2
+    exit 1
+fi
+# Edits that are not committed yet count too.
+if git diff --quiet "$base"; then
     echo "No changes against ${1:-origin/main}; nothing to mutate."
     exit 0
 fi

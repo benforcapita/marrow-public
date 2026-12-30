@@ -93,7 +93,7 @@ before the game starts. Requests name its items by ID.
 
 ```rust
 let mut library = eng_assets::Library::new();
-library.image("tiles", Image { width: 128, height: 128, rgba });
+library.image("tiles", Image { width: 128, height: 128, rgba });   // and "hero", "crate" and "small"
 library.sprite("hero/run", Sprite { image: "hero".into(), x: 0, y: 0, width: 16, height: 24, frames: 6, pivot_x: 8, pivot_y: 24, units_per_pixel: 0.0625 });
 library.map("level1", Map { image: "tiles".into(), tile: 16, columns: 200, rows: 12, cells, units_per_pixel: 0.0625 });
 library.mesh("crate", Mesh { image: Some("crate".into()), vertices, indices });

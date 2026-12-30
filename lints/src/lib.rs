@@ -260,6 +260,12 @@ fn calls(cx: &LateContext<'_>, expr: &Expr<'_>, home: &str, method: &str) -> boo
             })
 }
 
+/// Whether this is a `Result`, and not a type whose variants have the same names.
+fn is_result(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
+    matches!(cx.typeck_results().expr_ty(expr).peel_refs().kind(),
+        ty::Adt(adt, _) if canonical_path(cx, adt.did()) == "core::result::Result")
+}
+
 /// Whether the expression is true for every error: `is_err()`,
 /// `err().is_some()`, `ok().is_none()` or `matches!(.., Err(_))`.
 fn accepts_any_error(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
@@ -272,7 +278,7 @@ fn accepts_any_error(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
                     && calls(cx, receiver, "core::result::", "ok")
         }
         // The first arm that is not for `Ok` decides, wherever it stands.
-        ExprKind::Match(_, arms, _) => {
+        ExprKind::Match(matched, arms, _) if is_result(cx, matched) => {
             let oks = arms
                 .iter()
                 .take_while(|arm| variant_fields(arm.pat, "Ok").is_some())
@@ -305,7 +311,7 @@ fn accepts_any_success(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
                 || calls(cx, expr, "core::option::", "is_none")
                     && calls(cx, receiver, "core::result::", "err")
         }
-        ExprKind::Match(_, [first, rest], _) => {
+        ExprKind::Match(matched, [first, rest], _) if is_result(cx, matched) => {
             first.guard.is_none()
                 && (is_any(first.pat, "Ok")
                     && is_bool(first.body, true)

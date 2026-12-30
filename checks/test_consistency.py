@@ -380,6 +380,10 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
             ('if ! /bin/ls "$dir"/*.json; then', False),
             ("echo 'Use `ls dir` here'", True),
             ("echo 'First; ls dir'", True),
+            ("ls >list", True),
+            ('grep <list -x "$name"', False),
+            ('grep &>log "$name" list', False),
+            ('grep -xF "$name" <<<"$names"', True),
             ("for name in `cat names`; do", False),
             ("for name in a b; do echo `date`; done", True),
             ('if ! compgen -G "/usr/share/*.json" >/dev/null; then', True),
@@ -403,6 +407,12 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
                                  ("cargo mutants -p eng-core\necho cargo mutants -p eng-gpu\n", missing),
                                  ("cargo mutants -p eng-core -- --locked -p eng-gpu\n", missing),
                                  ("cargo mutants -p eng-core && echo -p eng-gpu\n", missing),
+                                 ("cargo mutants -p eng-core > -p eng-gpu\n", missing),
+                                 ("cargo mutants -p eng-core -p eng-gpu>log\n", []),
+                                 ("cargo mutants -p eng-core 2>&1 -p eng-gpu 2>>log | tee log\n", []),
+                                 ("cargo mutants -p eng-core &>log -p eng-gpu\n", []),
+                                 ("cargo mutants -p eng-core & echo -p eng-gpu\n", missing),
+                                 ("cargo mutants -p eng-core \">\" -p eng-gpu\n", []),
                                  ("echo \\\\\ncargo mutants -p eng-core -p eng-gpu\n", []),
                                  ("cargo mutants --in-diff \"$diff\" \\\n    -p eng-core \\\n    -p eng-gpu\n", [])):
             with self.subTest(script=script):
@@ -411,14 +421,23 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
 
     def test_the_pages_of_a_downloaded_archive_are_read(self):
         self.write("docs/a.md", "# A\n")
-        self.write(".gitignore", "/.process\n")
+        self.write(".gitignore", "# generated docs\n/.process\n")
         self.write(".process/PROCESS.md", "# Generated\n")
         with mock.patch("subprocess.run", side_effect=FileNotFoundError("git")):
             self.assertEqual(consistency.markdown_files(self.root), [self.root / "docs/a.md"])
 
+    def test_a_checkout_that_git_refuses_says_why(self):
+        self.write(".git", "gitdir: nowhere\n")
+        refusal = subprocess.run(["git", "-C", str(self.root), "rev-parse"], capture_output=True, text=True).stderr.strip()
+        self.assertTrue(refusal)
+        with self.assertRaises(SystemExit) as stopped:
+            consistency.markdown_files(self.root)
+        self.assertEqual(str(stopped.exception), f"consistency: git cannot read {self.root}: {refusal}")
+
     def test_links_work_for_outsiders(self):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        self.write(".gitignore", "/target/\n/lints/target/\n/.process\n")
+        self.write(".gitignore", "# generated docs\n/target/\n/lints/target/\n/.process\n")
+        self.write(".superpowers/sdd/.gitignore", "*\n")
         private = "https://github.com/benforcapita/marrow-engine"
         for text, accepted in (
             (f"[PR 1]({private}/pull/1)", False),
@@ -431,6 +450,10 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
             ("[process](../.process/PROCESS.md)", False),
             ("[process]: ../.process/PROCESS.md", False),
             ('<a href="../target/graph.html">graph</a>', False),
+            ("[brief](../.superpowers/sdd/brief.md)", False),
+            (f"```md\n[PR 1]({private}/pull/1) [process](../.process/PROCESS.md)\n```", True),
+            ("[page](../docs/b.md)", True),
+            ("[outside](../../target/a.md)", True),
             ("[PR 1](https://github.com/benforcapita/marrow-public/commit/abc)", True),
             ("See https://github.com/benforcapita/marrow-public.", True),
             ("[plugin](https://github.com/obra/superpowers)", True),
@@ -447,7 +470,6 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
         self.write("docs/a.md")
         self.write(".process/plugin/README.md", f"[PR 1]({private}/pull/1)")
         # A tool's folder can ignore itself.
-        self.write(".superpowers/sdd/.gitignore", "*\n")
         self.write(".superpowers/sdd/brief.md", f"[PR 1]({private}/pull/1)")
         self.assertEqual(self.check(consistency.private_links), [])
 

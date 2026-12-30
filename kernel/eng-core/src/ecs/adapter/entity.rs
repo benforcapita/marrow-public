@@ -5,7 +5,7 @@ use bevy_ecs::component::{Component, Mutable, StorageType};
 use bevy_ecs::entity::Entity as BevyEntity;
 use bevy_ecs::prelude::{Mut, World};
 
-use super::system::{Arrived, announce, channel};
+use super::system::{Arrived, announce, channel, unknown_export};
 use crate::events::Stamped;
 use crate::{Event, EventType, RuntimeError, SystemError, Tick};
 
@@ -99,11 +99,17 @@ impl Me<'_> {
 
 /// What entities sent during their step.
 #[derive(Default)]
-pub(crate) struct Outbox(BTreeMap<TypeId, Box<dyn Queue>>);
+pub(crate) struct Outbox {
+    queues: BTreeMap<TypeId, Box<dyn Queue>>,
+    /// What the entity that acts now sent of a brick's events.
+    unchecked: Vec<(EventType, &'static std::panic::Location<'static>)>,
+    /// The event that stopped the step, because the game left out its brick.
+    pub(super) refused: Option<RuntimeError>,
+}
 
 trait Queue: Send + Sync {
     fn events(&mut self) -> &mut dyn Any;
-    fn post(&mut self, world: &mut World) -> Result<(), RuntimeError>;
+    fn post(&mut self, world: &mut World);
 }
 
 impl<E: Event> Queue for Vec<Stamped<E>> {
@@ -111,15 +117,20 @@ impl<E: Event> Queue for Vec<Stamped<E>> {
         self
     }
 
-    fn post(&mut self, world: &mut World) -> Result<(), RuntimeError> {
-        announce(world, self)
+    fn post(&mut self, world: &mut World) {
+        announce(world, self);
     }
 }
 
 impl Outbox {
     fn push<E: Event>(&mut self, event: E, at: &'static std::panic::Location<'static>) {
+        let sent = EventType::of::<E>();
+        // One of a row is enough.
+        if E::EXPORTED && self.unchecked.last().is_none_or(|(last, _)| *last != sent) {
+            self.unchecked.push((sent, at));
+        }
         let queue = self
-            .0
+            .queues
             .entry(TypeId::of::<E>())
             .or_insert_with(|| Box::new(Vec::<Stamped<E>>::new()));
         let Some(events) = queue.events().downcast_mut::<Vec<Stamped<E>>>() else {
@@ -128,8 +139,23 @@ impl Outbox {
         events.push((event, at));
     }
 
-    pub fn post(&mut self, world: &mut World) -> Result<(), RuntimeError> {
-        self.0.values_mut().try_for_each(|queue| queue.post(world))
+    /// Stops the step at the first event of a brick that the game left out.
+    fn check(&mut self, world: &World, tick: Tick) -> Result<(), SystemError> {
+        let mut sent = self.unchecked.drain(..);
+        self.refused = sent
+            .find_map(|(event, at)| unknown_export(world, event, at, "entity.unknown_event", tick));
+        match self
+            .refused
+            .as_ref()
+            .and_then(|error| error.cause.as_deref())
+        {
+            Some(cause) => Err(cause.clone()),
+            None => Ok(()),
+        }
+    }
+
+    pub fn post(&mut self, world: &mut World) {
+        self.queues.values_mut().for_each(|queue| queue.post(world));
     }
 }
 
@@ -387,7 +413,7 @@ fn with_body<V: Send + Sync + 'static>(
         return Ok(());
     }
     let id = Entity(id);
-    act(
+    let acted = act(
         values,
         &mut Me {
             id,
@@ -395,7 +421,9 @@ fn with_body<V: Send + Sync + 'static>(
             leaving,
             out,
         },
-    )
+    );
+    out.check(world, tick)?;
+    acted
 }
 
 /// A kind with its values hidden, so the runtime can hold every kind.

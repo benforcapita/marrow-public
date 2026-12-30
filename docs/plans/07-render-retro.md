@@ -99,7 +99,7 @@
 
 ### Task 6: maps and text
 
-**Files:** `bricks/render-retro/src/flat.rs`, `bricks/render-retro/src/text.rs`, `bricks/render-retro/tests/flat.rs`
+**Files:** `bricks/render-retro/src/flat.rs`, `bricks/render-retro/src/text.rs`, `bricks/render-retro/tests/maps_and_text.rs`
 
 - [x] **Step 1: Write the failing tests.** A 3x2 map with an empty cell lands by its top-left corner. A 700x400 map has no gap at four view positions, and only its tiles in view are visited. A map is under a sprite of the same layer and over one of a lower layer. Text: exact pixels for `Hi`, a new line, `?` for `é`, a color, text over every sprite, and text cut by the right edge.
 - [x] **Step 2: Implement.** Draw only the tiles in view, as quads of the same pass. (Changed while building: stored 32x32 chunks would add a second path for the same picture.)
@@ -122,7 +122,7 @@
 
 - [x] **Step 1: Write the failing scenarios.** `flat` is 320x180: a map, a walking hero with `Focus`, two crates that overlap it, and a line of text. Expected pixels at chosen places at ticks 2, 60 and 120. Two runs are identical. Entities end the same with and without drawing, and after a lost device, whose picture also matches. The capture test has `decode_png.py` decode a frame with `zlib` and compare it with the picture.
 - [x] **Step 2: Implement** `capture --game flat --frames N,N --out DIR` in the suite.
-- [ ] **Step 3:** `bash checks/verify.sh`. Time 1,000 sprites and record it with build time, dependencies and binary size. Look at the three PNGs, attach them and open the PR. **Stop for Ben.**
+- [x] **Step 3:** `bash checks/verify.sh`. Time 1,000 sprites and record it with build time, dependencies and binary size. Look at the three PNGs, attach them and open the PR. **Stop for Ben.**
 
 ---
 
@@ -151,7 +151,7 @@
 **Files:** `testing-suite/scenarios/src/deep.rs`, `testing-suite/scenarios/src/retro.rs`, `testing-suite/scenarios/tests/retro.rs`
 
 - [x] **Step 1: Write the failing scenario.** `deep` is 320x240: a floor mesh with a repeating image, a map as the wall behind it, three crates, a light, fog, a sprite hero with `Focus`, a camera that turns, and text. Repeat the checks of Task 8.
-- [ ] **Step 2:** `bash checks/verify.sh`, attach the PNGs, open the PR. **Stop for Ben.**
+- [x] **Step 2:** `bash checks/verify.sh`, attach the PNGs, open the PR. **Stop for Ben.**
 
 ---
 

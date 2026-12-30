@@ -158,9 +158,10 @@ supplies; [LLD 07](07-render-retro.md#what-is-added) designs content keys.
 
 Device loss: `eng-gpu` detects it, recreates the device and clears stored
 pipelines, textures and buffers so the renderer's creation closures rebuild
-them lazily on their next use. Up to two recoveries without 60 clean frames in between recover silently;
-a third loss within that window returns `platform.device_lost` so a persistently
-failing shader or GPU does not reset silently forever ([D066](../wiki/decisions.md#d066)).
+them lazily on their next use. Up to two recoveries without 60 clean frames in
+between recover silently; a third loss within that window returns
+`platform.device_lost` so a persistently failing shader or GPU does not reset
+silently forever ([D066](../wiki/decisions.md#d066)).
 Renderer code never branches on device health. Readback completion:
 `eng-gpu` maps the buffer asynchronously, polls the device and hands CPU bytes
 to the caller; tests use a synchronous helper.

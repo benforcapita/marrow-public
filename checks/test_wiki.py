@@ -32,7 +32,7 @@ class Wiki(unittest.TestCase):
         pages = consistency.markdown_files(Path())
         self.assertIn(Path("checks/vision_cases/render-retro-first-draft.md"), pages)
         for page in pages:
-            text = re.sub(r"```.*?```", "", page.read_text(), flags=re.S)
+            text = consistency.without_code(page.read_text())
             for link in re.findall(r"\]\(([^)]+)\)", text):
                 if link.startswith(("http:", "https:", "mailto:")):
                     continue

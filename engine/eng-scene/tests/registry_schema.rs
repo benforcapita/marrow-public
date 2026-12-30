@@ -526,6 +526,36 @@ fn schema_patterns_reject_self_segments_exactly_like_the_loader() -> Test {
 }
 
 #[test]
+fn override_names_have_the_pattern_of_expanded_ids() -> Test {
+    let mut registry = TypeRegistry::new();
+    register_fighter(&mut registry, None)?;
+    let schema = registry.to_json_schema()?;
+    for document in ["scene", "prefab"] {
+        let properties = &schema[document]["properties"];
+        let scene = &schema["scene"]["properties"]["entities"]["items"]["oneOf"][0];
+        assert_eq!(
+            properties["prefabs"]["items"]["properties"]["overrides"]["propertyNames"]["pattern"],
+            scene["properties"]["id"]["pattern"],
+            "{document}: an override names an entity like an expanded ID"
+        );
+    }
+    Ok(())
+}
+
+/// Draft 2020-12 forbids an empty `oneOf` or `anyOf`.
+#[test]
+fn without_kinds_the_schema_takes_no_entity_and_no_override() -> Test {
+    let schema = TypeRegistry::new().to_json_schema()?;
+    for document in ["scene", "prefab"] {
+        let properties = &schema[document]["properties"];
+        assert_eq!(properties["entities"]["items"], false, "{document}");
+        let overrides = &properties["prefabs"]["items"]["properties"]["overrides"];
+        assert_eq!(overrides["additionalProperties"], false, "{document}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_registered_kind_constructs_and_inspects_its_values() -> Test {
     let mut registry = TypeRegistry::new();
     register_fighter(&mut registry, None)?;
