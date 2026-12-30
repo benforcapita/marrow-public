@@ -1,15 +1,15 @@
 # LLD 07: `render-retro`
 
-**Draft for Ben's review.** Ben settled the two questions that shape it on 2026-12-29 ([D068](../wiki/decisions.md#d068)). No plan and no code yet. Needs
-[02](02-brick-system.md), [03](03-control-api.md), [05](05-scenes.md) and
-[06](06-platform.md). Follows [D004](../wiki/decisions.md#d004),
-[D036](../wiki/decisions.md#d036), [D042](../wiki/decisions.md#d042),
-[D051](../wiki/decisions.md#d051), [D055](../wiki/decisions.md#d055),
-[D064](../wiki/decisions.md#d064) and [D065](../wiki/decisions.md#d065).
+**Draft for Ben's review.** Ben settled the two questions that shape it on 2026-12-29 ([D068](../../docs/wiki/decisions.md#d068)). No plan and no code yet. Needs
+[02](../../docs/lld/02-brick-system.md), [03](../../docs/lld/03-control-api.md), [05](../../docs/lld/05-scenes.md) and
+[06](../../docs/lld/06-platform.md). Follows [D004](../../docs/wiki/decisions.md#d004),
+[D036](../../docs/wiki/decisions.md#d036), [D042](../../docs/wiki/decisions.md#d042),
+[D051](../../docs/wiki/decisions.md#d051), [D055](../../docs/wiki/decisions.md#d055),
+[D064](../../docs/wiki/decisions.md#d064) and [D065](../../docs/wiki/decisions.md#d065).
 
 | Part | State |
 | --- | --- |
-| [Approaches](#approaches) | Settled: option A for both ([D068](../wiki/decisions.md#d068)) |
+| [Approaches](#approaches) | Settled: option A for both ([D068](../../docs/wiki/decisions.md#d068)) |
 | [Content library](#content-library) | Draft |
 | [Events](#events) | Draft |
 | [One frame](#one-frame) | Draft |
@@ -30,9 +30,9 @@ and simple low-poly 3D.
 window and in a capture, and events small enough for an agent to write by hand.
 
 **Not in this step:** image and glTF files, hot reload and packing
-([step 10](10-assets.md)), HUD layout and debug lines
-([step 11](11-gameplay.md)), golden-image comparison ([step 12](12-testing.md)),
-running a project's own bricks from `eng` ([step 15](15-build-export.md)),
+([step 10](../../docs/lld/10-assets.md)), HUD layout and debug lines
+([step 11](../../docs/lld/11-gameplay.md)), golden-image comparison ([step 12](../../docs/lld/12-testing.md)),
+running a project's own bricks from `eng` ([step 15](../../docs/lld/15-build-export.md)),
 skeletal animation, sprite rotation, shadow maps, post-processing and voxels.
 
 **It fails if** a game must name `wgpu`, the brick remembers something between
@@ -42,12 +42,12 @@ ticks, or a capture differs from what the window shows.
 
 ### Q1. How images, tilemaps and meshes reach the renderer: option A
 
-An event holds only single values ([D048](../wiki/decisions.md#d048)) and a
-brick holds nothing ([D042](../wiki/decisions.md#d042)).
+An event holds only single values ([D048](../../docs/wiki/decisions.md#d048)) and a
+brick holds nothing ([D042](../../docs/wiki/decisions.md#d042)).
 
 | Option | Trade-off |
 | --- | --- |
-| **A. A read-only content library (chosen)** | The host builds the library before `link()` and passes a fixed `Copy` handle to the constructor, as [D064](../wiki/decisions.md#d064) does for the GPU. Events name content by ID. The renderer gains a second handle. |
+| **A. A read-only content library (chosen)** | The host builds the library before `link()` and passes a fixed `Copy` handle to the constructor, as [D064](../../docs/wiki/decisions.md#d064) does for the GPU. Events name content by ID. The renderer gains a second handle. |
 | **B. Everything through events** | No new handle. A 320x180 screen of 16-pixel tiles needs about 240 events each tick, and a mesh needs far more. |
 
 The library is not memory: it never changes while the game runs. A tile that
@@ -149,7 +149,7 @@ would be one tick late. Smoothing and dead zones belong to entities.
 - The systems are `first-ask` (`startup`), `ask` (`prepare`) and `present` (`draw`). The first two send `Refresh`.
 - An answer is drawn one tick after the entity gave it, which is about 17 ms.
 - **The first picture is at tick 2.** Tick 0 asks, tick 1 answers. Measured with the step 06 fixture: without the startup ask, it is tick 3.
-- Drawing the same tick again gives the same picture ([D051](../wiki/decisions.md#d051)).
+- Drawing the same tick again gives the same picture ([D051](../../docs/wiki/decisions.md#d051)).
 - A tick with no view has no picture. The window turns black instead of keeping an old picture.
 
 One system reads all the drawing events, because one frame is one scope. The
@@ -159,7 +159,7 @@ twelve readers and a `Tick`).
 ### Swapping the renderer
 
 The capability `renderer` lists these events. A brick may not share event types
-with another ([D044](../wiki/decisions.md#d044)), so a second renderer publishes
+with another ([D044](../../docs/wiki/decisions.md#d044)), so a second renderer publishes
 its own events with the same names and fields. A game writes
 `use render_retro as renderer;` once and changes that line to swap.
 
@@ -196,7 +196,7 @@ Chunks outside the view are skipped.
 
 - **`Frame::picture(width, height)`** returns the color and depth views of one picture target (`Rgba8Unorm`, `Depth32Float`). `eng-gpu` replaces it when the size changes. Each frame starts with no picture, so an old one can never be read.
 - **`Frame::texture(key, create)` and `Frame::buffer(key, create)`** work like the existing `Frame::pipeline`. Keys name the content, for example `image/tiles`. Device loss clears them, and the next use uploads again from the library.
-- **No eviction.** The library is fixed, so the store cannot outgrow it. This settles the question that [LLD 06](06-platform.md#the-runtime-mediated-gpu-handoff) left open. Step 10 revisits it for hot reload.
+- **No eviction.** The library is fixed, so the store cannot outgrow it. This settles the question that [LLD 06](../../docs/lld/06-platform.md#the-runtime-mediated-gpu-handoff) left open. Step 10 revisits it for hot reload.
 - **`Session::picture()`** returns the width, height and RGBA bytes of the last picture, in a window or offscreen. `Session::readback()` keeps returning the offscreen target.
 
 ## Window scaling
@@ -211,7 +211,7 @@ for the window. Tests can then check every window size without a display.
 
 ## Capture
 
-`capture` follows [LLD 03](03-control-api.md): one handler for the CLI, JSON-RPC
+`capture` follows [LLD 03](../../docs/lld/03-control-api.md): one handler for the CLI, JSON-RPC
 and MCP.
 
 ```text
@@ -236,7 +236,7 @@ If the device is lost, `capture` draws that frame once more before it fails.
 ## Failures
 
 A bad event stops the game with the first error, like any failing system
-([D011](../wiki/decisions.md#d011)). Nothing is replaced with a placeholder,
+([D011](../../docs/wiki/decisions.md#d011)). Nothing is replaced with a placeholder,
 because an agent would not notice it.
 
 | Code | When |
@@ -274,7 +274,7 @@ Each item is a test or scenario that runs in CI on the software adapter.
 1. **2D is exact.** `flat` has a map, layered sprites, a followed hero, an overlay and text. Compare every byte with expected pixels at chosen places, and two runs with each other.
 2. **Order holds.** Overlapping sprites cover each layer, `y` and arrival rule.
 3. **Pixels stay still.** Move the view in steps of 0.1 and check that a still sprite moves only by whole pixels against the map, and a followed one does not move.
-4. **3D is right.** In `deep`, check that a near object hides a far one, light changes the lit side, fog reaches its color, and dithering covers the expected share of pixels. Two runs on one adapter match exactly. Different adapters may differ by a few edge pixels; the tolerance belongs to [step 12](12-testing.md).
+4. **3D is right.** In `deep`, check that a near object hides a far one, light changes the lit side, fog reaches its color, and dithering covers the expected share of pixels. Two runs on one adapter match exactly. Different adapters may differ by a few edge pixels; the tolerance belongs to [step 12](../../docs/lld/12-testing.md).
 5. **The window does not change the picture.** For targets of 320x180, 1000x700 and 100x100, `Session::picture()` is identical, and the scaled target has the right bars, crop and scale.
 6. **Drawing changes nothing.** The entities match in runs with and without drawing.
 7. **Device loss is invisible.** The picture after a loss matches the one before.

@@ -11,7 +11,7 @@
 | [Linking](#linking-native-bricks) ([D044](../wiki/decisions.md#d044)) | Built |
 | [Control bus](#control-bus) ([D045](../wiki/decisions.md#d045)) | Built |
 
-The [first version](https://github.com/benforcapita/marrow-engine/blob/d7d67c5fa5d97aefd9743539b2a35afd51a4021b/docs/lld/02-brick-system.md) let bricks read and write
+The first version let bricks read and write
 components and require each other. That was never what Ben wanted a brick to be.
 
 This step builds shared infrastructure and proves it with test fixtures. It

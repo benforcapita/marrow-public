@@ -1,6 +1,6 @@
 # Marrow: from design to a running kernel
 
-**Development trace | 20-21 December 2026 | Baseline [9666c1e](https://github.com/benforcapita/marrow-engine/tree/9666c1e43a158a81c20e4f84acc280b5e56a0f87)**
+**Development trace | 20-21 December 2026 | Baseline 9666c1e**
 
 We started with a question: **Can an agent run a reproducible simulation
 without first building a game, a renderer or an editor?** By the third merge,
@@ -17,8 +17,7 @@ The [decision log](decisions.md) records individual choices; the
 
 ## 01 Establish the starting point
 
-The [initial commit](https://github.com/benforcapita/marrow-engine/commit/7c4c40c96178b55d1476d1139c6bd197cdf38965)
-contained a README and agent instructions, not a Rust engine. Ben's
+The initial commit contained a README and agent instructions, not a Rust engine. Ben's
 [research and high-level design](../hld/marrow-mvp.md) supplied the goals,
 alternatives and 15-step build order. The shared research link required a
 login, so Ben provided the Markdown export. We kept it intact rather than
@@ -32,14 +31,15 @@ flowchart LR
     D -.-> E["Next<br/>Brick contracts"]
 ```
 
-All three merges were on 21 December. Times are UTC. Each row links to
-the change as reviewed and to the verification run on the merged commit.
+All three merges were on 21 December. Times are UTC. Each row names
+the change as reviewed and the result of the verification run on the merged
+commit. PRs before 21 are older than the public repository, so they have no link.
 
 | Merged | Work that entered main | Merge and evidence |
 | --- | --- | --- |
-| 04:34 | [PR 1](https://github.com/benforcapita/marrow-engine/pull/1): `e26434c` plan, then `9a73f85` development checks | `5736381` · [main CI passed](https://github.com/benforcapita/marrow-engine/actions/runs/50729060423) |
-| 08:21 | [PR 2](https://github.com/benforcapita/marrow-engine/pull/2): `3dfdfe1` added the ECS adapter design, not the implementation | `f9d4598` · [main CI passed](https://github.com/benforcapita/marrow-engine/actions/runs/50759214609) |
-| 08:50 | [PR 3](https://github.com/benforcapita/marrow-engine/pull/3): `458384b` implemented the runtime, recorded Option B and added the wiki | `9666c1e` · [main CI passed](https://github.com/benforcapita/marrow-engine/actions/runs/50763843101) |
+| 04:34 | PR 1: `e26434c` plan, then `9a73f85` development checks | `5736381` · main CI passed |
+| 08:21 | PR 2: `3dfdfe1` added the ECS adapter design, not the implementation | `f9d4598` · main CI passed |
+| 08:50 | PR 3: `458384b` implemented the runtime, recorded Option B and added the wiki | `9666c1e` · main CI passed |
 
 Ben authorized the first merge while its checks were running; they passed
 afterward. PRs 2 and 3 had passing checks before merge. A successful merge
@@ -102,9 +102,9 @@ Three concrete problems shaped the first implementation:
 
 | Problem encountered | What changed | How to inspect it |
 | --- | --- | --- |
-| Rust accepts a swapped seed and frame count if both are plain integers. | Use distinct `Seed` and `FrameCount` types, not a comment about parameter order. | [RunReport examples](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/kernel/eng-core/src/lib.rs) include a valid construction and a compile-fail case. |
-| A system can legally call `Instant::now()` or hide it behind an alias. | Resolve the function and owning type in a [Dylint rule](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/lints/src/lib.rs), scoped to `eng_core`. Platform pacing stays legal. | [Lint tests](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/checks/test_lint.py) check diagnostic IDs and lines, a valid neighbor and a missing plugin. |
-| Dylint 6.7 required a newer compiler than the engine's Rust 1.97.1 pin. | [D014](decisions.md#d014) isolates compiler tooling on a [pinned nightly](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/lints/rust-toolchain.toml) rather than moving the runtime to nightly. | Compare [bootstrap](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/checks/bootstrap.sh), [local verification](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/checks/verify.sh) and [CI](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/.github/workflows/guardrails.yml). |
+| Rust accepts a swapped seed and frame count if both are plain integers. | Use distinct `Seed` and `FrameCount` types, not a comment about parameter order. | RunReport examples include a valid construction and a compile-fail case. |
+| A system can legally call `Instant::now()` or hide it behind an alias. | Resolve the function and owning type in a Dylint rule, scoped to `eng_core`. Platform pacing stays legal. | Lint tests check diagnostic IDs and lines, a valid neighbor and a missing plugin. |
+| Dylint 6.7 required a newer compiler than the engine's Rust 1.97.1 pin. | [D014](decisions.md#d014) isolates compiler tooling on a [pinned nightly](https://github.com/benforcapita/marrow-public/blob/06744480f08f20d01f06cd0bce3d574c5c654dd4/lints/rust-toolchain.toml) rather than moving the runtime to nightly. | Compare bootstrap, [local verification](https://github.com/benforcapita/marrow-public/blob/06744480f08f20d01f06cd0bce3d574c5c654dd4/checks/verify.sh) and CI. |
 
 Ben clarified that guardrails apply to every change, including instructions.
 We put the workflow in [AGENTS.md](../../AGENTS.md) and [CLAUDE.md](../../CLAUDE.md).
@@ -116,7 +116,7 @@ ongoing work, not a completed phase.
 Two separate questions came up. **Which backend?** Ben chose standalone
 `bevy_ecs` ([D005](decisions.md#d005)): a custom ECS would duplicate storage
 and scheduling work, while full Bevy would bring in more engine than needed.
-**What do callers see?** [PR 2's original design](https://github.com/benforcapita/marrow-engine/blob/3dfdfe162a6d693c58f2f224dc7d21ecaf7f21a2/docs/lld/01a-ecs-adapter.md)
+**What do callers see?** PR 2's original design
 left that open. This allowed the private scheduler to start before committing
 to a public query syntax.
 
@@ -141,13 +141,13 @@ The first dependency test showed that a renamed `bevy_ecs` dependency
 outside core was not rejected. [D015](decisions.md#d015) added two checks
 because the two ways to leak Bevy are different:
 
-1. **Dependency leak:** inspect Cargo's resolved package identities, not import spelling. [Graph tests](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/checks/test_architecture.py) reject direct normal, development and build edges outside `eng-core`.
-2. **Signature leak:** a legal dependency inside core could still expose `World`. The [verification script](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/checks/verify.sh) enables Cargo's private dependency check and [core](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/kernel/eng-core/src/lib.rs) denies exported private dependencies.
+1. **Dependency leak:** inspect Cargo's resolved package identities, not import spelling. Graph tests reject direct normal, development and build edges outside `eng-core`.
+2. **Signature leak:** a legal dependency inside core could still expose `World`. The [verification script](https://github.com/benforcapita/marrow-public/blob/06744480f08f20d01f06cd0bce3d574c5c654dd4/checks/verify.sh) enables Cargo's private dependency check and core denies exported private dependencies.
 
-The [workspace](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/Cargo.toml) pins `bevy_ecs` 0.20.1 with defaults off.
-The [core manifest](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/kernel/eng-core/Cargo.toml) adds `debug` for test
+The workspace pins `bevy_ecs` 0.20.1 with defaults off.
+The core manifest adds `debug` for test
 shuffling only. Neither check alone proves that every private import inside
-core stays in [the adapter](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/kernel/eng-core/src/ecs/adapter.rs).
+core stays in the adapter.
 
 ## 05 Build the smallest runnable kernel
 
@@ -157,12 +157,12 @@ These are implementation choices, not claims of individual sign-off by Ben.
 
 | Decision and constraint | Implementation to review | Evidence |
 | --- | --- | --- |
-| [D007](decisions.md#d007) Count completed ticks, not elapsed wall time. | [Runtime::run](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/kernel/eng-core/src/runtime.rs) checks the whole batch before stepping. `step()` calls `run(1)`. Time is ticks divided by 60. | `overflow_rejects_the_whole_batch_without_poisoning` verifies that a smaller valid request still succeeds. |
-| [D008](decisions.md#d008) Independent runs must not share random state. | [SplitMix64](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/kernel/eng-core/src/rng.rs) uses explicit wrapping arithmetic and one seed per world. | `replay_reference_vector` checks known outputs, not just two copies of the same algorithm. |
-| [D009](decisions.md#d009) Two readers must see the same events. | [Events](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/kernel/eng-core/src/events.rs) swaps current and pending batches. Immediate delivery would depend on registration order. | `batch_and_interleaved_steps_observe_the_same_stream` checks visibility, expiry and independent worlds. |
-| [D010](decisions.md#d010) Serial execution alone does not define order. | The [builder](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/kernel/eng-core/src/runtime.rs) is consumed on startup. The [adapter](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/kernel/eng-core/src/ecs/adapter.rs) chains callbacks. [FrameView](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/kernel/eng-core/src/schedule.rs) cannot draw randomness. | `unordered_writers_are_rejected`, `shuffled_schedule_preserves_trace` and compile-fail examples cover different failure modes. |
-| [D011](decisions.md#d011) A failed system may already have written state. | [Typed failures](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/kernel/eng-core/src/error.rs) retain context. The runner skips later callbacks and refuses to resume rather than pretending to roll back. | `startup_failure_returns_no_runtime` and `a_failed_tick_cannot_resume_or_reach_later_systems` check both entry points. |
-| [D012](decisions.md#d012) Agents need an unambiguous result. | [CLI](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/tools/eng-cli/src/main.rs) owns argument validation and `serde_json` output. Core has no terminal dependency. | [Process tests](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/tools/eng-cli/tests/headless.rs) check stdout, stderr and exit codes. Injected failures test error mapping without a debug flag. |
+| [D007](decisions.md#d007) Count completed ticks, not elapsed wall time. | Runtime::run checks the whole batch before stepping. `step()` calls `run(1)`. Time is ticks divided by 60. | `overflow_rejects_the_whole_batch_without_poisoning` verifies that a smaller valid request still succeeds. |
+| [D008](decisions.md#d008) Independent runs must not share random state. | SplitMix64 uses explicit wrapping arithmetic and one seed per world. | `replay_reference_vector` checks known outputs, not just two copies of the same algorithm. |
+| [D009](decisions.md#d009) Two readers must see the same events. | Events swaps current and pending batches. Immediate delivery would depend on registration order. | `batch_and_interleaved_steps_observe_the_same_stream` checks visibility, expiry and independent worlds. |
+| [D010](decisions.md#d010) Serial execution alone does not define order. | The builder is consumed on startup. The adapter chains callbacks. FrameView cannot draw randomness. | `unordered_writers_are_rejected`, `shuffled_schedule_preserves_trace` and compile-fail examples cover different failure modes. |
+| [D011](decisions.md#d011) A failed system may already have written state. | Typed failures retain context. The runner skips later callbacks and refuses to resume rather than pretending to roll back. | `startup_failure_returns_no_runtime` and `a_failed_tick_cannot_resume_or_reach_later_systems` check both entry points. |
+| [D012](decisions.md#d012) Agents need an unambiguous result. | CLI owns argument validation and `serde_json` output. Core has no terminal dependency. | Process tests check stdout, stderr and exit codes. Injected failures test error mapping without a debug flag. |
 
 ## 06 Follow one tick
 
@@ -194,12 +194,12 @@ sequenceDiagram
     end
 ```
 
-**Code review route:** [parse and initialize](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/tools/eng-cli/src/main.rs)
-→ [check the batch](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/kernel/eng-core/src/runtime.rs)
-→ [advance and dispatch](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/kernel/eng-core/src/ecs/adapter.rs)
-→ [swap buffers](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/kernel/eng-core/src/events.rs)
-→ [limit callback access](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/kernel/eng-core/src/schedule.rs)
-→ [verify the result](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/tools/eng-cli/tests/headless.rs).
+**Code review route:** parse and initialize
+→ check the batch
+→ advance and dispatch
+→ swap buffers
+→ limit callback access
+→ verify the result.
 The [kernel walkthrough](kernel.md) shows the next two ticks.
 
 ## 07 Preserve the reasoning
@@ -211,8 +211,8 @@ direction from choices observed in the implementation. The date a record
 was written is not necessarily the date the decision was made.
 
 The [contributor workflow](contributing.md) describes how to add or supersede
-a decision. The [PR template](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/.github/pull_request_template.md) asks
-for IDs and evidence. [Wiki checks](https://github.com/benforcapita/marrow-engine/blob/9666c1e43a158a81c20e4f84acc280b5e56a0f87/checks/test_wiki.py) catch missing
+a decision. The [PR template](https://github.com/benforcapita/marrow-public/blob/06744480f08f20d01f06cd0bce3d574c5c654dd4/.github/pull_request_template.md) asks
+for IDs and evidence. [Wiki checks](https://github.com/benforcapita/marrow-public/blob/06744480f08f20d01f06cd0bce3d574c5c654dd4/checks/test_wiki.py) catch missing
 fields, duplicate IDs and broken local links. They cannot detect a decision
 that someone never wrote down.
 
@@ -244,8 +244,8 @@ The interleaved test checks the same stream with batched and individual steps.
 
 The baseline suite passed **23 tests**: 7 kernel tests,
 4 CLI tests, 4 Rust documentation examples and 8 Python checks. Formatting,
-Clippy and Dylint ran separately. The [PR run](https://github.com/benforcapita/marrow-engine/actions/runs/50762294494)
-and [merged run](https://github.com/benforcapita/marrow-engine/actions/runs/50763843101)
+Clippy and Dylint ran separately. The PR run
+and merged run
 are separate evidence. No sample game or visual capture existed to test.
 
 ## 09 Where the evidence stops
@@ -267,7 +267,7 @@ decisions of 22 December changed what it describes:
 
 | Baseline | Now |
 | --- | --- |
-| The kernel owned the seed and generator ([D008](decisions.md#d008)) | [D018](decisions.md#d018) moved randomness out of the kernel. [D033](decisions.md#d033) removed the early brick implementation and deferred the feature. [PR 4](https://github.com/benforcapita/marrow-engine/pull/4) first planned this with a stored generator and was closed unmerged. |
+| The kernel owned the seed and generator ([D008](decisions.md#d008)) | [D018](decisions.md#d018) moved randomness out of the kernel. [D033](decisions.md#d033) removed the early brick implementation and deferred the feature. PR 4 first planned this with a stored generator and was closed unmerged. |
 | Scenes, assets, commands and the platform were kernel crates | [D017](decisions.md#d017): the kernel has five parts |
 | Systems shared one context and ran in registration order ([D010](decisions.md#d010)) | [D019](decisions.md#d019): systems ask for what they touch, and shared data needs an order |
 | One changing slot and one reading slot per tick | [D021](decisions.md#d021): `prepare`, `simulate`, `react` and a separate `draw` |
@@ -278,7 +278,7 @@ decisions of 22 December changed what it describes:
 
 ## 11 The five-part kernel
 
-**22 December 2026 | [PR 5](https://github.com/benforcapita/marrow-engine/pull/5) | Kernel and suite at [46a8b88](https://github.com/benforcapita/marrow-engine/tree/46a8b8803f4c59bf573e4ff13c5e5b902bb679cb)**
+**22 December 2026 | PR 5 | Kernel and suite at 46a8b88**
 
 **Question:** does the kernel hold only what every game needs, and can bricks
 really work together through it? A review against Ben's article found that it
@@ -295,16 +295,13 @@ the kernel owned a random generator.
 | Events read on the next tick | Later phases read them in the same tick | [D028](decisions.md#d028) |
 | Test through bricks with one checker | Fixtures and checks inside the kernel | [D029](decisions.md#d029) |
 
-**Read the code** as it was then: [builder and ticks](https://github.com/benforcapita/marrow-engine/blob/46a8b8803f4c59bf573e4ff13c5e5b902bb679cb/kernel/eng-core/src/runtime.rs),
-[phases and order](https://github.com/benforcapita/marrow-engine/blob/46a8b8803f4c59bf573e4ff13c5e5b902bb679cb/kernel/eng-core/src/schedule.rs),
-[when entities change](https://github.com/benforcapita/marrow-engine/blob/46a8b8803f4c59bf573e4ff13c5e5b902bb679cb/kernel/eng-core/src/ecs/adapter.rs),
-[`Query`, `View` and `Entities`](https://github.com/benforcapita/marrow-engine/blob/46a8b8803f4c59bf573e4ff13c5e5b902bb679cb/kernel/eng-core/src/ecs/adapter/query.rs),
-[scenarios](https://github.com/benforcapita/marrow-engine/blob/46a8b8803f4c59bf573e4ff13c5e5b902bb679cb/testing-suite/scenarios/src/lib.rs) and
-[the checker](https://github.com/benforcapita/marrow-engine/blob/46a8b8803f4c59bf573e4ff13c5e5b902bb679cb/testing-suite/bricks/checker/src/lib.rs). [Section 12](#12-day-three-the-brick-system) replaced
-much of it.
+**The code then** had the builder and ticks in `runtime.rs`, phases and order in
+`schedule.rs`, entity changes in `ecs/adapter.rs`, and `Query`, `View` and
+`Entities` in `ecs/adapter/query.rs`. [Section 12](#12-day-three-the-brick-system)
+replaced much of it.
 
 **Evidence:** `bash checks/verify.sh` passed locally and in
-[CI](https://github.com/benforcapita/marrow-engine/actions/runs/51029963542). Six scenarios
+CI. Six scenarios
 passed. Eight deliberate kernel breaks in a throwaway copy were each caught by
 the suite. On an M1 Pro, a tick with 10,000 moving entities, 1,000 creations and
 1,000 removals took about 0.33 ms of the 16.7 ms available.
@@ -321,16 +318,16 @@ the suite. On an M1 Pro, a tick with 10,000 moving entities, 1,000 creations and
 
 ## 12 Day three: the brick system
 
-**23 December 2026 | [PR 6](https://github.com/benforcapita/marrow-engine/pull/6), [PR 7](https://github.com/benforcapita/marrow-engine/pull/7), [PR 8](https://github.com/benforcapita/marrow-engine/pull/8) | main at [d7d67c5](https://github.com/benforcapita/marrow-engine/tree/d7d67c5fa5d97aefd9743539b2a35afd51a4021b)**
+**23 December 2026 | PR 6, PR 7, PR 8 | main at d7d67c5**
 
 **Question:** how does a game choose its bricks from a file, and how do we know
 the choice is valid before anything runs?
 
 | Merged (UTC) | Work that entered main | Main CI |
 | --- | --- | --- |
-| 04:47 | PR 6: the full [LLD 02](../lld/02-brick-system.md) design | [Passed](https://github.com/benforcapita/marrow-engine/actions/runs/51250077278) |
-| 05:08 | PR 7: approval recorded, `seed-manager` removed | [Passed](https://github.com/benforcapita/marrow-engine/actions/runs/51253388962) |
-| 08:15 | PR 8: `eng-brick` reads and checks `brick.toml` and `game.toml` | [Passed](https://github.com/benforcapita/marrow-engine/actions/runs/51284385992) |
+| 04:47 | PR 6: the full [LLD 02](../lld/02-brick-system.md) design | Passed |
+| 05:08 | PR 7: approval recorded, `seed-manager` removed | Passed |
+| 08:15 | PR 8: `eng-brick` reads and checks `brick.toml` and `game.toml` | Passed |
 
 | Choice | Alternatives considered | Decision |
 | --- | --- | --- |
@@ -366,9 +363,9 @@ the choice is valid before anything runs?
 | Make it absolutely clear in the documents, the examples and the code: bricks do not interact with entities, entities subscribe to the events bricks send, and each entity handles its own values. | [D041](decisions.md#d041). The kernel, the test suite, `brick.toml` and every page now follow it. Linking and the control bus were left for approval. |
 | Asked whether a brick may remember what entities told it, Ben answered no: bricks have no memory of any kind, and all state management is inside the entities. He then asked for the code to enforce it. | [D042](decisions.md#d042), enforced by the compiler and a lint |
 | Approve the rest of the brick system design | [D043](decisions.md#d043) |
-| Merge PR 9 first, on GitHub and not only locally, then push the rest and open a PR | [PR 9](https://github.com/benforcapita/marrow-engine/pull/9) merged as [83a39cc](https://github.com/benforcapita/marrow-engine/commit/83a39ccaad57e5b788334f122ea2553fd7b134ec). The rest became [PR 10](https://github.com/benforcapita/marrow-engine/pull/10). |
+| Merge PR 9 first, on GitHub and not only locally, then push the rest and open a PR | PR 9 merged as 83a39cc. The rest became PR 10. |
 | Merged PR 10 | Work continued with the first approved step, the repeatable order of [D030](decisions.md#d030). |
-| Approved and merged [PR 11](https://github.com/benforcapita/marrow-engine/pull/11) | Work continued with linking, the second approved step ([D044](decisions.md#d044)). |
+| Approved and merged PR 11 | Work continued with linking, the second approved step ([D044](decisions.md#d044)). |
 
 ### Evidence
 
@@ -394,9 +391,9 @@ A review of the merged code against LLD 02, using a throwaway program, found:
 | --- | --- | --- |
 | Three independent systems imported as `a, b, c` ran `c, b, a`. Imported as `c, a, b`, they ran `b, a, c`. | [D030](decisions.md#d030) requires name order. The resolver's plan uses it, and now the [scheduler](../../kernel/eng-core/src/ecs/adapter.rs) follows it. | Fixed after PR 10 |
 | `game.toml` accepts the same name twice in `after` and `after_bricks`. | `brick.toml` rejects this, so the two files disagree. | Fixed with the resolver |
-| A field type of `banana` is accepted. | No list of valid types exists, and [`Component`](https://github.com/benforcapita/marrow-engine/blob/d7d67c5fa5d97aefd9743539b2a35afd51a4021b/kernel/eng-core/src/ecs.rs) cannot describe its fields, so a manifest cannot be compared with the Rust type. | Components: gone with [D036](decisions.md#d036). Event fields: fixed with linking ([D044](decisions.md#d044)) |
-| [`Entities::spawn`](https://github.com/benforcapita/marrow-engine/blob/d7d67c5fa5d97aefd9743539b2a35afd51a4021b/kernel/eng-core/src/ecs/adapter/query.rs) takes any components, and nothing in the system's parameters says which. | LLD 02 checks access before startup. A brick could create entities with components its manifest never declares, and the check would miss it. | Fixed with [D041](decisions.md#d041) |
-| The [`health`](https://github.com/benforcapita/marrow-engine/blob/d7d67c5fa5d97aefd9743539b2a35afd51a4021b/testing-suite/bricks/health/src/lib.rs) test brick takes health and removes the enemy in the same tick. | A kill takes 2 ticks, and [D040](decisions.md#d040) requires 3. | Fixed with [D041](decisions.md#d041) |
+| A field type of `banana` is accepted. | No list of valid types exists, and `Component` cannot describe its fields, so a manifest cannot be compared with the Rust type. | Components: gone with [D036](decisions.md#d036). Event fields: fixed with linking ([D044](decisions.md#d044)) |
+| `Entities::spawn` takes any components, and nothing in the system's parameters says which. | LLD 02 checks access before startup. A brick could create entities with components its manifest never declares, and the check would miss it. | Fixed with [D041](decisions.md#d041) |
+| The `health` test brick takes health and removes the enemy in the same tick. | A kill takes 2 ticks, and [D040](decisions.md#d040) requires 3. | Fixed with [D041](decisions.md#d041) |
 
 An unknown system name in `after` also passes parsing. That is by design: the
 resolver checks it. See [LLD 02](../lld/02-brick-system.md#resolution-and-order).
@@ -413,7 +410,7 @@ resolver checks it. See [LLD 02](../lld/02-brick-system.md#resolution-and-order)
 
 ## 13 Day four: how agents build
 
-**24 December 2026 | [PR 13](https://github.com/benforcapita/marrow-engine/pull/13) | main at [849508b](https://github.com/benforcapita/marrow-engine/tree/849508b8da97c4e1dbb2342d1e1de003ec9ba984)**
+**24 December 2026 | PR 13 | main at 849508b**
 
 **Question:** how do we keep building with two agent frameworks that overlap?
 
@@ -421,7 +418,7 @@ resolver checks it. See [LLD 02](../lld/02-brick-system.md#resolution-and-order)
 | --- | --- |
 | Update Marrow, then use pstack and Superpowers for all further builds, and work out the workflow | `main` was already current and both plugins were installed. The proposed stages became [D046](decisions.md#d046). |
 | "looks right, lets make" | The stages are in the [project rules](../../AGENTS.md#how-we-build), and `.devin/config.json` pins both plugins. |
-| Approved PR 13 and asked for an overview of it | Merged as [849508b](https://github.com/benforcapita/marrow-engine/commit/849508b8da97c4e1dbb2342d1e1de003ec9ba984). Step 02 is complete ([D045](decisions.md#d045)). |
+| Approved PR 13 and asked for an overview of it | Merged as 849508b. Step 02 is complete ([D045](decisions.md#d045)). |
 | Approved PR 14 (the workflow write-up) | Merged; the stages and pinned plugins now govern every build. |
 | Review the architecture and the merged code against the new frameworks, then suggest changes, without starting step 03 | A full read of the kernel, lint probes in a throwaway copy, 17 deliberate breaks, a mutation run and one fresh reviewer found five silent rule breaks and several behaviors no test pinned. Ben's answers became [D047](decisions.md#d047) to [D052](decisions.md#d052) and [plan 02](../plans/02-close-the-gaps.md). |
 | Confirmed LLD 00 ("you can accept the new build") | [LLD 00](../lld/00-architecture.md), the basis of steps 01 and 02, is now marked approved. |
@@ -507,7 +504,7 @@ outside the finished kernel without weakening [D041](decisions.md#d041),
 | Ask before building: how does `inspect` read entity values without breaking D041 — host reads ECS directly in `eng-control`, or entity answers a query event? | Open in [LLD 03 Q1](../lld/03-control-api.md#q1-how-does-inspect-read-an-entitys-values-without-breaking-d041) and [open decisions](../README.md#decisions-for-ben). Recommended a narrow host-only snapshot hook on `Runtime`/`LinkedRuntime` (flagging the kernel-freeze exception), with event-driven query as the zero-kernel-edit alternative. |
 | Ask before building: what order do commands land in, and which transport comes first — CLI alone, or `serve` with JSON-RPC from the start? | Open in [LLD 03 Q2](../lld/03-control-api.md#q2-what-order-do-the-commands-land-in-and-which-transport-comes-first) and [open decisions](../README.md#decisions-for-ben). Recommended `eng-control` + CLI offline commands and `run` in PR 1, live session + JSON-RPC `eng serve` in PR 2, MCP + parity suite in PR 3. |
 | Ask before building: what does `pause`/`step` mean exactly — pause between ticks only, and is `draw` part of a paused session? | Open in [LLD 03 Q3](../lld/03-control-api.md#q3-what-does-pausestep-mean-exactly-and-is-draw-part-of-a-paused-session) and [open decisions](../README.md#decisions-for-ben). Recommended pausing strictly between ticks and allowing explicit read-only `draw` while paused ([D051](decisions.md#d051)). |
-| Follow [D046](decisions.md#d046): stop for LLD approval, then plan approval, and never merge without a yes | Ben merged [PR 27](https://github.com/benforcapita/marrow-engine/pull/27) on 2026-12-25, approving [LLD 03](../lld/03-control-api.md) with its Q1–Q3 recommendations ([D056](decisions.md#d056)), then merged [PR 28](https://github.com/benforcapita/marrow-engine/pull/28) approving [Plan 03](../plans/03-control-api.md) and merged the 3-PR stack ([PR 29](https://github.com/benforcapita/marrow-engine/pull/29), [PR 30](https://github.com/benforcapita/marrow-engine/pull/30), [PR 31](https://github.com/benforcapita/marrow-engine/pull/31)) after adversarial review fixes. [kernel.md](kernel.md) remains untouched. |
+| Follow [D046](decisions.md#d046): stop for LLD approval, then plan approval, and never merge without a yes | Ben merged [PR 27](https://github.com/benforcapita/marrow-public/commit/5971d040e8ff531ce45db4bfb8b7193810519aca) on 2026-12-25, approving [LLD 03](../lld/03-control-api.md) with its Q1–Q3 recommendations ([D056](decisions.md#d056)), then merged [PR 28](https://github.com/benforcapita/marrow-public/commit/22b7eaa4842fc0be1ae493d0b1bcc631e3076a0a) approving [Plan 03](../plans/03-control-api.md) and merged the 3-PR stack ([PR 29](https://github.com/benforcapita/marrow-public/commit/9ccef2b798592a91c8c97da28c2b3798e4e7979e), [PR 30](https://github.com/benforcapita/marrow-public/commit/f8dd1298cea5f01492996e429ae08a63d852c500), [PR 31](https://github.com/benforcapita/marrow-public/commit/9015b34a1a3da3f67240e6e54904a7d7b8ab7acf)) after adversarial review fixes. [kernel.md](kernel.md) remains untouched. |
 
 **Next:** [system graph design](#16-system-graph-design).
 
@@ -530,7 +527,7 @@ and leaving [kernel.md](kernel.md) untouched?
 | Q2: Where do the seven planned MVP brick manifests live? | Settled in [D057](decisions.md#d057) (Option A): manifest-only `bricks/<name>/brick.toml` at repo root with no placeholder Cargo crates. |
 | Q3: How does `eng graph` read test evidence and detect staleness before step 12 (`eng test`)? | Settled in [D057](decisions.md#d057) (Option A): optional deterministic JSON report (`.marrow/test-results.json` or `--test-results`) keyed by `(brick, Version, manifest_sha256)`. |
 | Ben merged PR 33 and gave the go for plan 04 using LLD 04 recommendations for Q1–Q3 | Recorded [D057](decisions.md#d057), cleared the three resolved step 04 rows from [open decisions](../README.md#decisions-for-ben), drafted two-PR [plan 04](../plans/04-system-graph.md) awaiting Ben's approval before coding ([D046](decisions.md#d046)), and updated [TASKS.md](../TASKS.md#where-we-left-off); [kernel.md](kernel.md) untouched. |
-| Ben gave the go to implement step 04 per [plan 04](../plans/04-system-graph.md) with committed regression tests for every behavior | Implemented the 2-PR stack: PR 1 ([PR 36](https://github.com/benforcapita/marrow-engine/pull/36)) adds `BrickStatus` and `resolve()` maturity guard in `eng-brick`, seven planned MVP manifests at `bricks/<name>/brick.toml`, pure-`std` SHA-256 + `test-results.json` staleness, canonical `GraphModel`, and JSON/HTML/Mermaid renderers; PR 2 registers `graph` across `eng-control`, JSON-RPC `eng serve`, MCP `eng_graph`, and `eng graph` CLI (including client-local `--connect --out`) with `graph_parity` end-to-end tests. [kernel.md](kernel.md) remains untouched. |
+| Ben gave the go to implement step 04 per [plan 04](../plans/04-system-graph.md) with committed regression tests for every behavior | Implemented the 2-PR stack: PR 1 ([PR 36](https://github.com/benforcapita/marrow-public/commit/edef5af7f18eae0e5f1a03bb1651250bea48bf99)) adds `BrickStatus` and `resolve()` maturity guard in `eng-brick`, seven planned MVP manifests at `bricks/<name>/brick.toml`, pure-`std` SHA-256 + `test-results.json` staleness, canonical `GraphModel`, and JSON/HTML/Mermaid renderers; PR 2 registers `graph` across `eng-control`, JSON-RPC `eng serve`, MCP `eng_graph`, and `eng graph` CLI (including client-local `--connect --out`) with `graph_parity` end-to-end tests. [kernel.md](kernel.md) remains untouched. |
 
 **Next:** [scenes, prefabs and reflection design](#17-scenes-prefabs-and-reflection-design).
 
@@ -547,10 +544,10 @@ leaking ephemeral runtime entity IDs or altering [kernel.md](kernel.md)?
 
 | Ben asked or directed | Outcome |
 | --- | --- |
-| Go ahead with step 05 following [D046](decisions.md#d046): draft revised LLD 05 (doc only, no code, no merging) and surface open decisions with recommendations | Drafted [LLD 05](../lld/05-scenes.md) on [PR 39](https://github.com/benforcapita/marrow-engine/pull/39), revised it through four adversarial QA Engineer reviews (deferred `TypeRegistry::validate()`, structural vs. registry-backed `eng check`, standalone `.prefab.json` partial-schema and root-ref deferral rules, slash-separated saved scene IDs, canonical file identity cycle detection, `SceneStartupHandle` error preservation across `RuntimeBuilder`/`LinkedGame`, and `inspect.non_finite_float` transport error contracts); [kernel.md](kernel.md) untouched. |
+| Go ahead with step 05 following [D046](decisions.md#d046): draft revised LLD 05 (doc only, no code, no merging) and surface open decisions with recommendations | Drafted [LLD 05](../lld/05-scenes.md) on [PR 39](https://github.com/benforcapita/marrow-public/commit/1e6bd73a5f0db1b99a70ae7ca0634bd0dfde9350), revised it through four adversarial QA Engineer reviews (deferred `TypeRegistry::validate()`, structural vs. registry-backed `eng check`, standalone `.prefab.json` partial-schema and root-ref deferral rules, slash-separated saved scene IDs, canonical file identity cycle detection, `SceneStartupHandle` error preservation across `RuntimeBuilder`/`LinkedGame`, and `inspect.non_finite_float` transport error contracts); [kernel.md](kernel.md) untouched. |
 | Q1–Q4 (scene format, first sample, reflection registry, two-phase startup hook & `InspectValue::Null`) | Settled in [D058](decisions.md#d058) (all Option A): JSON with Draft 2020-12 JSON Schemas (`.scene.json`/`.prefab.json`), 2.5D side-scroller first sample (neutral fixtures in step 05), explicit `TypeRegistry` in `engine/eng-scene`, and host-only `StartupPlan` hook + `InspectValue::Null`. |
 | Ben merged PR 39 and gave the go for plan 05 using LLD 05 recommendations for Q1–Q4 | Recorded [D058](decisions.md#d058), cleared the two resolved step 05 rows from [open decisions](../README.md#decisions-for-ben), drafted two-PR [plan 05](../plans/05-scenes.md) awaiting Ben's approval before coding ([D046](decisions.md#d046)), and updated [TASKS.md](../TASKS.md#where-we-left-off); [kernel.md](kernel.md) untouched. |
-| Ben gave the go to implement step 05 per [plan 05](../plans/05-scenes.md), with a committed test for every failure | Built as a 2-PR stack. PR 1 ([PR 41](https://github.com/benforcapita/marrow-engine/pull/41)) adds the host-only startup plan, `InspectValue::Null`, `start_scene` and `eng-scene`. PR 2 adds `inspect.non_finite_float`, scene checks in `eng check`, the scene schema export and the [acceptance tests](../../testing-suite/scenarios/tests/scenes.rs). [kernel.md](kernel.md) is unchanged. |
+| Ben gave the go to implement step 05 per [plan 05](../plans/05-scenes.md), with a committed test for every failure | Built as a 2-PR stack. PR 1 ([PR 41](https://github.com/benforcapita/marrow-public/commit/35f40e6d6824099b83d4e1ddbaa1e6c3bca3b68e)) adds the host-only startup plan, `InspectValue::Null`, `start_scene` and `eng-scene`. PR 2 adds `inspect.non_finite_float`, scene checks in `eng check`, the scene schema export and the [acceptance tests](../../testing-suite/scenarios/tests/scenes.rs). [kernel.md](kernel.md) is unchanged. |
 | Ben asked whether step 05 fits the kernel's vision, then approved PR 1 | The kernel gained a general way to create linked entities before tick 0, and nothing that mentions scenes. Recorded the public `RuntimeError::new` as [D059](decisions.md#d059). |
 | Ben ruled: rewrite the macOS test so it works on a Mac, and make the design win the three spec disagreements | [D060](decisions.md#d060) tightened the schema's ID patterns to match the loader, made prefabs reject `name`, and turned the impossible `attach_prepared` downcast into an `unreachable!` invariant. [D061](decisions.md#d061) added lossless `%XX` escaping for non-UTF-8 brick directory names with an in-memory injectivity test that runs on macOS; the end-to-end fixture test is now unix-only and asserts distinct paths. `bash checks/verify.sh` is fully green on macOS for the first time. |
 
@@ -564,7 +561,7 @@ starting with `narrow-lang` — develops the same way?
 
 | Ben asked or directed | Outcome |
 | --- | --- |
-| "i want the entire development process that we use to be written in this folder inclding the skills but in git ignore so we can develop the same way in diffrent engines" | Recorded as [D063](decisions.md#d063) and built on [PR 47](https://github.com/benforcapita/marrow-engine/pull/47): tracked first-party files in `tools/process/` (`PROCESS.md` + `sync.sh`) generate a gitignored `.process/` holding whole copies of both pinned plugins, regenerable bit-for-bit from the committed SHAs in `.devin/config.json`; copying `.process/` into another project carries the process there. |
+| "i want the entire development process that we use to be written in this folder inclding the skills but in git ignore so we can develop the same way in diffrent engines" | Recorded as [D063](decisions.md#d063) and built on [PR 47](https://github.com/benforcapita/marrow-public/commit/f036922c59a68c118cd04a0c835363d0c68c8def): tracked first-party files in `tools/process/` (`PROCESS.md` + `sync.sh`) generate a gitignored `.process/` holding whole copies of both pinned plugins, regenerable bit-for-bit from the committed SHAs in `.devin/config.json`; copying `.process/` into another project carries the process there. |
 | Approved the design as skills-only vendored copies, gitignored | While building, vendored whole plugins instead: copying `skills/` alone breaks relative references inside skill files (pstack's `poteto-help` links to `../../docs/`). Disclosed in the PR and recorded in [D063](decisions.md#d063); Ben confirmed the deviation in the review round: "Whole plugins are OK". |
 | Review round on PR 47 (verdict "fix before merge"): a fully ignored folder can never come from the repository, and stale copies could silently win over bumped pins | Ben ruled for the tracked/untracked split: `tools/process/` tracked, plugin copies ignored. Added `sync.sh --check` so agents prefer `.process/` only when its pins match `.devin/config.json`; sync deletes the Superpowers contributor `AGENTS.md`/`GEMINI.md` from the vendored copy so no harness auto-loads foreign instructions. Verified: cache, fetch and pins-fallback paths reproduce identical trees; a fresh worktree regenerates `.process/` from the tracked script alone. |
 | Second review round: `--check` vouched for more than it checked, removed plugins were never removed, reverting an override lost the carried pin, cache prefixes collided (`pstack` vs `pstack-extra`), and the bundled tests passed even when sync copied nothing | `--check` now verifies files, not just pin records: per-plugin skills present, no extras, process copies identical in tracked mode. Copies are staged and renamed atomically; cache entries must match repository + subdirectory + commit (hex-hash validated, doubt means fetch); `pins.json` is never overwritten by overrides while `vendored.json` records what was installed; instruction files (`AGENTS.md`/`GEMINI.md`/`CLAUDE.md`) are purged from every copy. `checks/test_process.py` runs 13 offline regression tests in `checks/verify.sh`, including a local-git fetch path and the PROCESS.md mirror guard. D063 updated; Ben confirmed "Whole plugins are OK". |
@@ -588,10 +585,10 @@ does the build carry as proof that it works?
 | "I need proof that the runtime-mediated GPU handoff works. I want it actually in the build" — committed fixtures, not a spike; preserve the runtime-mediated separation | The step 06 proof lives in the testing suite: offscreen readback of a known pattern on a software adapter in CI, device input controlling events through harness-level injection (`run_with_input`), windowed lifecycle, device-loss recovery and simulation-only immunity. Written into the expanded [LLD 06](../lld/06-platform.md). |
 | Scope answers: "control events" means device input events; audio is define-only; input is capture-as-data | [D064](decisions.md#d064). The proof's injection is harness-level; production injection (input brick raw event types and action mapping) stays in step 08. |
 | Approved [LLD 06](../lld/06-platform.md) with its recommendation for Q1 | Recorded [D065](decisions.md#d065): the GPU layer ships as the engine crate `engine/eng-gpu`; brick promotion stays cheap the moment it earns systems, events or a second backend. Drafted [plan 06](../plans/06-platform.md). |
-| Approved [plan 06](../plans/06-platform.md) in chat on 2026-12-28 | Built and merged in two PRs ([D046](decisions.md#d046)). PR 1 ([PR 48](https://github.com/benforcapita/marrow-engine/pull/48), branch `platform/06-pr1`): `eng-gpu` (session, `Copy` access, frame scoping, keyed store, padding-exact readback, device-loss recovery), the `testing-keys`/`testing-renderer` fixture bricks, and four committed scenario proofs. PR 2 ([PR 49](https://github.com/benforcapita/marrow-engine/pull/49), branch `platform/06-pr2`): `eng-platform` — lifecycle state machine, fixed-tick pacing with injected clock, raw input capture as data, and `run_windowed` with a pilot seam — plus the windowed lifecycle proof under xvfb (`ENG_WINDOWED_PROOF=1`). Deviations recorded in each PR body: `Session::create(mode, adapter)` signature, `store.rs` folded into `access.rs`, `Frame::pipeline()` naming, `WindowedHooks` replacing the seven-argument call, pilot scripting in frames rather than loop turns, and zero-size suspension scripted as a host fact because X11 requires positive dimensions. |
-| Directed batching open Issues [#51](https://github.com/benforcapita/marrow-engine/issues/51) (Step 06 follow-ups) and [#50](https://github.com/benforcapita/marrow-engine/issues/50) (`tools/process/sync.sh` follow-ups) into one PR from fresh `main` (2026-12-29) | Built on [PR 52](https://github.com/benforcapita/marrow-engine/pull/52) (branch `fix/issues-50-51`): suppressed uncaptured wgpu errors only while `lost` is set (keeping live-device errors loud), tracked `configured` across resize/recovery/acquire with retry-and-escalate (`platform.window_failed`), added the 3-loss / 60-clean-frame escalation limit ([D066](decisions.md#d066)), fixed all five `sync.sh` gaps with offline regression tests, and updated Step 06/wiki docs. |
-| Directed closing step 06 completely: run the pending manual macOS keyboard pass and open a PR for the closeout (2026-12-29) | Ran `cargo run -p testing-suite -- --manual-keyboard` (a permanent harness flag added for the pass) on macOS: three arrow-key events, injected at the macOS level by the agent's computer-control tool rather than typed by hand, moved the marker exactly from (1,1) to (3,2), the window's close button shut the run down through the lifecycle, the final JSON report printed `{"marker_x":3,"marker_y":2}` and the process exited 0. The scripted windowed proof (`ENG_WINDOWED_PROOF=1`) also passed locally on macOS the same day. One false alarm resolved along the way: the window looks black because the 64x36 fixture world renders unscaled into the 640x360 surface (each cell is one pixel; integer upscaling is render-retro's job in step 07), verified by a green-clear bisect. Merged as [PR 56](https://github.com/benforcapita/marrow-engine/pull/56), branch `platform/06-closeout`. |
-| "Yes, it counts", when asked whether key events that a tool sent count as the manual keyboard pass; then "go over the open issues and lets solve them" (2026-12-29) | Step 3b of [plan 06](../plans/06-platform.md) is ticked with that note, recorded as [D074](decisions.md#d074). Branch `fix/issue-58` closes [issue 58](https://github.com/benforcapita/marrow-engine/issues/58): `--manual-keyboard` fails with a JSON diagnostic when it cannot read the marker, a test covers input landing once per batch, and the checks for `grep`, vague assertions and scene file names cover the cases that the reviews of PRs 54 to 56 found. |
+| Approved [plan 06](../plans/06-platform.md) in chat on 2026-12-28 | Built and merged in two PRs ([D046](decisions.md#d046)). PR 1 ([PR 48](https://github.com/benforcapita/marrow-public/commit/d895257fb3d95737857f718789265a72e30acea4), branch `platform/06-pr1`): `eng-gpu` (session, `Copy` access, frame scoping, keyed store, padding-exact readback, device-loss recovery), the `testing-keys`/`testing-renderer` fixture bricks, and four committed scenario proofs. PR 2 ([PR 49](https://github.com/benforcapita/marrow-public/commit/e5fc71fd9e5721fddf4dad58e3cd67483487613b), branch `platform/06-pr2`): `eng-platform` — lifecycle state machine, fixed-tick pacing with injected clock, raw input capture as data, and `run_windowed` with a pilot seam — plus the windowed lifecycle proof under xvfb (`ENG_WINDOWED_PROOF=1`). Deviations recorded in each PR body: `Session::create(mode, adapter)` signature, `store.rs` folded into `access.rs`, `Frame::pipeline()` naming, `WindowedHooks` replacing the seven-argument call, pilot scripting in frames rather than loop turns, and zero-size suspension scripted as a host fact because X11 requires positive dimensions. |
+| Directed batching open Issues #51 (Step 06 follow-ups) and #50 (`tools/process/sync.sh` follow-ups) into one PR from fresh `main` (2026-12-29) | Built on [PR 52](https://github.com/benforcapita/marrow-public/commit/26b14abd366447560bca195f45ba1580e9874daa) (branch `fix/issues-50-51`): suppressed uncaptured wgpu errors only while `lost` is set (keeping live-device errors loud), tracked `configured` across resize/recovery/acquire with retry-and-escalate (`platform.window_failed`), added the 3-loss / 60-clean-frame escalation limit ([D066](decisions.md#d066)), fixed all five `sync.sh` gaps with offline regression tests, and updated Step 06/wiki docs. |
+| Directed closing step 06 completely: run the pending manual macOS keyboard pass and open a PR for the closeout (2026-12-29) | Ran `cargo run -p testing-suite -- --manual-keyboard` (a permanent harness flag added for the pass) on macOS: three arrow-key events, injected at the macOS level by the agent's computer-control tool rather than typed by hand, moved the marker exactly from (1,1) to (3,2), the window's close button shut the run down through the lifecycle, the final JSON report printed `{"marker_x":3,"marker_y":2}` and the process exited 0. The scripted windowed proof (`ENG_WINDOWED_PROOF=1`) also passed locally on macOS the same day. One false alarm resolved along the way: the window looks black because the 64x36 fixture world renders unscaled into the 640x360 surface (each cell is one pixel; integer upscaling is render-retro's job in step 07), verified by a green-clear bisect. Merged as [PR 56](https://github.com/benforcapita/marrow-public/commit/9c132eb38c3c575884b60f1c22242310ff8a9ff4), branch `platform/06-closeout`. |
+| "Yes, it counts", when asked whether key events that a tool sent count as the manual keyboard pass; then "go over the open issues and lets solve them" (2026-12-29) | Step 3b of [plan 06](../plans/06-platform.md) is ticked with that note, recorded as [D074](decisions.md#d074). Branch `fix/issue-58` closes issue 58: `--manual-keyboard` fails with a JSON diagnostic when it cannot read the marker, a test covers input landing once per batch, and the checks for `grep`, vague assertions and scene file names cover the cases that the reviews of PRs 54 to 56 found. |
 
 **Next:** step 07 ([`render-retro`](../lld/07-render-retro.md)) follows.
 
@@ -620,7 +617,7 @@ screen when a brick remembers nothing and an event holds only single values?
 
 | Ben asked or directed | Outcome |
 | --- | --- |
-| "merge it, now lets see whats the next step", then "lets continue" | Merged [PR 56](https://github.com/benforcapita/marrow-engine/pull/56), which closed step 06, and started the design of step 07. |
+| "merge it, now lets see whats the next step", then "lets continue" | Merged [PR 56](https://github.com/benforcapita/marrow-public/commit/9c132eb38c3c575884b60f1c22242310ff8a9ff4), which closed step 06, and started the design of step 07. |
 | Agreed to option A for both questions: "yes. continue" | Recorded as [D068](decisions.md#d068): a read-only content library, and `capture` through the testing suite until step 15. [LLD 07](../lld/07-render-retro.md) is written on that basis and open for Ben's review, with the smaller choices listed at its end. |
 | Corrected the draft, in which the renderer asked and entities answered: "i want each tick the games entities to tell the renderer what it looks right now", "the renderer is a brick", "its a system that should be agnostic" | Recorded as [D069](decisions.md#d069). An entity sends a draw request on each tick it wants to be seen, and the renderer draws whatever arrives. A trial showed that this needs one kernel addition, `every_tick`, which waits for Ben's approval with the LLD. |
 | "i want a constent check if we write lld that fit the vision and the overwol archhitecture, so i should not constenly check it again" | Recorded as [D070](decisions.md#d070): ten rules in `AGENTS.md` that every design must answer, enforced by `checks/consistency.py`. The check first rejected LLD 07 on all ten. Answering them showed that the two test bricks which taught the wrong pattern should be converted. |
@@ -641,7 +638,7 @@ instead of stored chunks. `Frame::picture` returns an error for a size that the
 device cannot hold. In `fight.txt`, an entity that was hit is no longer drawn in
 the tick it leaves, because it now asks only after its reactions.
 
-**Reviews of [PR 57](https://github.com/benforcapita/marrow-engine/pull/57):** thirteen findings, all fixed. The pivot of a
+**Reviews of [PR 57](https://github.com/benforcapita/marrow-public/commit/ea9fbf619035a30dec26668b03ec9c0a4f839df8):** thirteen findings, all fixed. The pivot of a
 sprite is a point between pixels, and the documents now say so. A device lost
 during a copy is drawn again, also where wgpu panics. Every failed capture names
 its frame. `test_wiki` checks the links of all documents, and an edit during a
@@ -658,7 +655,7 @@ camera, one before the other, so the 2D order holds at equal depth. A map at a s
 moves by a part of a pixel along it: the first version did not, and two maps in
 one plane flickered. The mutation run led to the test that found it.
 
-**Reviews of [PR 60](https://github.com/benforcapita/marrow-engine/pull/60):** all findings are fixed. Ben decided the two that change
+**Reviews of [PR 60](https://github.com/benforcapita/marrow-public/commit/ad046315f4786d23c390c6e4f72d2d5267fb0952):** all findings are fixed. Ben decided the two that change
 behavior ([D077](decisions.md#d077)). Sprites at one distance now keep their order
 when the camera turns, and sprites no longer push a map forward.
 
@@ -667,7 +664,7 @@ pixel of the picture. Two findings of the last review of PR 60 are fixed too:
 sprites at one distance share a place, and no sentence can hide in a link of a
 design's status.
 
-**Reviews of [PR 61](https://github.com/benforcapita/marrow-engine/pull/61) and [PR 62](https://github.com/benforcapita/marrow-engine/pull/62):** answered in PR 62. The real window is
+**Reviews of [PR 61](https://github.com/benforcapita/marrow-public/commit/abc9a41125de7833d8ee623bf6428445468a6d6b) and PR 62:** answered in PR 62. The real window is
 now pictured at [its first size](captures/window-deep.png), [wide](captures/window-deep-wide.png) and [small](captures/window-deep-small.png), and once [in 2D](captures/window-flat.png).
 Every command of the testing suite refuses a wrong adapter setting with exit code 2,
 and an unknown game is reported before a missing adapter. Left as they are: the

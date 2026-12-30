@@ -199,7 +199,7 @@
 - [x] **Step 1: Write the failing tests** — scenario test file plus any loop-logic unit tests separable from a real window.
 - [x] **Step 2: Implement the minimum that passes.**
 - [x] **Step 3a: CI green under xvfb; `bash checks/verify.sh`; commit.**
-- [x] **Step 3b: Local macOS manual keyboard pass recorded in the PR (or Ben's sign-off to drop it from LLD 06).** Done in [PR #56](https://github.com/benforcapita/marrow-engine/pull/56). A tool sent the key events at the macOS level and nobody typed them; Ben accepts that as the pass ([D074](../wiki/decisions.md#d074)).
+- [x] **Step 3b: Local macOS manual keyboard pass recorded in the PR (or Ben's sign-off to drop it from LLD 06).** Done in [PR #56](https://github.com/benforcapita/marrow-public/commit/9c132eb38c3c575884b60f1c22242310ff8a9ff4). A tool sent the key events at the macOS level and nobody typed them; Ben accepts that as the pass ([D074](../wiki/decisions.md#d074)).
 
 ### Task 6: Step 06 doc closeout
 
@@ -221,4 +221,4 @@
 ## Progress
 
 - **PR 1 (`platform/06-pr1`, PR #48)**: Merged (`eng-gpu`, `testing-keys`, `testing-renderer`, four offscreen GPU proofs, minimized `wgpu` features, architecture pin enforcement).
-- **PR 2 (`platform/06-pr2`, PR #49)**: Merged (`eng-platform`, windowed lifecycle proof under xvfb, step 06 doc closeout); the manual macOS keyboard pass followed in [PR #56](https://github.com/benforcapita/marrow-engine/pull/56): right, right, down moved the marker from (1,1) to (3,2), and the window closed cleanly, exit 0.
+- **PR 2 (`platform/06-pr2`, PR #49)**: Merged (`eng-platform`, windowed lifecycle proof under xvfb, step 06 doc closeout); the manual macOS keyboard pass followed in [PR #56](https://github.com/benforcapita/marrow-public/commit/9c132eb38c3c575884b60f1c22242310ff8a9ff4): right, right, down moved the marker from (1,1) to (3,2), and the window closed cleanly, exit 0.

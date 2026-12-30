@@ -55,6 +55,15 @@ source checks/env.sh      # enable direct cargo commands in this shell
 bash checks/verify.sh     # run the same checks as CI
 ```
 
+On Linux without a GPU, install the software Vulkan driver first and select it:
+
+```sh
+sudo apt-get install -y mesa-vulkan-drivers libvulkan1 xvfb libxkbcommon-x11-0
+export VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json)
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-$(mktemp -d)}  # unset in containers; the driver then prints errors that fail tests
+export RUST_TEST_THREADS=1  # Ubuntu 22.04 only: its driver can crash when tests draw in parallel
+```
+
 The first run builds the lint driver. The stable workspace contains only
 runtime code; `lints/` uses a separate nightly toolchain. See the
 [Rust guardrails](docs/rust-guardrails.md) for the failure workflow.

@@ -1,6 +1,7 @@
 import contextlib
 import io
 import re
+import subprocess
 import tempfile
 import tomllib
 import unittest
@@ -407,6 +408,41 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
             with self.subTest(script=script):
                 self.write("checks/mutants.sh", script)
                 self.assertEqual(self.check(consistency.unmutated_crates), expected)
+
+    def test_links_work_for_outsiders(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        self.write(".gitignore", "/target/\n/lints/target/\n/.process\n")
+        private = "https://github.com/benforcapita/marrow-engine"
+        for text, accepted in (
+            (f"[PR 1]({private}/pull/1)", False),
+            (f"[issue 2]({private}/issues/2)", False),
+            (f"[code]({private}/blob/main/README.md)", False),
+            (f"[PR 1]: {private}/pull/1", False),
+            (f"See {private}.", False),
+            ("[code](https://raw.githubusercontent.com/benforcapita/marrow-engine/main/a.rs)", False),
+            ("[lang](https://github.com/benforcapita/narrow-lang)", False),
+            ("[process](../.process/PROCESS.md)", False),
+            ("[process]: ../.process/PROCESS.md", False),
+            ('<a href="../target/graph.html">graph</a>', False),
+            ("[PR 1](https://github.com/benforcapita/marrow-public/commit/abc)", True),
+            ("See https://github.com/benforcapita/marrow-public.", True),
+            ("[plugin](https://github.com/obra/superpowers)", True),
+            ("[target](https://example.com/target/page)", True),
+            ("[design](lld/target.md#target)", True),
+            ("PR 1 of `marrow-engine`, issue 2 and `.process/PROCESS.md`", True),
+        ):
+            with self.subTest(text=text):
+                self.write("docs/a.md", f"# A\n\n{text}\n")
+                found = self.check(consistency.private_links)
+                self.assertEqual(found == [], accepted, found)
+                self.assertTrue(all(error.startswith("docs/a.md:3: ") for error in found))
+        # Generated copies are never published.
+        self.write("docs/a.md")
+        self.write(".process/plugin/README.md", f"[PR 1]({private}/pull/1)")
+        # A tool's folder can ignore itself.
+        self.write(".superpowers/sdd/.gitignore", "*\n")
+        self.write(".superpowers/sdd/brief.md", f"[PR 1]({private}/pull/1)")
+        self.assertEqual(self.check(consistency.private_links), [])
 
 
 if __name__ == "__main__":

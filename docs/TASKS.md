@@ -9,7 +9,7 @@ not claims about what works today.
 
 ## Where we left off
 
-**29 December 2026: step 07 is built and its three PRs are merged: 2D and `capture`, 3D, and enlarging in a window with `play`. [PR 62](https://github.com/benforcapita/marrow-engine/pull/62) answers the last review and waits for Ben.**
+**29 December 2026: step 07 is built and its three PRs are merged: 2D and `capture`, 3D, and enlarging in a window with `play`. PR 62 answers the last review.**
 Update this section whenever work stops. The [trace](wiki/traceability.md#19-platform-and-gpu-design) has the reasoning and evidence.
 
 | Part | State |
@@ -21,7 +21,7 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#19-pla
 | Scenes (step 05) | Built ([D058](wiki/decisions.md#d058)): `TypeRegistry`, `.scene.json` and `.prefab.json` files, nested prefabs with overrides, all-or-nothing startup spawning, saving, JSON Schema export, `start_scene` in `game.toml`, and scene checks in `eng check` |
 | Production bricks | `render-retro` draws 2D and 3D (step 07). Six manifest-only planned MVP bricks (`input`, `audio`, `collision`, `hud`, `tween`, `debug`) follow in steps 08 to 11 ([D033](wiki/decisions.md#d033), [D057](wiki/decisions.md#d057)) |
 | [Testing suite](wiki/kernel.md#the-testing-suite) | Eight test bricks (including `testing-keys` and `testing-renderer`), four kinds of entity, six kernel scenarios, four offscreen GPU proofs, four renderer scenarios (`flat` and `deep`), two windowed proofs, four-adapter control parity suite, and cross-adapter graph parity suite, all passing. Run `cargo run -p testing-suite`, or `-- play --game deep` to see one in a window |
-| Platform & GPU (step 06) | Built ([PR #48](https://github.com/benforcapita/marrow-engine/pull/48) for `eng-gpu`, `testing-keys`, `testing-renderer`, and offscreen proofs; [PR #49](https://github.com/benforcapita/marrow-engine/pull/49) for `eng-platform` and windowed lifecycle proof; [PR #52](https://github.com/benforcapita/marrow-engine/pull/52) for Issues #51 and #50 hardening, [D066](wiki/decisions.md#d066)). Manual macOS keyboard pass done 2026-12-29 (`cargo run -p testing-suite -- --manual-keyboard`): arrow-key events injected at the macOS level by the agent's computer-control tool, not typed by hand, moved the marker exactly: right, right, down, from (1,1) to (3,2). Left and up were not tried. Clean close, exit 0. |
+| Platform & GPU (step 06) | Built ([PR #48](https://github.com/benforcapita/marrow-public/commit/d895257fb3d95737857f718789265a72e30acea4) for `eng-gpu`, `testing-keys`, `testing-renderer`, and offscreen proofs; [PR #49](https://github.com/benforcapita/marrow-public/commit/e5fc71fd9e5721fddf4dad58e3cd67483487613b) for `eng-platform` and windowed lifecycle proof; [PR #52](https://github.com/benforcapita/marrow-public/commit/26b14abd366447560bca195f45ba1580e9874daa) for Issues #51 and #50 hardening, [D066](wiki/decisions.md#d066)). Manual macOS keyboard pass done 2026-12-29 (`cargo run -p testing-suite -- --manual-keyboard`): arrow-key events injected at the macOS level by the agent's computer-control tool, not typed by hand, moved the marker exactly: right, right, down, from (1,1) to (3,2). Left and up were not tried. Clean close, exit 0. |
 | Renderer (step 07) | Built ([D073](wiki/decisions.md#d073)): `every_tick`, `eng-assets`, the picture target, 2D, 3D, text, `capture`, and whole-number enlarging in a window |
 | Steps 08 to 15 | Not started. |
 

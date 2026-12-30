@@ -9,6 +9,7 @@ Every rule here comes from mistakes that reviews kept finding
 import hashlib
 import json
 import re
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -25,6 +26,10 @@ UNQUOTED_APPROVALS = {"D030", "D031", "D032", "D050", "D054", "D059"}
 BEFORE_VISION_CHECK = {"00", "01", "01a", "02", "03", "04", "05", "06", "10a", "15a"}
 # The parts of AGENTS.md whose list items every design is compared with.
 ARCHITECTURE = ("The rule everything follows", "Design principles", "Architecture summary", "Rules for brick code")
+PUBLIC_REPO = "marrow-public"
+OWN_REPO = re.compile(r"\b(?:github|githubusercontent)\.com/(?:repos/)?benforcapita/([\w.-]+)", re.I)
+# Inline links, reference definitions and HTML attributes.
+LINK_TARGET = re.compile(r"""(?:\]\(\s*<?|^\s*\[[^\]]+\]:\s*<?|\b(?:href|src)=["'])([^\s)>"']+)""")
 IN_CHAT = r"\bin (?:chat|a call)\b"
 # The functions that may make a call banned in clippy.toml. A new one belongs
 # here only when it cannot call one of these.
@@ -530,10 +535,38 @@ def unmutated_crates(root):
                 yield f"checks/mutants.sh: add -p {name}"
 
 
+def markdown_files(root):
+    """Every page that git does not ignore, whichever .gitignore says so."""
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.md"],
+                            check=True, capture_output=True, text=True).stdout
+    return [path for name in sorted(set(listed.split("\0")) - {""}) if (path := root / name).is_file()]
+
+
+def ignored_names(root):
+    listed = root / ".gitignore"
+    lines = listed.read_text().split() if listed.is_file() else []
+    return {line.strip("/").rpartition("/")[2] for line in lines if not line.startswith("#")}
+
+
+def private_links(root):
+    """The documents are published, and outsiders can open only the public copy."""
+    hidden = ignored_names(root)
+    for path in markdown_files(root):
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            where = f"{path.relative_to(root)}:{number}"
+            for repo in OWN_REPO.findall(line):
+                if repo.lower().removesuffix(".git").rstrip(".") != PUBLIC_REPO:
+                    yield (f"{where}: outsiders cannot open {repo}; link the {PUBLIC_REPO} commit that says "
+                           "'Synced from' with the PR's number, or keep the text without a link")
+            for target in LINK_TARGET.findall(line):
+                if "://" not in target and hidden & set(target.partition("#")[0].split("/")):
+                    yield f"{where}: {target} is gitignored, so a fresh clone does not have it; name it in plain text"
+
+
 RULES = (undocumented_codes, undocumented_settings, undocumented_commands, missing_plan_files,
          built_before_approval, unfit_designs, unreviewed_designs, asking_renderers, removed_gates,
          loose_compile_failures, unchecked_compile_failures,
-         silenced_bans, unsourced_approvals, shell_traps, unmutated_crates)
+         silenced_bans, unsourced_approvals, shell_traps, unmutated_crates, private_links)
 
 
 def main():

@@ -3,6 +3,8 @@ import unittest
 from datetime import date
 from pathlib import Path
 
+import consistency
+
 
 LOG = Path("docs/wiki/decisions.md")
 
@@ -27,8 +29,8 @@ class Wiki(unittest.TestCase):
                 self.assertIn("](", fields["Source"], "Link a source for the decision")
 
     def test_wiki_links(self):
-        pages = [Path("README.md"), Path("AGENTS.md"), Path("CLAUDE.md"),
-                 *Path("docs").rglob("*.md")]
+        pages = consistency.markdown_files(Path())
+        self.assertIn(Path("checks/vision_cases/render-retro-first-draft.md"), pages)
         for page in pages:
             text = re.sub(r"```.*?```", "", page.read_text(), flags=re.S)
             for link in re.findall(r"\]\(([^)]+)\)", text):

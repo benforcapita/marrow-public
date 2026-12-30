@@ -29,7 +29,7 @@ date in the source when known. Use an actual source, not an inferred approval.
 - **Title:** Short, searchable name
 - **Recorded:** YYYY-MM-DD
 - **Status:** Accepted
-- **Source:** Who decided, with a link to the relevant design, rule, PR or code
+- **Source:** Who decided, with a link to the relevant design, rule or code
 - **Decision:** What changes and which part of the engine it affects
 - **Why:** Problem, alternatives and reason for the choice
 - **Impact:** Trade-off, affected contracts and how to verify the result
@@ -44,6 +44,14 @@ For example, [D006](decisions.md#d006) records the adapter boundary; the
 exact public API belongs in a later record once chosen. Do not turn
 an illustrative signature into a requirement.
 
+## Link for outsiders
+
+These documents are copied to the public `marrow-public`, whose readers cannot
+open this repository ([D078](decisions.md#d078)). Name a PR, issue, commit or
+CI run in plain text, such as "PR 62". To link a merged PR, use its commit in
+`marrow-public`: the one whose message says `Synced from` with the PR's number.
+Never link a gitignored path such as `.process/`.
+
 ## Record the conversation
 
 Add Ben's questions and directions to the current day's section of the
@@ -56,4 +64,4 @@ suggestions Ben has not answered as open, never as approved.
 - Update the affected wiki page, LLD, checklist and any changed agent instructions. Keep implementation details in the LLD and the rationale in the log.
 - Run `PYTHONPATH=checks python3 -m unittest test_wiki` from the root for a quick check of records and local links.
 - Run `bash checks/verify.sh` and the [remaining required checks](../../AGENTS.md#definition-of-done). Treat missing coverage as a gap, not a pass.
-- Link the decision IDs and evidence in the PR. If no decision changed, say why. Do not merge, publish or deploy without Ben's written approval.
+- Link the decision IDs and evidence in the PR description. If no decision changed, say why. Do not merge, publish or deploy without Ben's written approval.
