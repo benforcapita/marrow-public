@@ -6,6 +6,7 @@ pub mod deep;
 mod entities;
 pub mod gpu;
 pub mod retro;
+mod walk;
 
 use eng_brick::{GameManifest, LinkedGame, LinkedRuntime, NativeBrick, link};
 use eng_core::{Event, FrameCount, Phase, Slot};

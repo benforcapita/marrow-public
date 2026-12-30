@@ -1,7 +1,7 @@
 //! The GPU fixture: a small game drawn through the runtime-mediated handoff.
 //! The host creates the session, passes the access into the renderer's
-//! constructor and never touches a pixel itself; the harness injects `Key`
-//! events and the fixture entity asks for its cells with `Paint`.
+//! constructor and never touches a pixel itself; the harness sends keys and the
+//! fixture entity asks for its cells with `Paint`.
 
 use std::collections::BTreeMap;
 
@@ -9,8 +9,11 @@ use eng_brick::{GameManifest, LinkedGame, LinkedRuntime, ManifestError, NativeBr
 use eng_core::{FrameCount, InspectValue, Me, SystemError};
 use eng_gpu::{AdapterOverride, GpuAccess, Mode, Session};
 use eng_platform::error::PlatformError;
-use testing_keys::{self as keys, Key};
+use eng_platform::input::DeviceInput;
+use input::{Action, Bind};
 use testing_renderer::{self as renderer, Paint};
+
+use crate::retro::{press, to_platform};
 
 const WIDTH: usize = 64;
 const HEIGHT: usize = 36;
@@ -22,8 +25,8 @@ const WHITE: u64 = 0xFFFF_FFFF;
 
 /// The game the GPU scenarios compose, as a game.toml a real game could ship.
 const GPU_GAME: &str = r#"
-[bricks.keys]
-version = "1.0.0"
+[bricks.input]
+version = "0.1.0"
 
 [bricks.renderer]
 version = "1.0.0"
@@ -36,23 +39,38 @@ fn text<E: std::fmt::Debug>(error: E) -> String {
     format!("{error:?}")
 }
 
-/// The one entity of the fixture world. It holds the marker, moves it on key
-/// presses and asks for the static cells plus the marker on every tick.
+/// The one entity of the fixture world. It holds the marker, moves it once for
+/// each press of an arrow key and asks for the static cells plus the marker on every tick.
 struct Fixture {
     x: i64,
     y: i64,
 }
 
 impl Fixture {
-    fn key(&mut self, key: &Key, _: &mut Me) -> Outcome {
-        if key.pressed {
-            match key.code {
-                0 => self.x -= 1,
-                1 => self.x += 1,
-                2 => self.y -= 1,
-                3 => self.y += 1,
+    fn act(&mut self, action: &Action, _: &mut Me) -> Outcome {
+        if action.pressed && action.changed {
+            match action.action.as_str() {
+                "left" => self.x -= 1,
+                "right" => self.x += 1,
+                "up" => self.y -= 1,
+                "down" => self.y += 1,
                 _ => {}
             }
+        }
+        Ok(())
+    }
+
+    fn bind(&self, me: &mut Me) -> Outcome {
+        for (key, action) in [
+            ("ArrowLeft", "left"),
+            ("ArrowRight", "right"),
+            ("ArrowUp", "up"),
+            ("ArrowDown", "down"),
+        ] {
+            me.send(Bind {
+                key: key.into(),
+                action: action.into(),
+            });
         }
         Ok(())
     }
@@ -73,7 +91,7 @@ impl Fixture {
 /// Defines the fixture entity kind: one instance at start at cell (1,1).
 fn define(game: &mut LinkedGame) {
     game.entity("fixture", |kind| {
-        kind.uses(keys::NAME)
+        kind.uses(input::NAME)
             .uses(renderer::NAME)
             .at_start(Fixture { x: 1, y: 1 })
             .inspect_with(|fixture| {
@@ -82,7 +100,8 @@ fn define(game: &mut LinkedGame) {
                     ("y".into(), InspectValue::I64(fixture.y)),
                 ])
             })
-            .on(Fixture::key)
+            .on(Fixture::act)
+            .every_tick(Fixture::bind)
             .every_tick(Fixture::paint);
     });
 }
@@ -93,7 +112,7 @@ fn linked(
     manifest: &str,
     more: impl IntoIterator<Item = NativeBrick>,
 ) -> Result<LinkedGame, ManifestError> {
-    let mut bricks = vec![keys::brick()?, renderer::brick(access)?];
+    let mut bricks = vec![input::brick()?, renderer::brick(access)?];
     bricks.extend(more);
     link(&GameManifest::parse("game.toml", manifest)?, &bricks)
 }
@@ -166,6 +185,23 @@ fn assert_frame(got: &[u8], want: &[u8], label: &str) -> Verdict {
     Ok(())
 }
 
+/// Plays some ticks. The keys named with a tick go down in it, for that tick only.
+fn play(runtime: &mut LinkedRuntime, ticks: u64, keys: &[(u64, &'static str)]) -> Verdict {
+    for _ in 0..ticks {
+        let next = runtime.tick().0 + 1;
+        let down = keys.iter().filter(|(tick, _)| *tick == next);
+        let down: Vec<_> = down
+            .map(|(_, key)| DeviceInput::Key {
+                key,
+                pressed: true,
+                changed: true,
+            })
+            .collect();
+        turn(runtime, &down).map_err(text)?;
+    }
+    Ok(())
+}
+
 /// Runs the scripted input game, verifies the full frame before and after
 /// input, and returns the post-input bytes for the determinism comparison.
 fn scripted_frame() -> Result<Vec<u8>, String> {
@@ -175,19 +211,7 @@ fn scripted_frame() -> Result<Vec<u8>, String> {
     let before = session.readback().map_err(text)?;
     assert_frame(&before, &expected_frame((1, 1)), "before input")?;
 
-    runtime
-        .run_with_input(FrameCount(6), |tick, input| match tick.0 {
-            5 => input.send(Key {
-                code: 1,
-                pressed: true,
-            }),
-            8 => input.send(Key {
-                code: 3,
-                pressed: true,
-            }),
-            _ => {}
-        })
-        .map_err(text)?;
+    play(&mut runtime, 6, &[(5, "ArrowRight"), (8, "ArrowDown")])?;
     runtime.draw().map_err(text)?;
     let after = session.readback().map_err(text)?;
     // Start (1,1), right pressed at tick 5, down at tick 8.
@@ -214,16 +238,7 @@ pub fn input_moves_the_frame() -> Verdict {
 /// adapter was ever requested.
 pub fn simulation_only_never_touches_the_gpu() -> Verdict {
     let (mut runtime, _session) = gpu_game(&Mode::Dormant, AdapterOverride::None)?;
-    runtime
-        .run_with_input(FrameCount(10), |tick, input| {
-            if tick.0 == 5 {
-                input.send(Key {
-                    code: 1,
-                    pressed: true,
-                });
-            }
-        })
-        .map_err(text)?;
+    play(&mut runtime, 10, &[(5, "ArrowRight")])?;
     runtime.draw().map_err(text)?;
     runtime.draw().map_err(text)?;
     let snapshots = runtime.inspect().map_err(text)?;
@@ -288,51 +303,14 @@ struct WindowProbe {
     presented_at_suspend: Option<u64>,
     presented_during_suspension: u64,
     presented_after_reshow: u64,
+    pointers: Vec<DeviceInput>,
 }
 
-/// The fixture's movement vocabulary: arrow keys map to cell moves, every
-/// other key is ignored.
-fn key_code(code: eng_platform::input::RawKeyCode) -> Option<u64> {
-    use eng_platform::input::RawKeyCode;
-    match code {
-        RawKeyCode::ArrowLeft => Some(0),
-        RawKeyCode::ArrowRight => Some(1),
-        RawKeyCode::ArrowUp => Some(2),
-        RawKeyCode::ArrowDown => Some(3),
-        _ => None,
-    }
-}
-
-/// Runs due ticks, landing drained raw input as `Key` events on the first
-/// due tick of the batch, once. Shared by the scripted windowed proof and
-/// the manual keyboard pass.
-fn run_turn(
-    runtime: &mut LinkedRuntime,
-    ticks: u32,
-    inputs: &[eng_platform::input::RawInput],
-) -> Result<(), PlatformError> {
-    use eng_platform::input::RawInput;
-    let mut unspent = Some(inputs);
-    runtime
-        .run_with_input(FrameCount(u64::from(ticks)), |_, input| {
-            let Some(batch) = unspent.take() else {
-                return;
-            };
-            for raw in batch {
-                let RawInput::Key(key) = raw else {
-                    continue;
-                };
-                let Some(code) = key_code(key.code) else {
-                    continue;
-                };
-                input.send(Key {
-                    code,
-                    pressed: key.pressed,
-                });
-            }
-        })
-        .map_err(runtime_error_to_platform)
-        .map(drop)
+/// Plays one tick with its input. Shared by the scripted proofs and the manual
+/// keyboard pass.
+fn turn(runtime: &mut LinkedRuntime, inputs: &[DeviceInput]) -> Result<(), PlatformError> {
+    press(runtime, inputs).map_err(to_platform)?;
+    runtime.step().map(drop).map_err(runtime_error_to_platform)
 }
 
 /// Reads the marker entity's cell out of the runtime for the close report.
@@ -401,7 +379,7 @@ pub fn windowed_lifecycle() -> Verdict {
     if !windowed_proof_enabled() {
         return Ok(());
     }
-    use eng_platform::input::{RawInput, RawKey, RawKeyCode};
+    use eng_platform::input::{RawInput, RawKey, RawKeyCode, RawPointer};
     use eng_platform::windowed::{
         PilotCommand, WindowedHooks, adapter_override_from_env, run_windowed,
     };
@@ -416,7 +394,7 @@ pub fn windowed_lifecycle() -> Verdict {
             360,
             WindowedHooks::new(
                 compose_game,
-                |_, _, _| Ok(()),
+                |_, _| Ok(()),
                 |_| Ok(()),
                 |_| String::new(),
                 |_| vec![PilotCommand::Close],
@@ -444,13 +422,15 @@ pub fn windowed_lifecycle() -> Verdict {
             compose_game(access)
         }
     };
-    let turn = {
+    let probed_turn = {
         let probe = Arc::clone(&probe);
         let access_slot = Arc::clone(&access_slot);
-        move |runtime: &mut LinkedRuntime, ticks: u32, inputs: &[RawInput]| {
+        move |runtime: &mut LinkedRuntime, inputs: &[DeviceInput]| {
             {
                 let mut probe = probe.lock().unwrap_or_else(|p| p.into_inner());
                 probe.turns_with_ticks += 1;
+                let pointer = |input: &&DeviceInput| matches!(input, DeviceInput::Pointer { .. });
+                probe.pointers.extend(inputs.iter().filter(pointer));
                 let access = *access_slot.lock().unwrap_or_else(|p| p.into_inner());
                 let size = access.and_then(|access| access.target_size());
                 let presented_now = access.map_or(0, |a| a.presented_frames());
@@ -467,7 +447,7 @@ pub fn windowed_lifecycle() -> Verdict {
                     }
                 }
             }
-            run_turn(runtime, ticks, inputs)
+            turn(runtime, inputs)
         }
     };
     let draw = {
@@ -538,15 +518,18 @@ pub fn windowed_lifecycle() -> Verdict {
                 width: 640,
                 height: 360,
             },
-            3 if frames >= 40 => PilotCommand::Input(RawInput::Key(RawKey {
+            3 if frames >= 35 => {
+                PilotCommand::Input(RawInput::Pointer(RawPointer::Moved { x: 12.0, y: 34.0 }))
+            }
+            4 if frames >= 40 => PilotCommand::Input(RawInput::Key(RawKey {
                 code: RawKeyCode::ArrowRight,
                 pressed: true,
             })),
-            4 if frames >= 41 => PilotCommand::Input(RawInput::Key(RawKey {
+            5 if frames >= 41 => PilotCommand::Input(RawInput::Key(RawKey {
                 code: RawKeyCode::ArrowRight,
                 pressed: false,
             })),
-            5 if frames >= 60 => PilotCommand::Close,
+            6 if frames >= 60 => PilotCommand::Close,
             _ => return vec![],
         };
         stage += 1;
@@ -557,7 +540,7 @@ pub fn windowed_lifecycle() -> Verdict {
         "marrow windowed proof",
         640,
         360,
-        WindowedHooks::new(compose, turn, draw, close, pilot),
+        WindowedHooks::new(compose, probed_turn, draw, close, pilot),
     )
     .map_err(text)?;
     println!("{report}");
@@ -583,6 +566,18 @@ pub fn windowed_lifecycle() -> Verdict {
     }
     if probe.presented_after_reshow == 0 {
         return Err("no 640x360 frame was presented after re-show from suspension".into());
+    }
+    let pointer = DeviceInput::Pointer {
+        x: 12.0,
+        y: 34.0,
+        width: 640,
+        height: 360,
+    };
+    if !probe.pointers.contains(&pointer) {
+        return Err(format!(
+            "the scripted pointer came without the size of its window: {:?}",
+            probe.pointers
+        ));
     }
     if !report.ends_with("\"marker_x\":2}") {
         return Err(format!(
@@ -653,7 +648,7 @@ pub fn manual_keyboard(adapter: AdapterOverride) -> Result<serde_json::Value, Pl
                 eprintln!("{instruction}");
                 Ok(runtime)
             },
-            run_turn,
+            turn,
             |runtime: &mut LinkedRuntime| runtime.draw().map_err(runtime_error_to_platform),
             close,
             |_| vec![],
@@ -690,7 +685,7 @@ pub fn windowed_failure_releases_session() -> Verdict {
         180,
         WindowedHooks::new(
             failed_compose,
-            |_, _, _| {
+            |_, _| {
                 Err(PlatformError::new(
                     "platform.device_lost",
                     "simulated unrecoverable hook failure",
@@ -755,39 +750,8 @@ mod tests {
     }
 
     #[test]
-    fn input_lands_once_on_the_first_of_several_due_ticks() -> Verdict {
-        use eng_platform::input::{RawInput, RawKey, RawKeyCode};
-        let session = Session::create(&Mode::Dormant, AdapterOverride::None).map_err(text)?;
-        let mut game = linked(&session.access(), GPU_GAME, []).map_err(text)?;
-        define(&mut game);
-        game.entity("witness", |kind| {
-            kind.uses(keys::NAME)
-                .at_start(0)
-                .inspect_with(|tick| BTreeMap::from([("tick".into(), InspectValue::U64(*tick))]))
-                .on(|tick: &mut u64, _: &Key, me: &mut Me| {
-                    *tick = me.tick().0;
-                    Ok(())
-                });
-        });
-        let mut runtime = game.initialize().map_err(text)?;
-        let press = RawInput::Key(RawKey {
-            code: RawKeyCode::ArrowRight,
-            pressed: true,
-        });
-        run_turn(&mut runtime, 4, &[press]).map_err(text)?;
-        assert_eq!(marker_cell(&runtime), Ok((2, 1)));
-        let snapshots = runtime.inspect().map_err(text)?;
-        let witness = snapshots.iter().find(|entity| entity.kind == "witness");
-        assert_eq!(
-            witness.and_then(|entity| entity.values.get("tick")),
-            Some(&InspectValue::U64(1))
-        );
-        Ok(())
-    }
-
-    #[test]
     fn a_refused_manifest_keeps_its_code_and_place() -> Verdict {
-        let refused = GameManifest::parse("game.toml", "[bricks.keys]\nversion = 1\n");
+        let refused = GameManifest::parse("game.toml", "[bricks.input]\nversion = 1\n");
         let error = refused.err().ok_or("accepted a number as a version")?;
         let mapped = manifest_error_to_platform(error.clone());
         assert_eq!(
@@ -821,17 +785,6 @@ mod tests {
         let failed = marker_cell(&runtime).map_err(|error| error.code);
         assert_eq!(failed, Err("runtime.failed"));
         Ok(())
-    }
-
-    #[test]
-    fn arrow_keys_map_to_fixture_movement_codes() {
-        use eng_platform::input::RawKeyCode;
-        assert_eq!(key_code(RawKeyCode::ArrowLeft), Some(0));
-        assert_eq!(key_code(RawKeyCode::ArrowRight), Some(1));
-        assert_eq!(key_code(RawKeyCode::ArrowUp), Some(2));
-        assert_eq!(key_code(RawKeyCode::ArrowDown), Some(3));
-        assert_eq!(key_code(RawKeyCode::Space), None);
-        assert_eq!(key_code(RawKeyCode::Unidentified), None);
     }
 
     #[test]

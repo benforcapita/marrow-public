@@ -129,16 +129,18 @@ On the first error, skip later systems and all entities, and stop. A new entity
 takes part from the tick after its creation. One that left handles nothing more
 and is gone before the next tick ([D027](../wiki/decisions.md#d027)).
 
-Deliver startup events on tick 1; a drawing at tick 0 already shows them. An event sent in any phase reaches every
-phase of the next tick, in the order sent ([D028](../wiki/decisions.md#d028)). All readers see
-the same batch, which also includes host input queued for that tick. A draw
+Deliver startup events on tick 1; a drawing at tick 0 already shows them. An event sent
+in any phase reaches every phase of the next tick, in the order sent
+([D028](../wiki/decisions.md#d028)). All readers see the same batch, which also includes
+host input queued for that tick. A draw
 system reads what was sent during the latest tick, however often the host draws. It
 does not see host input ([D080](../wiki/decisions.md#d080)).
 
 Each event type has a list of sent and a list of arrived events. At tick start,
 move sent to arrived and drop the batch before it. For a drawing the two lists change
-places, and change back after it. Nothing is kept for drawing, so storage stays flat however the host draws. Sending never conflicts with reading;
-two senders of one type need an order.
+places, and change back after it. Nothing is kept for drawing, so storage stays flat
+however the host draws. Sending never conflicts with reading; two senders of one type
+need an order.
 
 ## Cost
 

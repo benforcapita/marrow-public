@@ -1,6 +1,6 @@
 //! The windowed run. One window on the main thread, the GPU session built
-//! on its surface, and a loop that paces fixed ticks, drains raw input
-//! strictly between them, draws once per redraw request and obeys the
+//! on its surface, and a loop that paces fixed ticks, hands each one its
+//! input, draws once per redraw request and obeys the
 //! lifecycle. The caller composes the runtime, injects input and inspects
 //! state through its own hooks; a pilot closure can script resize, input
 //! and close for proofs.
@@ -16,7 +16,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::Window;
 
 use crate::PlatformError;
-use crate::input::{InputCapture, RawInput};
+use crate::input::{DeviceInput, InputCapture, RawInput};
 use crate::lifecycle::{Lifecycle, Presentation, SurfaceAction, WindowFact};
 use crate::pacing::Pacer;
 
@@ -74,7 +74,7 @@ pub fn parse_adapter_override(value: Option<&str>) -> Result<AdapterOverride, Pl
 }
 
 type ComposeHook<R> = Box<dyn FnOnce(&GpuAccess) -> Result<R, PlatformError>>;
-type TurnHook<R> = Box<dyn FnMut(&mut R, u32, &[RawInput]) -> Result<(), PlatformError>>;
+type TurnHook<R> = Box<dyn FnMut(&mut R, &[DeviceInput]) -> Result<(), PlatformError>>;
 type DrawHook<R> = Box<dyn FnMut(&mut R) -> Result<(), PlatformError>>;
 type CloseHook<R> = Box<dyn FnOnce(&R) -> String>;
 type PilotHook = Box<dyn FnMut(u64) -> Vec<PilotCommand>>;
@@ -83,8 +83,9 @@ type PilotHook = Box<dyn FnMut(u64) -> Vec<PilotCommand>>;
 ///
 /// - `compose` receives the GPU access once, before the loop runs, and
 ///   builds the caller's runtime (linked bricks, fixture entities).
-/// - `turn` runs the due fixed ticks with the inputs drained since the
-///   last batch; how inputs become events is the caller's injection hook.
+/// - `turn` runs one fixed tick with the input of that tick; how it reaches
+///   the game is up to the caller. When several ticks are due at once, the
+///   first gets what changed and the others the keys that are still down.
 /// - `draw` runs once per redraw request while presentation is live.
 /// - `close` inspects the runtime and produces the final report.
 /// - `pilot` receives the frames elapsed so far (total fixed ticks run)
@@ -104,7 +105,7 @@ pub struct WindowedHooks<R> {
 impl<R> WindowedHooks<R> {
     pub fn new(
         compose: impl FnOnce(&GpuAccess) -> Result<R, PlatformError> + 'static,
-        turn: impl FnMut(&mut R, u32, &[RawInput]) -> Result<(), PlatformError> + 'static,
+        turn: impl FnMut(&mut R, &[DeviceInput]) -> Result<(), PlatformError> + 'static,
         draw: impl FnMut(&mut R) -> Result<(), PlatformError> + 'static,
         close: impl FnOnce(&R) -> String + 'static,
         pilot: impl FnMut(u64) -> Vec<PilotCommand> + 'static,
@@ -232,6 +233,9 @@ impl<R> App<R> {
     }
 
     fn apply(&mut self, event_loop: &ActiveEventLoop, fact: WindowFact) {
+        if let WindowFact::Resized { width, height } = fact {
+            self.capture.resized(width, height);
+        }
         let decision = self.lifecycle.apply(fact);
         match decision.surface {
             Some(SurfaceAction::Reconfigure { width, height }) => {
@@ -446,13 +450,15 @@ impl<R> ApplicationHandler for App<R> {
         self.clock = now;
         let due = self.pacer.turn(elapsed);
         if due.ticks > 0 {
-            let runtime = match self.runtime.as_mut() {
-                Some(runtime) => runtime,
-                None => return,
+            let Some(runtime) = self.runtime.as_mut() else {
+                return;
             };
-            let inputs = self.capture.drain();
             self.frames += u64::from(due.ticks);
-            if let Err(error) = (self.hooks.turn)(runtime, due.ticks, &inputs) {
+            let turn = &mut self.hooks.turn;
+            let played = self
+                .capture
+                .each_tick(due.ticks, |inputs| turn(runtime, inputs));
+            if let Err(error) = played {
                 self.fail(event_loop, error);
                 return;
             }

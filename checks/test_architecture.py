@@ -400,6 +400,15 @@ class Boundaries(unittest.TestCase):
                 errors = list(violations(graph(("eng-assets", forbidden, None), members=("eng-assets",))))
                 self.assertTrue(errors and "eng-assets" in errors[0], errors)
 
+    def test_the_input_brick_knows_the_kernel_and_nothing_else(self):
+        accepted = list(violations(graph(("input", "eng-core", None), ("input", "eng-brick", None),
+                                         members=("input", "eng-brick", "eng-core"))))
+        self.assertEqual(accepted, [])
+        for forbidden in ("eng-platform", "eng-control", "render-retro"):
+            with self.subTest(forbidden=forbidden):
+                errors = list(violations(graph(("input", forbidden, None), members=("input",))))
+                self.assertTrue(any(f"input -> {forbidden}" in error for error in errors), errors)
+
     def test_eng_gpu_is_kernel_free(self):
         accepted = list(violations(graph(
             ("eng-gpu", "wgpu", None),
@@ -468,16 +477,15 @@ class Boundaries(unittest.TestCase):
             ("testing-renderer", "eng-brick", None),
             ("testing-renderer", "eng-gpu", None),
             ("testing-renderer", "wgpu", None),
-            ("testing-keys", "eng-core", None),
-            ("testing-keys", "eng-brick", None),
-            ("testing-keys", "testing-environment", None),
+            ("input", "eng-core", None),
+            ("input", "eng-brick", None),
             ("testing-suite", "eng-gpu", None),
             ("eng-gpu", "wgpu", None),
         ]
-        members = ("testing-renderer", "testing-keys", "testing-suite", "eng-gpu")
+        members = ("testing-renderer", "input", "testing-suite", "eng-gpu")
         self.assertEqual(list(violations(graph(*edges, members=members))), [])
         for beggar in ("testing-spawner", "testing-weapon", "testing-collision",
-                       "testing-screen", "testing-faulty", "testing-checker", "testing-keys"):
+                       "testing-screen", "testing-faulty", "testing-checker", "input"):
             with self.subTest(brick=beggar):
                 errors = list(violations(graph(
                     (beggar, "eng-gpu", None),
@@ -493,7 +501,7 @@ class Boundaries(unittest.TestCase):
                     members=(allowed,),
                 )))
                 self.assertEqual(errors, [])
-        for forbidden in ("testing-spawner", "testing-keys", "testing-suite",
+        for forbidden in ("testing-spawner", "input", "testing-suite",
                           "eng-cli", "eng-control", "eng-core", "eng-brick", "eng-scene"):
             with self.subTest(forbidden=forbidden):
                 errors = list(violations(graph(

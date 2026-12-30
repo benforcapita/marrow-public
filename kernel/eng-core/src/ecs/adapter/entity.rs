@@ -280,7 +280,7 @@ impl<V: Send + Sync + 'static> Kind<V> {
         self.makers.push(Box::new(move |world| {
             channel::<E>(world);
             let arrived = world.resource::<Arrived<E>>();
-            arrived.this_tick().iter().map(&make).collect()
+            arrived.readable().iter().map(&make).collect()
         }));
         self
     }
@@ -303,7 +303,7 @@ impl<V: Send + Sync + 'static> Kind<V> {
                             react(values, event, me)
                         })
                     };
-                    for event in arrived.this_tick() {
+                    for event in arrived.readable() {
                         match event.target() {
                             Some(Entity(id)) => tell(id, event)?,
                             None => living.iter().try_for_each(|id| tell(*id, event))?,

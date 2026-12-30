@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "bricks/input",
     "bricks/render-retro",
     "engine/eng-assets",
     "engine/eng-gpu",

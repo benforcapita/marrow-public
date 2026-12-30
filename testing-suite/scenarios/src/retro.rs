@@ -1,6 +1,7 @@
 //! The games that show what `render-retro` can do. `flat` is a 2D game: a hero
 //! walks through a level, past a crate behind her and one in front of her.
-//! [`deep`] is a 3D one. All content is made in Rust, because reading files arrives in step 10.
+//! [`deep`] is a 3D one, and in [`walk`] keys move the hero. All content is made in
+//! Rust, because reading files arrives in step 10.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -11,17 +12,20 @@ use std::rc::Rc;
 use eng_assets::{
     AssetError, Content, FIRST_CHARACTER, Font, Image, LAST_CHARACTER, Library, Map, Sprite,
 };
-use eng_brick::{GameManifest, LinkedGame, LinkedRuntime, link};
+use eng_brick::{
+    ControlArgs, ControlError, ControlValue, GameManifest, LinkedGame, LinkedRuntime, link,
+};
 use eng_control::capture::{self, TakePicture};
 use eng_control::{EngineError, ErrorClass};
-use eng_core::{Entity, FrameCount, InspectValue, Me, SystemError, event};
+use eng_core::{Entity, FrameCount, InspectValue, Me, SystemError, Tick, event};
 use eng_gpu::{AdapterOverride, GpuAccess, GpuError, Mode, Picture, Session};
 use eng_platform::error::PlatformError;
+use eng_platform::input::DeviceInput;
 use eng_platform::windowed::adapter_override_from_env;
 use render_retro::{self as renderer, DrawMap, DrawSprite, DrawText, Focus, View2d};
 
-use crate::deep;
 use crate::gpu::{runtime_error_to_platform, windowed_proof_enabled};
+use crate::{deep, walk};
 
 type Outcome = Result<(), SystemError>;
 type Verdict = Result<(), String>;
@@ -31,7 +35,9 @@ fn text<E: std::fmt::Debug>(error: E) -> String {
 }
 
 const GAME: &str = "[bricks.render-retro]\nversion = \"0.1.0\"\n";
-const WHITE: u64 = 0xFFFF_FFFF;
+const PLAYED: &str =
+    "[bricks.input]\nversion = \"0.1.0\"\n[bricks.render-retro]\nversion = \"0.1.0\"\n";
+pub(crate) const WHITE: u64 = 0xFFFF_FFFF;
 pub const WIDTH: u64 = 320;
 pub const HEIGHT: u64 = 180;
 
@@ -314,7 +320,7 @@ struct Camera {
 }
 
 /// The top of the grass.
-const FLOOR: f32 = ((ROWS - GROUND) * 8) as f32;
+pub(crate) const FLOOR: f32 = ((ROWS - GROUND) * 8) as f32;
 
 fn define(game: &mut LinkedGame) {
     game.entity("hero", |kind| {
@@ -351,6 +357,11 @@ fn define(game: &mut LinkedGame) {
                 Ok(())
             });
     });
+    scenery(game);
+}
+
+/// The level, and a camera that looks a little above the point it follows.
+pub(crate) fn scenery(game: &mut LinkedGame) {
     game.entity("level", |kind| {
         kind.uses(renderer::NAME).at_start(()).every_tick(|(), me| {
             me.send(DrawMap {
@@ -383,6 +394,8 @@ type Define = fn(&mut LinkedGame);
 
 struct Game {
     name: &'static str,
+    /// Its game.toml.
+    manifest: &'static str,
     content: fn() -> Result<Content, AssetError>,
     define: Define,
     /// The size of its picture.
@@ -396,18 +409,27 @@ impl Game {
     }
 }
 
-const GAMES: [Game; 2] = [
+const GAMES: [Game; 3] = [
     Game {
         name: "flat",
+        manifest: GAME,
         content: flat_content,
         define,
         size: (WIDTH, HEIGHT),
     },
     Game {
         name: "deep",
+        manifest: GAME,
         content: deep::content,
         define: deep::define,
         size: (deep::WIDTH, deep::HEIGHT),
+    },
+    Game {
+        name: "walk",
+        manifest: PLAYED,
+        content: flat_content,
+        define: walk::define,
+        size: (WIDTH, HEIGHT),
     },
 ];
 
@@ -431,10 +453,48 @@ fn game(name: &str, code: &str) -> Result<&'static Game, EngineError> {
 fn start(game: &Game, access: &GpuAccess) -> Result<LinkedRuntime, EngineError> {
     let content = (game.content)()
         .map_err(|error| EngineError::project(error.code, error.message, error.hint))?;
-    let manifest = GameManifest::parse("game.toml", GAME)?;
-    let mut linked = link(&manifest, &[renderer::brick(access, &content)?])?;
+    let manifest = GameManifest::parse("game.toml", game.manifest)?;
+    let bricks = [renderer::brick(access, &content)?, input::brick()?];
+    let mut linked = link(&manifest, &bricks)?;
     (game.define)(&mut linked);
     Ok(linked.initialize()?)
+}
+
+/// Sends the input of one tick through the controls, for the tick that opens next.
+pub fn press(runtime: &mut LinkedRuntime, inputs: &[DeviceInput]) -> Result<(), ControlError> {
+    let next = Tick(runtime.tick().0 + 1);
+    for input in inputs {
+        let (control, params) = match *input {
+            DeviceInput::Pointer {
+                x,
+                y,
+                width,
+                height,
+            } => (
+                "cap:input/pointer",
+                ControlArgs::from([
+                    ("x".into(), ControlValue::F32(x)),
+                    ("y".into(), ControlValue::F32(y)),
+                    ("width".into(), ControlValue::U64(width.into())),
+                    ("height".into(), ControlValue::U64(height.into())),
+                ]),
+            ),
+            DeviceInput::Key {
+                key,
+                pressed,
+                changed,
+            } => (
+                "cap:input/key",
+                ControlArgs::from([
+                    ("key".into(), ControlValue::String(key.into())),
+                    ("pressed".into(), ControlValue::Bool(pressed)),
+                    ("changed".into(), ControlValue::Bool(changed)),
+                ]),
+            ),
+        };
+        runtime.enqueue(control, next, &params)?;
+    }
+    Ok(())
 }
 
 /// What the windows of one run showed: each size once, and its last tick.
@@ -469,9 +529,13 @@ pub fn play(
             })
         }
     };
-    let turn = |runtime: &mut LinkedRuntime, ticks: u32, _: &[_]| {
-        let ran = runtime.run(FrameCount(ticks.into()));
-        ran.map(drop).map_err(runtime_error_to_platform)
+    // A game without the input brick has no use for keys.
+    let takes_keys = game.manifest.contains("[bricks.input]");
+    let turn = move |runtime: &mut LinkedRuntime, inputs: &[DeviceInput]| {
+        if takes_keys {
+            press(runtime, inputs).map_err(to_platform)?;
+        }
+        runtime.step().map(drop).map_err(runtime_error_to_platform)
     };
     let draw = {
         let shown = Rc::clone(&shown);
@@ -585,6 +649,11 @@ pub fn open(name: &str, adapter: AdapterOverride) -> Result<(LinkedRuntime, Sess
 
 pub fn from_platform(error: PlatformError) -> EngineError {
     EngineError::new(ErrorClass::Runtime, error.code, error.message, error.hint)
+}
+
+/// A refused input means that the host and the brick disagree.
+pub(crate) fn to_platform(error: ControlError) -> PlatformError {
+    PlatformError::new(error.code, error.message, error.hint)
 }
 
 pub fn to_engine(error: GpuError) -> EngineError {

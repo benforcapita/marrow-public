@@ -886,6 +886,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "input"
+version = "0.1.0"
+dependencies = [
+ "eng-brick",
+ "eng-core",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2030,14 +2038,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "testing-keys"
-version = "0.1.0"
-dependencies = [
- "eng-brick",
- "eng-core",
-]
-
-[[package]]
 name = "testing-renderer"
 version = "0.1.0"
 dependencies = [
@@ -2077,13 +2077,13 @@ dependencies = [
  "eng-gpu",
  "eng-platform",
  "eng-scene",
+ "input",
  "render-retro",
  "serde_json",
  "testing-checker",
  "testing-collision",
  "testing-environment",
  "testing-faulty",
- "testing-keys",
  "testing-renderer",
  "testing-screen",
  "testing-spawner",

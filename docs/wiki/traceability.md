@@ -727,6 +727,7 @@ is a played game repeated exactly?
 | "What are the possible drawbacks of this D051 timing change?" | Tested: `draw` no longer sees an event that the host sends straight into a tick, and ten tests expect the old tick. The order of a hit and the lost health in pictures stays the same. Listed in [D080](decisions.md#d080) and [LLD 08](../lld/08-input-replay.md#pictures-without-a-wait). |
 | "yes", when asked to approve the design with its four choices | [D082](decisions.md#d082). [Plan 08](../plans/08-input-replay.md) is written, with its failing tests before the code of each task. |
 | "yes, i aprove the plam" | Added to [D082](decisions.md#d082). PR 1 is built. |
+| "yes entities recive the commends, you have my permission to merge as i dont see any issues" | [D083](decisions.md#d083), and PR 68 is merged. |
 
 **Built in PR 1:** tasks 1 and 2 of the plan. Six pictures of `flat` and `deep` at ticks
 1, 59 and 119 are byte for byte those of 2, 60 and 120 before the change, and
@@ -736,8 +737,38 @@ reason, because their brick read an event that it sends itself
 
 **Review of PR 1:** one fresh reviewer found no fault in the kernel change. It found
 that the design was wrong to say that no brick relies on `draw` seeing host events:
-controls of the planned `hud` and `debug` bricks do. That is now an
-[open question](../README.md#decisions-for-ben) for step 11. The other findings were
+controls of the planned `hud` and `debug` bricks do. [D083](decisions.md#d083) settles
+what they become. The other findings were
 gaps in documents and one missing case, a drawing at tick 0 after `startup`.
 
-**Next:** Ben reviews PR 1. Then the input brick.
+**Built in PR 2:** tasks 3 to 5. Each test table of the plan was written before its
+code. On macOS, keys that a tool sent through the system walked the hero of `walk` right
+and left and [made her jump](captures/window-walk.png), and the window closed cleanly.
+Scripted input shows the same [before](captures/walk-before.png) and
+[after](captures/walk-after.png) walking 49 pixels to the right, with a click and a jump.
+The tool refused to click there, so clicks in a real window are not tried; the tests
+cover them from the report of the host to the pixels.
+
+**Review of PR 2:** one fresh reviewer found a mistake that the author had seen and
+dismissed: in `walk`, a click landed where the mouse was one tick later. A test shows
+it, the order of two reactions fixes it, and LLD 08 now says why the order matters.
+It also found that nothing tested how the window divides input among several due ticks,
+or that it passes its size on. Both are tested now. The rest were outdated sentences.
+
+**Devin Review of PR 69** raised three points. A click beside the picture took the mark
+of `walk` away; fixed, with a test. A press in the very first tick comes before the first
+bindings, so it is not a new press; LLD 08 now says so. A click followed by more movement
+within the same tick takes the later place, because LLD 08 says that only the last place
+counts. Ben answered "aprove the change put it in merge 69": movement after a click now
+waits for the next tick ([D084](decisions.md#d084)), and PR 69 may be merged with it.
+
+| Ben asked or directed | Outcome |
+| --- | --- |
+| "also check if there are any comments and issues" | No issue is open. PRs 68 and 69 each had a review by another agent, posted from Ben's account, that nobody had read. Everything in them is done in PR 69. |
+
+**What those reviews found:** a misspelled key that an agent sends was ignored without an
+error, and so was a control whose event only `draw` reads. Both are refused now. The
+second check found a test game with the same mistake. `walk` stopped on a window of an
+impossible size. D027 and D028 described drawing as it was before D080.
+
+**Next:** record and replay.

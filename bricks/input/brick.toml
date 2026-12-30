@@ -1,20 +1,40 @@
 name = "input"
 version = "0.1.0"
-status = "planned"
+status = "in-progress"
 provides = ["input"]
 
 [capabilities.input]
-events = ["ActionState"]
-controls = ["press-action"]
+events = ["Key", "Pointer", "Bind", "Action"]
+controls = ["key", "pointer", "press-action"]
 
-[events.ActionState]
-fields = { action = "string", pressed = "bool" }
+[events.Key]
+fields = { key = "string", pressed = "bool", changed = "bool" }
+
+[events.Pointer]
+fields = { x = "f32", y = "f32", width = "u64", height = "u64" }
+
+[events.Bind]
+fields = { key = "string", action = "string" }
+
+[events.Action]
+fields = { action = "string", pressed = "bool", changed = "bool" }
+
+[controls.key]
+effect = "write"
+event = "Key"
+params = { key = "string", pressed = "bool", changed = "bool" }
+
+[controls.pointer]
+effect = "write"
+event = "Pointer"
+params = { x = "f32", y = "f32", width = "u64", height = "u64" }
 
 [controls.press-action]
 effect = "write"
-event = "ActionState"
-params = { action = "string", pressed = "bool" }
+event = "Action"
+params = { action = "string", pressed = "bool", changed = "bool" }
 
-[systems.poll]
+[systems.map]
 phase = "prepare"
-sends = ["input/ActionState"]
+receives = ["input/Key", "input/Bind"]
+sends = ["input/Action"]

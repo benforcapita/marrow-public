@@ -105,7 +105,8 @@
 ### Task 5: The `testing-renderer` and `testing-keys` fixture bricks
 
 **Files:**
-- Create: `testing-suite/bricks/renderer/Cargo.toml`, `brick.toml`, `src/lib.rs`; `testing-suite/bricks/keys/Cargo.toml`, `brick.toml`, `src/lib.rs`
+- Create: `testing-suite/bricks/renderer/Cargo.toml`, `brick.toml`, `src/lib.rs`
+- Created, then removed in [step 08](08-input-replay.md), whose `input` brick replaces it: the same three files in `testing-suite/bricks/keys/`
 - Modify: `Cargo.toml` (members), `testing-suite/scenarios/Cargo.toml`
 
 **Interfaces:**

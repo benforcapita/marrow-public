@@ -175,7 +175,7 @@ checks pass locally and in CI:
 - **Kernel:** the five parts every game needs: runtime, ECS, scheduler, events and errors. Knows no game features.
 - **Brick:** a packaged, versioned set of systems with a `brick.toml`. It works only through events and remembers nothing.
 - **Entity:** something in the game that holds its own values, subscribes to events and changes only itself. A game defines the kinds; the runtime creates them.
-- **Event:** a fact that a brick or an entity announces. It never changes and arrives on the next tick.
+- **Event:** a fact that a brick or an entity announces. It never changes and arrives on the next tick. Only `draw`, which is outside every tick, reads what the latest tick sent.
 - **Capability:** a named slot a brick provides (`renderer`, `physics`); one provider per game.
 - **Control:** a named, typed command the host can call to send a brick's event.
 - **Narrow:** the guardrail language from `narrow-lang`.

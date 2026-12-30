@@ -17,7 +17,7 @@ pub(crate) struct Arrived<T: Send + Sync + 'static> {
 }
 
 impl<T: Send + Sync + 'static> Arrived<T> {
-    pub fn this_tick(&self) -> &[T] {
+    pub fn readable(&self) -> &[T] {
         &self.events
     }
 }
@@ -191,7 +191,7 @@ impl<T: Event> ParamBackend for Reader<'_, T> {
     type Backend = Res<'static, Arrived<T>>;
     type Item<'w, 's> = Reader<'w, T>;
     fn item<'w, 's>(item: SystemParamItem<'w, 's, Self::Backend>) -> Self::Item<'w, 's> {
-        Reader(item.into_inner().this_tick())
+        Reader(item.into_inner().readable())
     }
     fn events(receives: &mut Vec<EventType>, _: &mut Vec<EventType>) {
         receives.push(EventType::of::<T>());

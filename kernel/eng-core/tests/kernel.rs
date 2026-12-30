@@ -929,7 +929,7 @@ fn drawing_does_not_wait_for_the_next_tick_and_everyone_else_does() -> Test {
 #[test]
 fn what_the_host_sends_reaches_the_tick_and_not_the_drawing() -> Test {
     let (drawn, read) = (Log::default(), Log::default());
-    let builder = brick(|brick| {
+    let mut builder = brick(|brick| {
         let keep = move |seen: Log<(u64, u64)>| {
             move |tick: Tick, events: Reader<Number>| {
                 for number in events.read() {
@@ -941,6 +941,14 @@ fn what_the_host_sends_reaches_the_tick_and_not_the_drawing() -> Test {
         brick.prepare("read", keep(read));
         brick.draw("draw", keep(drawn));
     });
+    builder.import("counter", |brick| {
+        brick.react("send", |tick: Tick, mut out: Writer<Number>| {
+            if tick == Tick(1) {
+                out.send(Number { value: 9 });
+            }
+            Ok(())
+        });
+    });
     let mut game = builder.initialize()?;
     for _ in 0..5 {
         game.run_with_input(FrameCount(1), |tick, input| {
@@ -950,8 +958,8 @@ fn what_the_host_sends_reaches_the_tick_and_not_the_drawing() -> Test {
         })?;
         game.draw()?;
     }
-    assert_eq!(entries(&read), [(3, 7)]);
-    assert_eq!(entries(&drawn), []);
+    assert_eq!(entries(&read), [(2, 9), (3, 7)]);
+    assert_eq!(entries(&drawn), [(1, 9)]);
     Ok(())
 }
 

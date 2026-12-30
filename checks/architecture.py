@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 TEST_BRICKS = {f"testing-{name}" for name in
-               ("spawner", "weapon", "collision", "screen", "faulty", "checker", "keys")}
+               ("spawner", "weapon", "collision", "screen", "faulty", "checker")}
 # Small parsing crates that keep a version range; Cargo.lock pins them. Every
 # other dependency is pinned once, in the root Cargo.toml.
 RANGED = {"serde", "serde_json", "toml"}
@@ -35,6 +35,7 @@ ALLOWED_LOCAL = {
     "eng-platform": {"eng-gpu"},
     "eng-control": {"eng-core", "eng-brick", "eng-scene"},
     "eng-cli": {"eng-control", "eng-core", "eng-brick", "eng-scene"},
+    "input": {"eng-core", "eng-brick"},
     "render-retro": {"eng-core", "eng-brick", "eng-gpu", "eng-assets"},
     "testing-environment": {"eng-core"},
     # Test bricks are real bricks: they link through eng-brick, and connect
@@ -43,7 +44,7 @@ ALLOWED_LOCAL = {
     # The renderer fixture is the one test brick that receives GPU access.
     "testing-renderer": {"eng-core", "eng-brick", "eng-gpu"},
     "testing-suite": {"eng-core", "eng-brick", "eng-scene", "eng-assets", "eng-gpu", "eng-platform",
-                      "eng-control", "render-retro",
+                      "eng-control", "input", "render-retro",
                       "testing-environment", *TEST_BRICKS, "testing-renderer"},
 }
 FORBIDDEN_DIRECT = {

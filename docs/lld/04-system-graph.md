@@ -284,7 +284,7 @@ zero `[config]` per [D055](../wiki/decisions.md#d055), write controls only per
 | Brick | Capability (`provides`) | Planned role (from HLD / LLDs) |
 | --- | --- | --- |
 | `render-retro` | `renderer` | Low-res 2D sprites/tilemaps and low-poly 3D into one virtual offscreen target ([LLD 07](07-render-retro.md)). |
-| `input` | `input` | Maps device input to named action events and tick-ordered streams ([LLD 08](08-input-replay.md)). |
+| `input` | `input` | Maps device input to named action events ([LLD 08](08-input-replay.md)). |
 | `audio` | `audio` | Plays and mixes audio clips in response to events ([LLD 11b](11b-audio.md)). |
 | `collision` | `collision` | Lightweight AABB/capsule contact detection and kinematic movement events ([LLD 11a](11a-collision.md)). |
 | `hud` | `hud` | Minimal in-game UI drawn via renderer events ([LLD 11d](11d-hud.md)). |

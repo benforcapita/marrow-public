@@ -309,6 +309,40 @@ fn controls_must_match_local_events_and_cannot_be_called_by_bricks() -> Test {
     Ok(())
 }
 
+/// `draw` never sees what the host sends into a tick (D080).
+#[test]
+fn a_control_cannot_send_an_event_that_draw_reads() -> Test {
+    let source = |phase: &str| {
+        format!(
+            "{MINIMAL}
+            [events.Show]
+            [controls.show]
+            effect = 'write'
+            event = 'Show'
+            params = {{}}
+            [systems.present]
+            phase = '{phase}'
+            receives = ['test-switch/Show']
+            "
+        )
+    };
+    let error = BrickManifest::parse("brick.toml", &source("draw"))
+        .err()
+        .ok_or("accepted a control that does nothing")?;
+    assert_eq!(error.code, INVALID);
+    for part in ["controls.show", "systems.present"] {
+        assert!(error.message.contains(part), "{error}");
+    }
+    assert!(error.hint.contains("entity"), "{error}");
+    for phase in ["prepare", "simulate", "react"] {
+        BrickManifest::parse("brick.toml", &source(phase))?;
+    }
+    // An event that no control sends may be read in draw.
+    let asked = source("draw").replace("event = 'Show'", "event = 'Set'") + "[events.Set]\n";
+    BrickManifest::parse("brick.toml", &asked)?;
+    Ok(())
+}
+
 #[test]
 fn a_brick_cannot_declare_settings() -> Test {
     for source in [

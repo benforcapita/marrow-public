@@ -1,6 +1,0 @@
-name = "keys"
-version = "1.0.0"
-
-[events.Key.fields]
-code = "u64"
-pressed = "bool"

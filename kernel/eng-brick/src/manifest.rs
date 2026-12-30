@@ -337,6 +337,20 @@ impl BrickData {
                     "Use read-only access in draw or move the system to a tick phase.",
                 ));
             }
+            // What a control sends arrives in a tick, and draw reads what a tick sent.
+            let unseen = self.controls.iter().find(|(_, control)| {
+                matches!(control, ControlData::Write { event, .. }
+                    if system.receives.iter().any(|read| read.name == *event))
+            });
+            if let (Slot::Draw, Some((control, _))) = (system.phase, unseen) {
+                return Err(ManifestError::manifest(
+                    file,
+                    format!(
+                        "controls.{control} sends an event that {path} reads in draw, which never sees it"
+                    ),
+                    "Send it to an entity, which keeps the value and asks to be drawn on every tick.",
+                ));
+            }
         }
         Ok(())
     }

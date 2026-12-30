@@ -1,6 +1,6 @@
 # LLD 08: Input and record/replay
 
-**Approved by Ben on 2026-12-30 ([D082](../wiki/decisions.md#d082)), with [plan 08](../plans/08-input-replay.md). PR 1 is built.** Needs [02](02-brick-system.md), [03](03-control-api.md),
+**Approved by Ben on 2026-12-30 ([D082](../wiki/decisions.md#d082)), with [plan 08](../plans/08-input-replay.md). PRs 1 and 2 are built.** Needs [02](02-brick-system.md), [03](03-control-api.md),
 [06](06-platform.md) and [07](07-render-retro.md). Follows
 [D080](../wiki/decisions.md#d080) and [D081](../wiki/decisions.md#d081).
 
@@ -29,7 +29,7 @@ Answers to the [rules in AGENTS.md](../../AGENTS.md#vision-check) ([D070](../wik
 | V2 | The brick compares names of keys and passes on names of actions. It knows no action, entity or game ([the brick](#the-brick)). |
 | V3 | A game entity holds the key bindings. The host knows which keys are down, because that describes the keyboard and not the game. The brick remembers nothing ([keys on every tick](#keys-on-every-tick)). |
 | V4 | The hero moves herself when an `Action` reaches her. Nothing else changes her values ([who does what](#who-does-what)). |
-| V5 | One change: `draw` reads what was sent in the latest tick. It serves every brick that draws and knows nothing of input ([pictures without a wait](#pictures-without-a-wait)). |
+| V5 | Two changes: `draw` reads what was sent in the latest tick, and a manifest whose control `draw` would never see is rejected. Both serve every brick that draws and know nothing of input ([pictures without a wait](#pictures-without-a-wait)). |
 | V6 | A game changes one `use` line and the brick in `game.toml`. Recordings name the capability, so they still play ([the brick](#the-brick)). |
 | V7 | One brick crate and two commands, each with its reason, and no new dependency. One test brick is removed ([what is added](#what-is-added)). |
 | V8 | A replay sends the same calls in the same ticks and order, and reads no clock or device. Mathematical functions such as `sin` may differ between operating systems ([replay](#replay)). |
@@ -111,7 +111,7 @@ This is [D080](../wiki/decisions.md#d080), the first PR of this step.
 - In `prepare`, `simulate`, `react` and in entities nothing changes. An event still arrives on the next tick.
 - Two drawings of one tick are still the same, a picture does not depend on earlier drawings, and `draw` still cannot send.
 - The picture of tick 6 shows the values that `inspect` returns at tick 6. An entity created in a tick is the exception: it first speaks, and is first drawn, in the next one ([D027](../wiki/decisions.md#d027)). The first picture is at tick 1. A drawing at tick 0 reads what `startup` systems sent.
-- **An event that the host sends straight into a tick is no longer seen by `draw`,** because it arrives in that tick and was not sent during it. A brick that draws must read what entities or bricks send. No built brick depends on it. Two planned manifests do: the controls `show-text` of `hud` and `set-overlay` of `debug` send an event that only `draw` reads, so they would do nothing, without an error. What they become is [open](../README.md#decisions-for-ben) until step 11.
+- **An event that the host sends straight into a tick is no longer seen by `draw`,** because it arrives in that tick and was not sent during it. A command that changes what is drawn goes to an entity, which keeps the value and asks to be drawn. A manifest whose control sends an event that the brick's own `draw` reads is rejected ([D083](../wiki/decisions.md#d083)).
 
 The kernel exchanges the two lists of each event type before `draw` and puts them back
 afterwards, also when `draw` fails. Events are not copied. To make both lists the same
@@ -139,7 +139,8 @@ check for an event of a missing brick uses them earlier.
 
 The three controls are `key`, `pointer` and `press-action`. They send `Key`, `Pointer`
 and `Action`. With `press-action` an agent uses an action without knowing its key, one
-tick sooner. The names `ActionState` and `poll` in the planned manifest are replaced.
+tick sooner. A press for one tick is `pressed` and `changed` in that tick, and only
+`changed` in the next. The names `ActionState` and `poll` in the planned manifest are replaced.
 
 **Mapping.** For each action, `map` looks at the keys bound to it. It was down before if
 one of them has `pressed` different from `changed`, and is down now if one has
@@ -150,19 +151,24 @@ differ. Therefore:
 - The same binding sent by two entities counts once.
 - A key without a binding does nothing.
 - Actions leave in the order of their first `Bind`, which the kernel fixes.
+- The first `Bind` arrives in tick 2, so a key that goes down in tick 1 gives `pressed` without `changed`.
 - After a new binding, a key that is already down gives `pressed` without `changed`, so nobody jumps by surprise. The old action stops without a release.
 
 **Names.** Keys are named by their place on a US keyboard, such as `KeyD`, `ArrowLeft`
 and `Space`, so a layout does not move them. Mouse buttons are `MouseLeft`,
-`MouseRight`, `MouseMiddle`, `MouseBack` and `MouseForward`. A `Bind` with any other
-name stops the game with `input.unknown_key`, because an agent would not notice a key
-that never works. The brick holds the fixed list of names. A test compares it with
+`MouseRight`, `MouseMiddle`, `MouseBack` and `MouseForward`. A key or button that has
+no name is not reported. A `Bind` or a `Key`
+with any other name stops the game with `input.unknown_key`, because an agent would not
+notice a key that never works. The brick holds the fixed list of names. A test compares it with
 the keys that `eng-platform` reports.
 
 **Pointer.** An entity that wants a place in the picture knows the size of its picture
 from its own view, and the event brings the size of the window. The picture is enlarged
 by a whole number and centered ([LLD 07](07-render-retro.md#one-picture)). The fixture
-game shows the calculation. The brick does not do it, because it knows no picture.
+game shows the calculation. The pointer reaches an entity in its own tick and the
+`Action` of a click one tick later, so an entity that uses both reacts to the action
+first. Otherwise the place moves on before the click is read. An action sent with
+`press-action` arrives in its own tick, so an agent moves the pointer one tick earlier. The brick does not do it, because it knows no picture.
 
 ## Keys on every tick
 
@@ -170,7 +176,7 @@ game shows the calculation. The brick does not do it, because it knows no pictur
 loses the focus. `InputCapture` now gives the input of one tick at a time, and the
 window calls the host's `turn` once for each tick instead of once for a group of ticks.
 
-1. The pointer comes first, once, if it moved. Only its last place counts.
+1. The pointer comes first, once, if it moved or the window changed size. Only its last place counts, up to the first click. Movement after a click waits for the next tick, and so does a click after that movement, so each click keeps its place ([D084](../wiki/decisions.md#d084)).
 2. Then each key that was already down, in the order it went down, then the changes in the order they came.
 3. A key changes at most once in a tick. A tap that starts and ends between two ticks is down for one tick and up in the next, so it is never lost.
 4. When the window loses the focus, every key goes up.
@@ -251,17 +257,18 @@ writes the file when the window closes or the game fails. Stock `eng replay` ret
 | `eng-control`, `eng-cli`: `record` and `replay` | An agent cannot repeat a run without them |
 | `eng-platform`: input for one tick, and names of keys | Held keys on every tick |
 | `eng-core`: `draw` reads the newest events | [Above](#pictures-without-a-wait). No new API |
+| `eng-brick`: a check of manifests | Without it a control that `draw` never sees is accepted and does nothing ([D083](../wiki/decisions.md#d083)) |
 | Testing suite: the game `walk` | A hero that keys move. `flat` and `deep` keep walking on their own, so their pictures stay |
 
 No new external dependency. SHA-256 and JSON are already in `eng-control`. The test
 brick `testing-keys` is removed, because the real brick replaces it.
-`checks/architecture.py` gets a row for `input`.
+`checks/architecture.py` has a row for `input`.
 
 ## Failures
 
 | Code | When |
 | --- | --- |
-| `input.unknown_key` | A `Bind` names a key that does not exist. The game stops |
+| `input.unknown_key` | A `Bind` or a `Key` names a key that does not exist. The game stops |
 | `record.invalid_args`, `replay.invalid_args` | Arguments are unknown, missing or do not fit together |
 | `record.late_start` | The session took over a game that was already past tick 0 |
 | `replay.invalid_file` | A line is not valid, ticks do not rise, the last line is missing, or a call does not fit the game. Names the file and line. Nothing has run |

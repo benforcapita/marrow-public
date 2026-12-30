@@ -9,8 +9,8 @@
 
 Scope settled with Ben on 2026-12-28: audio is define-only (implementation in
 step 11); input is capture-as-data (production injection in step 08); the proof
-shows device input controlling events and drawn frames through harness-level
-injection, preserving the runtime-mediated GPU handoff.
+shows device input controlling events and drawn frames, at first through
+harness-level injection and since step 08 through the `input` brick, preserving the runtime-mediated GPU handoff.
 
 | Part | State |
 | --- | --- |
@@ -47,8 +47,8 @@ when it earns its systems.
 ## Boundary and scope
 
 Both new crates live outside the kernel at `engine/`. The kernel is unchanged:
-`run_with_input` and `Runtime::draw` are the only seams step 06 uses, and both
-already exist. `eng-brick`, `eng-control` and `eng-cli` are unchanged. Windowed
+`run_with_input` and `Runtime::draw` were the only seams step 06 used, and both
+already existed. Since [step 08](08-input-replay.md) input arrives through controls. `eng-brick`, `eng-control` and `eng-cli` are unchanged. Windowed
 and offscreen runs are exercised through the testing-suite runner; CLI wiring
 waits for step 15, when `eng` can link a game ([D068](../wiki/decisions.md#d068)).
 
@@ -107,8 +107,8 @@ changes hands:
 ## Window lifecycle and pacing
 
 - Fixed timestep: 60 ticks per game second. An accumulator paces ticks, and
-  every wall-clock read lives in `eng-platform`. Each loop turn pumps the due
-  ticks through `run_with_input` and draws once per redraw request.
+  every wall-clock read lives in `eng-platform`. Each loop turn plays the due
+  ticks one by one, each with its own input, and draws once per redraw request.
 - Focus and resize reconfigure the surface. Zero-size and minimized windows
   suspend presentation: frame scopes become no-ops and nothing crashes.
 - A close request finishes the in-flight tick, drops the surface and window
@@ -171,12 +171,9 @@ to the caller; tests use a synchronous helper.
 - `eng-platform` translates winit keyboard and pointer events into documented
   raw data types (key code with pressed/released; pointer position and
   buttons). Keyboard and pointer only; no gamepad in the MVP.
-- The host drains captured input strictly between ticks. Nothing is injected
-  automatically. Production injection — the input brick's raw event types,
-  action mapping and record/replay — is step 08.
-- The proof injects at harness level only: the testing-suite runner translates
-  scripted or captured input into events declared by a fixture brick and
-  supplies them through the kernel's existing `run_with_input` seam.
+- The window hands the host the input of one tick at a time, and sends nothing to
+  the game itself. [LLD 08](08-input-replay.md#keys-on-every-tick) says what a tick
+  holds and how the host sends it on.
 
 ## Audio device boundary (define only)
 
@@ -233,9 +230,9 @@ Committed in the testing suite and run in CI — in the build, not a spike:
 1. **Offscreen readback on a software adapter.** The suite's runner composes
    the runtime-mediated handoff for a fixture game: a `testing-renderer`
    fixture brick draws a known pattern (fixed colored cells plus one marker
-   cell) into the offscreen target, and a `testing-keys` fixture brick declares
-   key events. Scripted ticks run; the harness injects key events at chosen
-   ticks through `run_with_input`; the marker entity reacts and moves. Readback
+   cell) into the offscreen target, and the `input` brick turns keys into
+   actions. Scripted ticks run; the harness sends keys at chosen ticks through the
+   brick's controls; the marker entity reacts and moves. Readback
    asserts the exact expected pixels before and after injection, and that two
    identical runs produce byte-identical frames. This is the end-to-end proof:
    device input controls events, events change entities, entities change what

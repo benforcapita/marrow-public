@@ -19,16 +19,16 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#19-pla
 | Control API & CLI (step 03) | Built and merged ([D056](wiki/decisions.md#d056)): `eng-control`, `eng` CLI, host-only `inspect`, live session worker, JSON-RPC `eng serve`, MCP stdio adapter, and cross-adapter parity suite |
 | System graph (step 04) | Built ([D057](wiki/decisions.md#d057)): `BrickStatus` + `resolve()` maturity guard, seven planned MVP brick manifests (`bricks/<name>/brick.toml`), pure-`std` SHA-256 + `test-results.json` staleness, `GraphModel`, JSON/HTML/Mermaid renderers, and `graph` command across CLI, JSON-RPC `eng serve`, and MCP with cross-adapter parity tests |
 | Scenes (step 05) | Built ([D058](wiki/decisions.md#d058)): `TypeRegistry`, `.scene.json` and `.prefab.json` files, nested prefabs with overrides, all-or-nothing startup spawning, saving, JSON Schema export, `start_scene` in `game.toml`, and scene checks in `eng check` |
-| Production bricks | `render-retro` draws 2D and 3D (step 07). Six manifest-only planned MVP bricks (`input`, `audio`, `collision`, `hud`, `tween`, `debug`) follow in steps 08 to 11 ([D033](wiki/decisions.md#d033), [D057](wiki/decisions.md#d057)) |
-| [Testing suite](wiki/kernel.md#the-testing-suite) | Eight test bricks (including `testing-keys` and `testing-renderer`), four kinds of entity, six kernel scenarios, four offscreen GPU proofs, four renderer scenarios (`flat` and `deep`), two windowed proofs, four-adapter control parity suite, and cross-adapter graph parity suite, all passing. Run `cargo run -p testing-suite`, or `-- play --game deep` to see one in a window |
+| Production bricks | `render-retro` draws 2D and 3D (step 07). `input` turns keys and mouse buttons into actions (step 08). Five manifest-only planned MVP bricks (`audio`, `collision`, `hud`, `tween`, `debug`) follow in step 11 ([D033](wiki/decisions.md#d033), [D057](wiki/decisions.md#d057)) |
+| [Testing suite](wiki/kernel.md#the-testing-suite) | Seven test bricks (including `testing-renderer`), four kinds of entity, six kernel scenarios, four offscreen GPU proofs, four renderer scenarios (`flat` and `deep`), the game `walk` that keys move, two windowed proofs, four-adapter control parity suite, and cross-adapter graph parity suite, all passing. Run `cargo run -p testing-suite`, or `-- play --game walk` to play one in a window |
 | Platform & GPU (step 06) | Built ([PR #48](https://github.com/benforcapita/marrow-public/commit/d895257fb3d95737857f718789265a72e30acea4) for `eng-gpu`, `testing-keys`, `testing-renderer`, and offscreen proofs; [PR #49](https://github.com/benforcapita/marrow-public/commit/e5fc71fd9e5721fddf4dad58e3cd67483487613b) for `eng-platform` and windowed lifecycle proof; [PR #52](https://github.com/benforcapita/marrow-public/commit/26b14abd366447560bca195f45ba1580e9874daa) for Issues #51 and #50 hardening, [D066](wiki/decisions.md#d066)). Manual macOS keyboard pass done 2026-12-29 (`cargo run -p testing-suite -- --manual-keyboard`): arrow-key events injected at the macOS level by the agent's computer-control tool, not typed by hand, moved the marker exactly: right, right, down, from (1,1) to (3,2). Left and up were not tried. Clean close, exit 0. |
 | Renderer (step 07) | Built ([D073](wiki/decisions.md#d073)): `every_tick`, `eng-assets`, the picture target, 2D, 3D, text, `capture`, and whole-number enlarging in a window |
-| Input and replay (step 08) | In progress ([D082](wiki/decisions.md#d082)). Built: `draw` shows what the latest tick sent ([D080](wiki/decisions.md#d080)). Next: the `input` brick |
+| Input and replay (step 08) | In progress ([D082](wiki/decisions.md#d082)). Built: `draw` shows what the latest tick sent ([D080](wiki/decisions.md#d080)). The `input` brick, held keys on every tick, and the game `walk` ([D081](wiki/decisions.md#d081)). Next: record and replay |
 | Steps 09 to 15 | Not started. |
 
 **Pick up here:**
 
-**Step 08:** [LLD 08: input and record/replay](lld/08-input-replay.md) is approved ([D082](wiki/decisions.md#d082)). [Plan 08](plans/08-input-replay.md) is approved. PR 1 is built: pictures show the tick that just ended. PR 2, the input brick, follows after Ben approves it.
+**Step 08:** [LLD 08: input and record/replay](lld/08-input-replay.md) is approved ([D082](wiki/decisions.md#d082)). [Plan 08](plans/08-input-replay.md) is approved. PRs 1 and 2 are built: pictures show the tick that just ended, and keys and the mouse play a game. PR 3 is record and replay.
 The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
 
 ## Before implementation
@@ -123,7 +123,8 @@ Needs: 02, 05, 06.
 Needs: 02, 03, 06, 07.
 
 - [x] Let `draw` read the events sent in the latest tick ([D080](wiki/decisions.md#d080)).
-- [ ] Map device events to named actions in `input` ([D081](wiki/decisions.md#d081)). Record the tick-ordered input stream.
+- [x] Map device events to named actions in `input` ([D081](wiki/decisions.md#d081)).
+- [ ] Record the tick-ordered input stream.
 - [ ] Replay a recording headlessly with `eng replay` and compare state and captured frames with the original.
 
 ## Third proof: edit and test a playable sample
@@ -147,7 +148,7 @@ Needs: 01, 05.
 
 Needs: 02, 07, 09.
 
-- [ ] Change the controls of `hud` and `debug`, whose events `draw` no longer sees ([open](README.md#decisions-for-ben)).
+- [ ] Let an entity receive the commands of `hud` and `debug` ([D083](wiki/decisions.md#d083)).
 - [ ] Confirm collision scope. Build `collision` and its kinematic controller; test contact, separation and movement.
 - [ ] Implement `audio`, `tween`, `hud` and `debug` as independent bricks with declared interfaces and isolated tests.
 - [ ] Assemble the chosen sample outside the kernel. Play and replay a short interaction with debug overlays disabled.

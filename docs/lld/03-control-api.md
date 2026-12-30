@@ -88,7 +88,7 @@ then MCP + full cross-adapter parity tests.
   and returns to `Paused`.
 - **Explicit `draw` is allowed while paused.** Under
   [D080](../wiki/decisions.md#d080), `Runtime::draw()` is read-only and
-  reads the latest completed tick's batch; calling it repeatedly while
+  reads what the latest completed tick sent; calling it repeatedly while
   paused returns the same picture and changes no simulation state.
   Headless `step` does not call `draw` automatically unless the caller
   explicitly requests it.

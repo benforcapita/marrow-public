@@ -26,11 +26,12 @@ The runtime creates and removes entities. [See it in code](wiki/kernel.md#bricks
 of bricks, games that [start from a `game.toml`](wiki/kernel.md#brick-and-game-manifests),
 the host-side [control bus](lld/02-brick-system.md#control-bus), the shared
 [control API and CLI](lld/03-control-api.md) (`eng`, JSON-RPC `eng serve`, MCP, `inspect`, `ctl`),
-the deterministic [system graph](lld/04-system-graph.md) (`eng graph`, JSON/HTML/Mermaid, seven planned MVP manifests),
+the deterministic [system graph](lld/04-system-graph.md) (`eng graph`, JSON/HTML/Mermaid, the MVP brick manifests),
 text [scenes and prefabs](lld/05-scenes.md) (`eng-scene`, checked by `eng check`),
 [platform and GPU](lld/06-platform.md) (`eng-gpu`, `eng-platform`, offscreen and windowed proofs),
-and 2D and 3D pictures with [`render-retro`](lld/07-render-retro.md) (sprites, tilemaps, meshes, text, `capture` to PNG and windows).
-**Next:** [LLD 08: input and record/replay](lld/08-input-replay.md).
+2D and 3D pictures with [`render-retro`](lld/07-render-retro.md) (sprites, tilemaps, meshes, text, `capture` to PNG and windows),
+and keyboard and mouse as named actions with [`input`](lld/08-input-replay.md).
+**Next:** record and replay, the last part of [LLD 08](lld/08-input-replay.md).
 See [where we left off](TASKS.md#where-we-left-off). The other commands in the design
 documents describe targets, not necessarily installed features.
 
@@ -71,6 +72,5 @@ For timing questions, prefer responsiveness over throughput when they conflict (
 | --- | --- | --- |
 | Any time | Links in the documents go only to the public `marrow-public` ([D078](wiki/decisions.md#d078)) | Keep it. It is built, and a check enforces it. |
 | After work on bricks starts | Default bricks and their order | Deliberately left open until then. Each brick needs a recommended phase ([D020](wiki/decisions.md#d020)). |
-| 11 | What the controls `show-text` of `hud` and `set-overlay` of `debug` do, since `draw` no longer sees what a control sends ([D080](wiki/decisions.md#d080)) | An entity receives the event, keeps the value and asks to be drawn on every tick. Then reject a control whose event the brick's own `draw` reads, so that the mistake cannot come back. |
 | 11 | Collision implementation | Lightweight AABB and capsule tests first; defer Rapier. |
 | 14 | Shared brick library | Git repository rather than a local folder or registry. |

@@ -5,15 +5,9 @@ provides = ["hud"]
 
 [capabilities.hud]
 events = ["ShowText"]
-controls = ["show-text"]
 
 [events.ShowText]
 fields = { id = "string", text = "string", x = "f32", y = "f32" }
-
-[controls.show-text]
-effect = "write"
-event = "ShowText"
-params = { id = "string", text = "string", x = "f32", y = "f32" }
 
 [systems.render-hud]
 phase = "draw"

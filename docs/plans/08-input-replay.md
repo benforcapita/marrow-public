@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - **Tests first.** In each task, write the test, run it and see it fail for the reason given, then write the code. Commit the two together, because `verify.sh` must pass on every commit.
-- The only kernel change is what `draw` reads. If another seems needed, stop and ask Ben.
+- The kernel changes are what `draw` reads, and the check of manifests of [D083](../wiki/decisions.md#d083). If another seems needed, stop and ask Ben.
 - The brick remembers nothing, and names no action, entity or game. It uses `eng-core` and `eng-brick` only.
 - `eng-control` never depends on `eng-platform`, `eng-gpu` or a brick.
 - Device input reaches a game only through controls, never through `run_with_input`.
@@ -86,7 +86,7 @@
   - `key_names() -> impl Iterator<Item = &'static str>`: every `RawKeyCode` but `Unidentified`, then `MouseLeft`, `MouseRight`, `MouseMiddle`, `MouseBack`, `MouseForward`
   - `turn: impl FnMut(&mut R, &[DeviceInput]) -> Result<(), PlatformError>`, called once for each due tick
 
-- [ ] **Step 1: Write the failing tests.** Below, `D+` is `KeyD` pressed and changed, `D=` pressed and not changed, `D-` released and changed.
+- [x] **Step 1: Write the failing tests.** Below, `D+` is `KeyD` pressed and changed, `D=` pressed and not changed, `D-` released and changed.
 
   | Test | Captured, with `tick()` at each bar | Ticks |
   | --- | --- | --- |
@@ -97,12 +97,13 @@
   | `a_waiting_change_does_not_hold_back_another_key` | D down, D up, A down, bar, bar | `[D+ A+] [A= D-]` |
   | `losing_the_focus_releases_every_key_once` | D and `MouseLeft` down, bar, `release_all` twice, bar, bar | `[D+ MouseLeft+] [D- MouseLeft-] []` |
   | `only_the_last_place_of_the_pointer_counts` | resized to 640x360, D down, moved to (1, 1), moved to (7, 9), bar, bar | `[Pointer 7 9 640 360, D+] [D=]` |
+  | `a_click_keeps_its_place_and_later_movement_waits`, added for [D084](../wiki/decisions.md#d084) | moved to (10, 10), `MouseLeft` down, moved to (50, 10), D down, moved to (90, 10), bar, bar | `[Pointer 10 10, MouseLeft+ D+] [Pointer 90 10, MouseLeft= D=]` |
   | `a_key_without_a_name_is_left_out` | `Unidentified` down, mouse button `Other(9)` down, bar | `[]` |
 
-  Key repeats and synthetic presses stay filtered. Move the present tests from `drain` to `tick`.
-- [ ] **Step 2:** `cargo test -p eng-platform --test input` fails to compile: no method `tick`.
-- [ ] **Step 3: Implement.** Keep one list of keys that were reported as down, in the order of their press, beside the waiting facts. In a tick, take the first waiting change of each key and leave its others.
-- [ ] **Step 4:** The window calls `resized` with its real size, and `turn` once per due tick. Adapt the callers in `gpu.rs` and `retro.rs`. `cargo test -p eng-platform` passes. Commit.
+  Key repeats and synthetic presses stay filtered. Move the present tests from `drain` to `tick`. Added while building: another window size reports the pointer again, because the same place in it is another place in the picture.
+- [x] **Step 2:** `cargo test -p eng-platform --test input` fails to compile: no method `tick`.
+- [x] **Step 3: Implement.** Keep one list of keys that were reported as down, in the order of their press, beside the waiting facts. In a tick, take the first waiting change of each key and leave its others.
+- [x] **Step 4:** The window calls `resized` with its real size, and `turn` once per due tick. Adapt the callers in `gpu.rs` and `retro.rs`. `cargo test -p eng-platform` passes. Commit.
 
 ### Task 4: `bricks/input`
 
@@ -111,7 +112,7 @@
 **Interfaces:**
 - Produces: `input::brick() -> Result<NativeBrick, ManifestError>`, `input::NAME`, `input::KEYS: &[&str]`, and the events `Key { key: String, pressed: bool, changed: bool }`, `Pointer { x: f32, y: f32, width: u64, height: u64 }`, `Bind { key: String, action: String }`, `Action { action: String, pressed: bool, changed: bool }`. Controls `key`, `pointer` and `press-action`, all exported by the capability `input`.
 
-- [ ] **Step 1: Write the failing tests** in `actions.rs`. One entity sends the bindings of the case on every tick, another keeps each `Action` with its tick. Keys go in through `cap:input/key`. `right` is bound to `KeyD` and `ArrowRight`, `jump` to `Space`.
+- [x] **Step 1: Write the failing tests** in `actions.rs`. One entity sends the bindings of the case on every tick, another keeps each `Action` with its tick. Keys go in through `cap:input/key`. `right` is bound to `KeyD` and `ArrowRight`, `jump` to `Space`.
 
   | Keys in tick 5 | Actions in tick 6 |
   | --- | --- |
@@ -124,9 +125,9 @@
   | `KeyQ+` | None |
 
   More cases: `D+` with the binding sent by two entities gives one `right+`. When the binding of `right` moves to `KeyF` while `KeyD` is down, no action follows, and `F=` then gives `right=`. `press-action` in tick 5 reaches the entity in tick 5. A `Pointer` reaches an entity unchanged. A `Bind` of `Spacebar` stops the game with the cause `input.unknown_key`, whose message names it. A tick without a `Bind` sends nothing.
-- [ ] **Step 2:** `cargo test -p input` fails: there is no such package.
-- [ ] **Step 3: Implement** `map` as the LLD describes, with the names in `keys.rs`. Replace `ActionState` and `poll` in `brick.toml` and set `status = "in-progress"`. `architecture.py` allows `input` only `eng-core` and `eng-brick`, and its test rejects `input -> eng-platform`.
-- [ ] **Step 4:** The tests pass, and `graph_model.rs` expects a crate for `input`. Commit.
+- [x] **Step 2:** `cargo test -p input` fails: there is no such package.
+- [x] **Step 3: Implement** `map` as the LLD describes, with the names in `keys.rs`. Replace `ActionState` and `poll` in `brick.toml` and set `status = "in-progress"`. `architecture.py` allows `input` only `eng-core` and `eng-brick`, and its test rejects `input -> eng-platform`.
+- [x] **Step 4:** The tests pass, and `graph_model.rs` expects a crate for `input`. Commit.
 
 ### Task 5: `walk`, `play` with keys, and the proof of PR 2
 
@@ -136,19 +137,21 @@
 - Consumes: `DeviceInput`, `input::brick`
 - Produces: the game `walk` in `GAMES`, and `retro::press(runtime: &mut LinkedRuntime, inputs: &[DeviceInput]) -> Result<(), EngineError>`, which sends them for the next tick
 
-`walk` uses the content of `flat`. Its entities are `controls` (the bindings), `hero` (`x`, `y`, `rise`), `flag` (a crate that stands where the player clicks), the level and the camera. `KeyD` and `KeyA` walk one pixel per tick, `Space` jumps once per press, `KeyR` moves `right` from `KeyD` to `KeyF`, and `MouseLeft` places the flag. Her walking frame follows `x`, so her place alone decides the picture.
+`walk` uses the content of `flat`. Its entities are `controls` (the bindings), `hero` (`x`, `y`, `rise`), `mark` (a block of text where the player clicked, because only text is placed in the picture and not in the world), the level and the camera. `KeyD` and `KeyA` walk one pixel per tick, `Space` jumps once per press, `KeyR` moves `right` from `KeyD` to `KeyF`, and `MouseLeft` places the mark. Her walking frame follows `x`, so her place alone decides the picture.
 
-- [ ] **Step 1: Write the failing tests.**
-  - `a_key_moves_the_hero_and_the_next_picture_shows_it`: `KeyD` is down from tick 5. The hero is at her first place after tick 5 and one pixel to the right after tick 6. The picture after tick 6 differs from that after tick 5, and equals the picture of a hero who starts there.
+- [x] **Step 1: Write the failing tests.**
+  - `a_key_moves_the_hero_and_the_picture_of_that_tick_shows_it`: `KeyD` is down from tick 5. The hero is at her first place after tick 5 and one pixel to the right after tick 6. The picture after tick 6 differs from that after tick 5, and stays the same one tick later, when she stands still.
   - `holding_walks_and_releasing_stops`: down from tick 5 to 14 and released in 15 moves her exactly 10 pixels.
   - `a_jump_needs_a_new_press`: `Space` held for 100 ticks gives one jump.
-  - `a_binding_can_change_while_its_key_is_down`: after `KeyR`, the held `KeyD` stops moving her within two ticks, and `KeyF` walks.
-  - `a_click_finds_its_place_in_the_picture`: a click at window pixel (500, 350) puts the flag at picture pixel (160, 90) in windows of 1000x700 and at the matching pixel in 320x180.
+  - `a_key_can_change_its_meaning_while_it_is_down`: after `KeyR`, the held `KeyD` stops moving her within two ticks, and `KeyF` walks.
+  - `a_click_finds_its_place_in_the_picture`: a click at window pixel (500, 350) puts the mark at picture pixel (160, 90) in windows of 1000x700 and at the matching pixel in 320x180.
+  - `a_click_counts_where_it_happened_while_the_mouse_moves_on`: added after the review. The pointer of the next tick must not move the click.
+  - `a_click_beside_the_picture_leaves_the_mark_where_it_is`: added after the review. A click on the black border changes nothing.
   - `the_brick_knows_every_key_of_the_platform`: `input::KEYS` and `key_names()` hold the same names.
-- [ ] **Step 2:** They fail: there is no game `walk`.
-- [ ] **Step 3: Implement.** `play` sends each tick's input with `press`. The GPU fixture uses the `input` brick with the arrow keys bound, and moves on `pressed` with `changed`. Remove `testing-keys` and every mention of it in code and present-day documents.
-- [ ] **Step 4:** Under `ENG_WINDOWED_PROOF=1` the windowed proof moves the marker with the scripted key. On macOS, open `play --game walk`, send keys through the system, and look at the window.
-- [ ] **Step 5:** Capture `walk` before and after a walk. `bash checks/verify.sh`, `checks/mutants.sh`. Open the PR with the pictures, build time, dependencies and binary size. **Stop for Ben.**
+- [x] **Step 2:** They fail: there is no game `walk`.
+- [x] **Step 3: Implement.** `play` sends each tick's input with `press`. The GPU fixture uses the `input` brick with the arrow keys bound, and moves on `pressed` with `changed`. Remove `testing-keys` and every mention of it in code and present-day documents.
+- [x] **Step 4:** Under `ENG_WINDOWED_PROOF=1` the windowed proof moves the marker with the scripted key. On macOS, open `play --game walk`, send keys through the system, and look at the window.
+- [x] **Step 5:** Capture `walk` before and after a walk. `bash checks/verify.sh`, `checks/mutants.sh`. Open the PR with the pictures, build time, dependencies and binary size. **Stop for Ben.**
 
 ---
 

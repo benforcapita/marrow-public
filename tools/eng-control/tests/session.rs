@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use eng_brick::{FieldType, GameManifest, LinkedRuntime, NativeBrick, link, publish};
 use eng_control::{Request, SessionHandle, codec};
-use eng_core::{Entity, InspectValue, Reader, SystemError, Tick, Writer};
+use eng_core::{Entity, InspectValue, SystemError, Tick, Writer};
 use serde_json::json;
 
 publish!(Push { delta: i64 });
@@ -48,7 +48,6 @@ sends = ["mover/PhaseSeen"]
 
 [systems.render-frame]
 phase = "draw"
-receives = ["mover/Push"]
 
 [controls.push]
 effect = "write"
@@ -75,7 +74,7 @@ params = { target = "entity", label = "string" }
                 Ok(())
             },
         );
-        brick.draw("render-frame", move |_pushes: Reader<Push>| {
+        brick.draw("render-frame", move || {
             if fail_on_draw {
                 return Err(SystemError::new(
                     "draw.called",

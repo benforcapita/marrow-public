@@ -1,8 +1,6 @@
-//! Raw input capture as data. Host input is translated into plain values
-//! the caller's injection hook can read without naming winit; nothing is
-//! injected automatically. Draining happens strictly between ticks.
-
-use std::collections::BTreeSet;
+//! Device input as data. Host input is translated into plain values that the
+//! caller can read without naming winit, one tick at a time. Nothing is sent to a
+//! game from here.
 
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::PhysicalKey;
@@ -20,6 +18,18 @@ macro_rules! define_raw_key_codes {
         }
 
         impl RawKeyCode {
+            /// Every key but `Unidentified`.
+            pub const ALL: &[Self] = &[$(Self::$variant,)+];
+
+            /// The name that games bind, such as `KeyD`. A key that the host could
+            /// not identify has none.
+            pub fn name(self) -> Option<&'static str> {
+                match self {
+                    $(Self::$variant => Some(stringify!($variant)),)+
+                    Self::Unidentified => None,
+                }
+            }
+
             /// Translates a winit physical key. A winit upgrade that removes or
             /// renames a key fails the build here; a key it adds captures as
             /// `Unidentified` instead of crashing.
@@ -261,6 +271,20 @@ pub enum PointerButton {
 }
 
 impl PointerButton {
+    const NAMED: [(Self, &'static str); 5] = [
+        (Self::Left, "MouseLeft"),
+        (Self::Right, "MouseRight"),
+        (Self::Middle, "MouseMiddle"),
+        (Self::Back, "MouseBack"),
+        (Self::Forward, "MouseForward"),
+    ];
+
+    /// The name that games bind. A button beyond these five has none.
+    pub fn name(self) -> Option<&'static str> {
+        let named = Self::NAMED.iter().find(|(button, _)| *button == self);
+        named.map(|(_, name)| *name)
+    }
+
     /// Translates a winit mouse button.
     pub fn from_winit(button: MouseButton) -> Self {
         match button {
@@ -274,14 +298,16 @@ impl PointerButton {
     }
 }
 
-/// A pointer fact. Motion carries `x`/`y` with no button; a button change
-/// carries the last known position with `button` and `pressed`.
+/// A pointer fact.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RawPointer {
-    pub x: f32,
-    pub y: f32,
-    pub button: Option<PointerButton>,
-    pub pressed: Option<bool>,
+pub enum RawPointer {
+    /// In pixels from the top left of the window.
+    Moved { x: f32, y: f32 },
+    /// A button changed where the pointer was last.
+    Button {
+        button: PointerButton,
+        pressed: bool,
+    },
 }
 
 /// One captured input fact.
@@ -291,62 +317,89 @@ pub enum RawInput {
     Pointer(RawPointer),
 }
 
-/// The capture buffer. Facts land here as the host reports them and leave in
-/// capture order, exactly once, when the loop drains between ticks. Tracks
-/// currently held keys and pointer buttons so focus loss can release them
-/// deterministically on platforms that do not synthesize releases.
-pub struct InputCapture {
-    pending: Vec<RawInput>,
-    cursor: (f32, f32),
-    held_keys: BTreeSet<RawKeyCode>,
-    held_buttons: BTreeSet<PointerButton>,
+/// What the devices say in one tick. The host sends each one to the game.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DeviceInput {
+    /// The pointer moved, or the window around it changed size. Pixels from the
+    /// top left of the window.
+    Pointer {
+        x: f32,
+        y: f32,
+        width: u32,
+        height: u32,
+    },
+    /// A key or mouse button that is down, or just went up.
+    Key {
+        key: &'static str,
+        pressed: bool,
+        /// Whether `pressed` is new in this tick.
+        changed: bool,
+    },
 }
 
-impl Default for InputCapture {
-    fn default() -> Self {
-        Self::new()
-    }
+/// The name of every key and mouse button that can be reported.
+pub fn key_names() -> impl Iterator<Item = &'static str> {
+    let buttons = PointerButton::NAMED.iter().map(|(_, name)| *name);
+    RawKeyCode::ALL
+        .iter()
+        .filter_map(|code| code.name())
+        .chain(buttons)
+}
+
+/// Something that no tick has reported yet.
+#[derive(Clone, Copy)]
+enum Waiting {
+    Moved(f32, f32),
+    Changed(&'static str, bool),
+}
+
+/// Turns what the host reports into the input of one tick at a time. It knows
+/// which keys are down, so a game can hear of a held key on every tick and
+/// losing the focus can release them.
+#[derive(Default)]
+pub struct InputCapture {
+    /// Down according to the host, in the order of their press.
+    held: Vec<&'static str>,
+    /// In the order that it happened.
+    waiting: Vec<Waiting>,
+    /// Down according to the last tick, in the order of their press.
+    reported: Vec<&'static str>,
+    /// Where the pointer was in the last tick that reported it.
+    pointer: Option<(f32, f32)>,
+    window: (u32, u32),
+    window_changed: bool,
 }
 
 impl InputCapture {
     pub fn new() -> Self {
-        Self {
-            pending: Vec::new(),
-            cursor: (0.0, 0.0),
-            held_keys: BTreeSet::new(),
-            held_buttons: BTreeSet::new(),
-        }
+        Self::default()
     }
 
     /// Captures a pre-translated input fact (for example from a test pilot).
-    /// Duplicate presses for already-held keys or buttons and releases for
-    /// keys or buttons that are not currently held are dropped so focus-loss
-    /// cleanup, focus-gain synthetic events, and pilot injections always keep
-    /// press/release transitions paired.
     pub fn push(&mut self, input: RawInput) {
         match input {
-            RawInput::Key(key) => {
-                if key.pressed {
-                    if !self.held_keys.insert(key.code) {
-                        return;
-                    }
-                } else if !self.held_keys.remove(&key.code) {
-                    return;
-                }
+            RawInput::Key(key) => self.change(key.code.name(), key.pressed),
+            RawInput::Pointer(RawPointer::Moved { x, y }) => {
+                self.waiting.push(Waiting::Moved(x, y));
             }
-            RawInput::Pointer(pointer) => {
-                if let (Some(button), Some(pressed)) = (pointer.button, pointer.pressed) {
-                    if pressed {
-                        if !self.held_buttons.insert(button) {
-                            return;
-                        }
-                    } else if !self.held_buttons.remove(&button) {
-                        return;
-                    }
-                }
+            RawInput::Pointer(RawPointer::Button { button, pressed }) => {
+                self.change(button.name(), pressed);
             }
         }
-        self.pending.push(input);
+    }
+
+    /// A press of a key that is down and a release of one that is up are dropped,
+    /// so presses and releases always come in pairs.
+    fn change(&mut self, key: Option<&'static str>, pressed: bool) {
+        let Some(key) = key.filter(|key| self.held.contains(key) != pressed) else {
+            return;
+        };
+        if pressed {
+            self.held.push(key);
+        } else {
+            self.held.retain(|held| *held != key);
+        }
+        self.waiting.push(Waiting::Changed(key, pressed));
     }
 
     /// Captures a keyboard fact (non-repeat, non-synthetic).
@@ -371,46 +424,97 @@ impl InputCapture {
 
     /// Captures pointer motion.
     pub fn cursor_moved(&mut self, x: f64, y: f64) {
-        self.cursor = (x as f32, y as f32);
-        self.pending.push(RawInput::Pointer(RawPointer {
-            x: self.cursor.0,
-            y: self.cursor.1,
-            button: None,
-            pressed: None,
+        self.push(RawInput::Pointer(RawPointer::Moved {
+            x: x as f32,
+            y: y as f32,
         }));
     }
 
-    /// Captures a pointer button change at the last known position.
+    /// Captures a pointer button change.
     pub fn mouse_input(&mut self, state: ElementState, button: MouseButton) {
-        self.push(RawInput::Pointer(RawPointer {
-            x: self.cursor.0,
-            y: self.cursor.1,
-            button: Some(PointerButton::from_winit(button)),
-            pressed: Some(state == ElementState::Pressed),
+        self.push(RawInput::Pointer(RawPointer::Button {
+            button: PointerButton::from_winit(button),
+            pressed: state == ElementState::Pressed,
         }));
     }
 
-    /// Releases every held key and pointer button in deterministic order.
+    /// Captures the size of the window. The same place in a window of another
+    /// size is another place in the picture, so the pointer is reported again.
+    pub fn resized(&mut self, width: u32, height: u32) {
+        self.window_changed |= self.window != (width, height);
+        self.window = (width, height);
+    }
+
+    /// Releases every key and button that is down, in the order of their press.
     /// Call on focus loss so held inputs never stick across window switches.
     pub fn release_all(&mut self) {
-        for code in std::mem::take(&mut self.held_keys) {
-            self.pending.push(RawInput::Key(RawKey {
-                code,
-                pressed: false,
-            }));
-        }
-        for button in std::mem::take(&mut self.held_buttons) {
-            self.pending.push(RawInput::Pointer(RawPointer {
-                x: self.cursor.0,
-                y: self.cursor.1,
-                button: Some(button),
-                pressed: Some(false),
-            }));
-        }
+        let released = std::mem::take(&mut self.held);
+        self.waiting
+            .extend(released.into_iter().map(|key| Waiting::Changed(key, false)));
     }
 
-    /// Drains every captured fact in capture order, exactly once.
-    pub fn drain(&mut self) -> Vec<RawInput> {
-        std::mem::take(&mut self.pending)
+    /// Plays the ticks that are due, each with its own input, up to the first that
+    /// fails.
+    pub fn each_tick<E>(
+        &mut self,
+        ticks: u32,
+        mut turn: impl FnMut(&[DeviceInput]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        (0..ticks).try_for_each(|_| turn(&self.tick()))
+    }
+
+    /// The input of the next tick: the pointer, then the keys that were down
+    /// already, then the changes. A key changes at most once in a tick and its next
+    /// change waits, so that a quick tap is never lost. Movement after a click waits
+    /// too, and so does a click after that, so that each click keeps its place.
+    pub fn tick(&mut self) -> Vec<DeviceInput> {
+        let is_button = |key| PointerButton::NAMED.iter().any(|(_, name)| *name == key);
+        let mut changes: Vec<(&'static str, bool)> = Vec::new();
+        let (mut place, mut clicked, mut movement_waits) = (None, false, false);
+        self.waiting.retain(|happened| match *happened {
+            Waiting::Moved(x, y) => {
+                movement_waits |= clicked;
+                if !movement_waits {
+                    place = Some((x, y));
+                }
+                movement_waits
+            }
+            Waiting::Changed(key, pressed) => {
+                let waits = changes.iter().any(|(changed, _)| *changed == key)
+                    || is_button(key) && movement_waits;
+                if !waits {
+                    changes.push((key, pressed));
+                    clicked |= is_button(key);
+                }
+                waits
+            }
+        });
+        self.reported
+            .retain(|key| changes.iter().all(|(changed, _)| changed != key));
+        let mut inputs = Vec::new();
+        let resized = std::mem::take(&mut self.window_changed);
+        let moved = place.is_some();
+        self.pointer = place.or(self.pointer);
+        if (moved || resized)
+            && let Some((x, y)) = self.pointer
+        {
+            let (width, height) = self.window;
+            inputs.push(DeviceInput::Pointer {
+                x,
+                y,
+                width,
+                height,
+            });
+        }
+        let key = |key, pressed, changed| DeviceInput::Key {
+            key,
+            pressed,
+            changed,
+        };
+        inputs.extend(self.reported.iter().map(|held| key(held, true, false)));
+        inputs.extend(changes.iter().map(|(name, down)| key(name, *down, true)));
+        let pressed = changes.iter().filter(|(_, down)| *down);
+        self.reported.extend(pressed.map(|(name, _)| *name));
+        inputs
     }
 }

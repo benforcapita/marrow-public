@@ -324,6 +324,7 @@ Each has a stable code, a message, a hint and a file and line where known.
 | --- | --- | --- |
 | Malformed manifest, duplicate entry or another brick's name | `brick.invalid_manifest` | Built |
 | A manifest or game file declares settings | `brick.invalid_manifest` | Built |
+| A control sends an event that the brick's own `draw` reads, which never sees it ([D083](../wiki/decisions.md#d083)) | `brick.invalid_manifest` | Built |
 | Selected brick or version not available | `brick.registration_mismatch` | Built |
 | Two providers of one capability | `brick.competing_providers` | Built |
 | Impossible order | `schedule.unknown_system`, `schedule.unknown_brick`, `schedule.later_phase`, `schedule.fixed_phase`, `schedule.cycle` | Built |
