@@ -13,7 +13,7 @@ pub fn lay(texts: &[(&DrawText, Found<Font>)]) -> Vec<Quad> {
     let mut quads = Vec::new();
     for (ask, Found { item, id, image }) in texts {
         let mut top = ask.y;
-        for line in ask.text.split('\n') {
+        for line in ask.text.lines() {
             let mut left = ask.x;
             for character in line.chars() {
                 let known = (FIRST_CHARACTER..=LAST_CHARACTER).contains(&character);

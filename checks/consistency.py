@@ -205,7 +205,7 @@ def reviewed_text(design):
     approval changes, and without the author's own answers, which would lead it."""
     intro, heading, body = re.match(r"(.*?)((?:^## |\Z))(.*)", design, re.M | re.S).groups()
     # Only links, dates and these words, so that no sentence can hide in it.
-    words = r"\[(?:D\d+|(?:LLD|plan) \d+[a-z]?)\]\((?:\.\.?/)*[\w/-]+\.md(?:#[\w-]+)?\)|\d[\d-]*|by Ben on|for Ben's (?:review|approval)|plan|within|with|and|in|PRs?|is|are|built|[ .,;()]"
+    words = r"\[(?:D\d+|(?:LLD|plan) \d+[a-z]?)\]\((?:\.\.?/)*[\w/-]+\.md(?:#[\w-]+)?\)|\d[\d-]*|(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{4}|Q\d+=[A-Z]\b|approved|by Ben on|for Ben's (?:review|approval)|plan|within|with|and|in|PRs?|is|are|built|[ .,;()]"
     status = rf"^\*\*(?:Draft|Outline|Approved|Implemented)(?:{words})*\*\*"
     text = re.sub(status, "", intro, count=1, flags=re.M) + heading + body
     return re.sub(r"^## Vision check\s*$.*?(?=^## |\Z)", "", text, flags=re.M | re.S)
@@ -536,7 +536,11 @@ def unmutated_crates(root):
 
 
 def markdown_files(root):
-    """Every page that git does not ignore, whichever .gitignore says so."""
+    """Every page that git does not ignore, whichever .gitignore says so. In a
+    downloaded archive, which has no git, only the .gitignore at the root counts."""
+    if not (root / ".git").exists():
+        hidden = ignored_names(root)
+        return [path for path in sorted(root.rglob("*.md")) if not hidden & set(path.relative_to(root).parts)]
     listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.md"],
                             check=True, capture_output=True, text=True).stdout
     return [path for name in sorted(set(listed.split("\0")) - {""}) if (path := root / name).is_file()]

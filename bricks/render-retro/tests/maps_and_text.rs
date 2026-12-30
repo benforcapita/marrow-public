@@ -171,6 +171,49 @@ fn text_runs_from_its_top_left_and_breaks_lines() -> Result<(), Failure> {
 }
 
 #[test]
+fn a_line_may_end_the_windows_way() -> Result<(), Failure> {
+    let shown = |text: &'static str| {
+        picture(letters_library(), move |_, me| {
+            me.send(view());
+            me.send(say(text, 1, 1));
+        })
+    };
+    let expected = letters(&shown("Hi\no")?);
+    assert_eq!(letters(&shown("Hi\r\no\r\n")?), expected);
+    Ok(())
+}
+
+/// Three maps of a million tiles, all in view, need more than the 256 MiB that a
+/// graphics device holds in one buffer.
+#[test]
+fn a_picture_with_too_much_in_it_stops_the_game() -> Result<(), Failure> {
+    let mut library = tiles();
+    library.map(
+        "sand",
+        Map {
+            image: "tiles".into(),
+            tile: 1,
+            columns: 1000,
+            rows: 1000,
+            cells: vec![1; 1_000_000],
+            units_per_pixel: 1.0,
+        },
+    );
+    let stopped = refused(&SMALL, library, |_, me| {
+        me.send(View2d {
+            width: 1024,
+            height: 1024,
+            ..view()
+        });
+        for _ in 0..3 {
+            me.send(map("sand", -500.0, 500.0));
+        }
+    })?;
+    assert_eq!(stopped, Some("render.invalid_draw"));
+    Ok(())
+}
+
+#[test]
 fn an_unknown_character_is_a_question_mark_and_the_ends_of_the_font_work() -> Result<(), Failure> {
     let picture = picture(letters_library(), |_, me| {
         me.send(view());

@@ -56,7 +56,7 @@ impl Order {
 fn no_folder() -> EngineError {
     EngineError::usage(
         "capture.invalid_args",
-        "The folder in `out` has no name.",
+        "The folder in `out` has no name, or one that is not UTF-8.",
         HINT,
     )
 }
@@ -78,7 +78,12 @@ fn check_frames(frames: &[u64], tick: u64, limit: Option<u64>) -> Result<(), Eng
     let (Some(first), Some(last)) = (frames.first(), frames.last()) else {
         return Err(invalid_frames("`frames` is empty."));
     };
-    if *first < tick.max(1) {
+    if *first == 0 {
+        return Err(invalid_frames(
+            "Frame 0 has no picture. The first one is usually at tick 2.",
+        ));
+    }
+    if *first < tick {
         return Err(invalid_frames(format!(
             "Frame {first} is already past; the game is at tick {tick}."
         )));
@@ -114,7 +119,8 @@ pub(crate) fn capture_within(
     out: &Path,
     limit: Option<u64>,
 ) -> Result<Value, EngineError> {
-    if out.as_os_str().is_empty() {
+    // The result names the files in JSON, which holds only UTF-8.
+    if out.to_str().is_none_or(str::is_empty) {
         return Err(no_folder());
     }
     check_frames(frames, runtime.tick().0, limit)?;

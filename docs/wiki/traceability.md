@@ -624,9 +624,9 @@ screen when a brick remembers nothing and an event holds only single values?
 | "i need you to make sure the check is always there" | The script and its tests now guard each other: removing a rule, the script, its tests or the CI step fails. GitHub refuses required checks for this private repository on the free plan, so blocking a merge stays open for Ben. |
 | "yes i aprove the renderer redesgin", and "the independent reviewer should use typesafe jet model", as "a small service cli [...] that you will use in the lld step" | Recorded as [D071](decisions.md#d071) and [D072](decisions.md#d072). `checks/vision` asks Jev, and a design without a current review fails the checks. |
 | "comparing it to the general architecture and previous decidions so what i will get is the best version that fit my vision" | `checks/vision` compares a design with each architecture rule and each decision in force, and `checks/vision compare` tries the alternatives before one is chosen. |
-
 | "if it works, restart all the design and planing of step 07 and give me the new output using this reviewer" | On ten designs with known answers Jev flagged the right vision rule in all ten, the real mistake included. Its answers on single decisions were noisier, so three answers are taken, a decision needs 0.9 to block, and decisions about how we work are left out. Four short drafts were compared; only "entities ask, through `every_tick`" had no conflict. [LLD 07](../lld/07-render-retro.md) and [plan 07](../plans/07-render-retro.md) were written again from it. [D071](decisions.md#d071) is superseded. |
 | "yes, start to build it" | [D073](decisions.md#d073) approves both. PR 1 starts on branch `render/07-pr1`. |
+| "go over all the open pr's the worktrees, commit and merge anything that can be merged, go over all the issues and adress them [...] then make sure that we are done with everything on step 07" (2026-12-30) | Merged PRs 62 and 63. Every review comment that was still open, from PR 15 on, was checked against `main`. What was left of step 07 is fixed on branch `render/07-closeout`, and what was left of earlier steps on `fix/open-review-comments`. |
 
 **Checked while designing:** with a trial `every_tick`, the first picture is at
 tick 2, so the exit check captures frames 2, 60 and 120 instead of 1, 60 and 120.
@@ -664,12 +664,25 @@ pixel of the picture. Two findings of the last review of PR 60 are fixed too:
 sprites at one distance share a place, and no sentence can hide in a link of a
 design's status.
 
-**Reviews of [PR 61](https://github.com/benforcapita/marrow-public/commit/abc9a41125de7833d8ee623bf6428445468a6d6b) and PR 62:** answered in PR 62. The real window is
-now pictured at [its first size](captures/window-deep.png), [wide](captures/window-deep-wide.png) and [small](captures/window-deep-small.png), and once [in 2D](captures/window-flat.png).
+**Reviews of [PR 61](https://github.com/benforcapita/marrow-public/commit/abc9a41125de7833d8ee623bf6428445468a6d6b) and PR 62:** answered in PR 62. The real window
+is now pictured at [its first size](captures/window-deep.png),
+[wide](captures/window-deep-wide.png) and [small](captures/window-deep-small.png),
+and once [in 2D](captures/window-flat.png).
 Every command of the testing suite refuses a wrong adapter setting with exit code 2,
 and an unknown game is reported before a missing adapter. Left as they are: the
 windowed proof checks that frames arrive, not what is in them, because a window
 cannot be read back; and `--resize` has no decision record, because only that proof
 uses it and LLD 07 describes it.
 
-**Next:** Ben reviews PR 62. Then the design of step 08.
+**Closing step 07 (2026-12-30):** what the reviews of PRs 57 to 62 left open is
+fixed. A tick that asks for more than one buffer of the graphics device can hold
+stops with `render.invalid_draw`, where wgpu panicked before. `--manual-keyboard`
+refuses a wrong adapter setting like the other commands, `\r\n` ends a line of
+text, and the tolerance for blended pixels is about one step for each blend, which
+step 12 needs for its golden images. The lint for vague assertions also rejects
+`!result.is_ok()`. Two remarks are left as they are: characters outside the
+picture are laid out before they are dropped, which costs little, and the effect
+of `capture` in the schema stays `advance_ticks`, because its description now says
+that it writes files.
+
+**Next:** the design of step 08.

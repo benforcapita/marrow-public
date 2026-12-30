@@ -111,7 +111,9 @@ class VisionReview(unittest.TestCase):
         for status in ("**Draft.**", "**Outline.** Needs 01.", "**Approved by Ben on 2026-12-29 ([D1](../wiki/decisions.md#d001)).** Needs 01.",
                        "**Draft for Ben's review.**", "**Implemented ([D1](../wiki/decisions.md#d001)).**",
                        "**Approved by Ben on 2026-12-29 ([D1](../wiki/decisions.md#d001)), with [plan 07](../plans/07-render-retro.md). PRs 1 and 2 are built.**",
-                       "**Approved by Ben on 2026-12-29, with [plan 07](./../plans/07-render-retro.md).**"):
+                       "**Approved by Ben on 2026-12-29, with [plan 07](./../plans/07-render-retro.md).**",
+                       "**Approved by Ben on 24 December 2026** ([trace](t.md)).",
+                       "**Approved by Ben on 2026-12-28 with Q1=B ([D1](../wiki/decisions.md#d001)); [plan 06](../plans/06-platform.md) approved by Ben on 2026-12-28.**"):
             with self.subTest(status):
                 self.assertNotIn("**", consistency.reviewed_text(f"# LLD\n\n{status}\n\n## Events\n\nIt reads.\n"))
         for body in ("# LLD\n\n**Draft behavior: the renderer polls.**\n\n## Events\n",
@@ -125,6 +127,13 @@ class VisionReview(unittest.TestCase):
                      "# LLD\n\n**Implemented ([D1](d-the-renderer-polls-entities \"the renderer polls\")).**\n"):
             with self.subTest(body):
                 self.assertIn("the renderer polls", consistency.reviewed_text(body).lower())
+        # A new wording has to be added to the filter, or the approval itself
+        # would void the review. These three open with other words.
+        for page in sorted((ROOT / "docs/lld").glob("*.md")):
+            if page.name not in {"01-kernel-runtime.md", "01a-ecs-adapter.md", "02-brick-system.md"}:
+                with self.subTest(page.name):
+                    intro = page.read_text().split("\n## ")[0]
+                    self.assertNotEqual(consistency.reviewed_text(intro), intro)
         # An address with words in it is no page of ours.
         self.assertIn("polls-every-entity", consistency.reviewed_text("**Implemented ([D1](https://example.com/polls-every-entity)).**\n"))
         # A second one is not the status.

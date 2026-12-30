@@ -409,6 +409,13 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
                 self.write("checks/mutants.sh", script)
                 self.assertEqual(self.check(consistency.unmutated_crates), expected)
 
+    def test_the_pages_of_a_downloaded_archive_are_read(self):
+        self.write("docs/a.md", "# A\n")
+        self.write(".gitignore", "/.process\n")
+        self.write(".process/PROCESS.md", "# Generated\n")
+        with mock.patch("subprocess.run", side_effect=FileNotFoundError("git")):
+            self.assertEqual(consistency.markdown_files(self.root), [self.root / "docs/a.md"])
+
     def test_links_work_for_outsiders(self):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         self.write(".gitignore", "/target/\n/lints/target/\n/.process\n")

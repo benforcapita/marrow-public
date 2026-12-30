@@ -278,7 +278,7 @@ fn chunks(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, Failure> {
     Ok(chunks)
 }
 
-/// checks/test_png.py decodes a whole file with zlib; this pins the layout.
+/// checks/decode_png.py decodes a whole file with zlib; this pins the layout.
 #[test]
 fn a_png_has_its_parts_and_blocks_no_longer_than_allowed() -> Result<(), Failure> {
     let parts = chunks(&png::encode(&colors()))?;
@@ -350,5 +350,31 @@ fn a_folder_without_a_name_is_refused_by_the_rust_api_too() -> Result<(), Failur
     let shot = capture(&mut runtime, &mut camera(), &[2], "".as_ref());
     assert_eq!(code(shot).as_deref(), Some("capture.invalid_args"));
     assert_eq!(runtime.tick().0, 0);
+    Ok(())
+}
+
+/// The result names each file in JSON, which cannot hold such a name.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_is_not_utf8_is_refused_before_anything_happens() -> Result<(), Failure> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut runtime = game()?;
+    let out = std::path::Path::new(std::ffi::OsStr::from_bytes(b"shots-\xff"));
+    let shot = capture(&mut runtime, &mut camera(), &[2], out);
+    assert_eq!(code(shot).as_deref(), Some("capture.invalid_args"));
+    assert_eq!(runtime.tick().0, 0);
+    assert!(!out.exists());
+    Ok(())
+}
+
+#[test]
+fn frame_zero_is_named_as_too_early_not_as_past() -> Result<(), Failure> {
+    let refused = capture(&mut game()?, &mut camera(), &[0], "never".as_ref());
+    let refused = refused.err().ok_or("captured tick 0")?;
+    assert_eq!(refused.code, "capture.invalid_frames");
+    assert_eq!(
+        refused.message,
+        "Frame 0 has no picture. The first one is usually at tick 2."
+    );
     Ok(())
 }

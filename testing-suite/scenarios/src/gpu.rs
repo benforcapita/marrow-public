@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use eng_brick::{GameManifest, LinkedGame, LinkedRuntime, ManifestError, link};
+use eng_brick::{GameManifest, LinkedGame, LinkedRuntime, ManifestError, NativeBrick, link};
 use eng_core::{FrameCount, InspectValue, Me, SystemError};
 use eng_gpu::{AdapterOverride, GpuAccess, Mode, Session};
 use eng_platform::error::PlatformError;
@@ -87,14 +87,21 @@ fn define(game: &mut LinkedGame) {
     });
 }
 
+/// The bricks of the fixture game and `more` of them, chosen by `manifest`.
+fn linked(
+    access: &GpuAccess,
+    manifest: &str,
+    more: impl IntoIterator<Item = NativeBrick>,
+) -> Result<LinkedGame, ManifestError> {
+    let mut bricks = vec![keys::brick()?, renderer::brick(access)?];
+    bricks.extend(more);
+    link(&GameManifest::parse("game.toml", manifest)?, &bricks)
+}
+
 /// Composes the handoff exactly as a runner would: the access goes into the
 /// renderer's constructor, then link, define, initialize.
 pub fn compose_game(access: &GpuAccess) -> Result<LinkedRuntime, PlatformError> {
-    let linked = || {
-        let bricks = [keys::brick()?, renderer::brick(access)?];
-        link(&GameManifest::parse("game.toml", GPU_GAME)?, &bricks)
-    };
-    let mut linked = linked().map_err(manifest_error_to_platform)?;
+    let mut linked = linked(access, GPU_GAME, []).map_err(manifest_error_to_platform)?;
     define(&mut linked);
     linked.initialize().map_err(runtime_error_to_platform)
 }
@@ -615,11 +622,11 @@ pub fn windowed_lifecycle() -> Verdict {
 /// The manual macOS keyboard pass: a real window with no scripted input, so
 /// only key presses from outside the process flow. Arrow keys move the white
 /// marker one cell per press. A cell is one pixel, so the window looks black;
-/// the evidence is the JSON report with the marker's final cell, printed when
+/// the evidence is the JSON report with the marker's final cell, returned when
 /// the window closes. The run fails if the marker cannot be read. Run it with
 /// `cargo run -p testing-suite -- --manual-keyboard`.
-pub fn manual_keyboard() -> Result<(), PlatformError> {
-    use eng_platform::windowed::{WindowedHooks, run_windowed};
+pub fn manual_keyboard(adapter: AdapterOverride) -> Result<serde_json::Value, PlatformError> {
+    use eng_platform::windowed::{WindowedHooks, run_windowed_with_adapter};
     use std::{cell::RefCell, rc::Rc};
 
     let marker = Rc::new(RefCell::new(None));
@@ -630,10 +637,11 @@ pub fn manual_keyboard() -> Result<(), PlatformError> {
             String::new()
         }
     };
-    run_windowed(
+    run_windowed_with_adapter(
         "marrow manual keyboard pass",
         640,
         360,
+        adapter,
         WindowedHooks::new(
             |access| {
                 let runtime = compose_game(access)?;
@@ -658,8 +666,7 @@ pub fn manual_keyboard() -> Result<(), PlatformError> {
             "Read it in the close hook.",
         ))
     })?;
-    println!("{}", serde_json::json!({ "marker_x": x, "marker_y": y }));
-    Ok(())
+    Ok(serde_json::json!({ "marker_x": x, "marker_y": y }))
 }
 
 /// Runs a windowed session whose `turn` hook fails mid-run with
@@ -751,12 +758,7 @@ mod tests {
     fn input_lands_once_on_the_first_of_several_due_ticks() -> Verdict {
         use eng_platform::input::{RawInput, RawKey, RawKeyCode};
         let session = Session::create(&Mode::Dormant, AdapterOverride::None).map_err(text)?;
-        let bricks = [
-            keys::brick().map_err(text)?,
-            renderer::brick(&session.access()).map_err(text)?,
-        ];
-        let manifest = GameManifest::parse("game.toml", GPU_GAME).map_err(text)?;
-        let mut game = link(&manifest, &bricks).map_err(text)?;
+        let mut game = linked(&session.access(), GPU_GAME, []).map_err(text)?;
         define(&mut game);
         game.entity("witness", |kind| {
             kind.uses(keys::NAME)
@@ -801,20 +803,17 @@ mod tests {
     fn an_unreadable_marker_keeps_its_cause() -> Verdict {
         let session = Session::create(&Mode::Dormant, AdapterOverride::None).map_err(text)?;
         let source = format!("{GPU_GAME}\n[bricks.faulty]\nversion = \"1.0.0\"\n");
-        let manifest = GameManifest::parse("game.toml", &source).map_err(text)?;
-        let bricks = [
-            keys::brick().map_err(text)?,
-            renderer::brick(&session.access()).map_err(text)?,
-            testing_faulty::brick().map_err(text)?,
-        ];
-        let linked = || link(&manifest, &bricks).map_err(text);
+        let faulty = || {
+            let brick = testing_faulty::brick().map_err(text)?;
+            linked(&session.access(), &source, [brick]).map_err(text)
+        };
 
-        let empty = linked()?.initialize().map_err(text)?;
+        let empty = faulty()?.initialize().map_err(text)?;
         let missing = marker_cell(&empty).err().ok_or("found a marker")?;
         assert_eq!(missing.code, "platform.run_failed");
         assert!(missing.message.contains("marker x"), "{missing:?}");
 
-        let mut game = linked()?;
+        let mut game = faulty()?;
         define(&mut game);
         let mut runtime = game.initialize().map_err(text)?;
         let stopped = runtime.run(FrameCount(testing_faulty::TICK));

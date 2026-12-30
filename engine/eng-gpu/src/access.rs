@@ -65,16 +65,17 @@ impl GpuAccess {
     /// presented.
     ///
     /// If the device was lost since the previous frame, `eng-gpu` recreates it
-    /// automatically before invoking `draw` and invalidates stored pipelines
-    /// so they rebuild lazily. Up to two recoveries without 60 clean frames in
-    /// between recover silently; a third loss within that window returns
+    /// automatically before invoking `draw` and invalidates stored pipelines,
+    /// textures and buffers so they rebuild lazily. Up to two recoveries without
+    /// 60 clean frames in between recover silently; a third loss within that
+    /// window returns
     /// `platform.device_lost` so a persistently failing GPU or shader does not
     /// freeze silently forever. If the device is lost during `draw`,
     /// submission, or presentation, `frame` returns `Ok(false)` and leaves the
     /// loss flag set for the next frame's recovery check.
     ///
-    /// Non-reentrant: calling `frame`, `resize`, `readback`, `recreate`, or
-    /// `close` on the same session from inside `draw` returns
+    /// Non-reentrant: calling `frame`, `resize`, `readback`, `picture`,
+    /// `recreate`, or `close` on the same session from inside `draw` returns
     /// `platform.reentrant_frame`.
     ///
     /// Valid usage:

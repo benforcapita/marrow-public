@@ -41,6 +41,7 @@ pub fn names_the_failure() {
     assert!(!matches!(typed("a"), Ok(1)));
     let fine: Result<u64, Failure> = Ok(1);
     assert!(!fine.is_err());
+    assert!(fine.is_ok());
     // Every failure stops these two.
     assert!(match typed("a") {
         Err(_) => false,
@@ -148,6 +149,13 @@ pub fn vague() {
     assert!(match typed("h") { Ok(1) => true, Ok(_) => false, Err(_) => true }); // reject marrow_vague_failure
     #[rustfmt::skip]
     assert!(match typed("i") { Ok(_) => false, _ => true }); // reject marrow_vague_failure
+    assert!(!typed("j").is_ok()); // reject marrow_vague_failure
+    assert!(!matches!(typed("k"), Ok(_))); // reject marrow_vague_failure
+    assert!(typed("l").ok().is_none()); // reject marrow_vague_failure
+    assert!(!typed("m").ok().is_some()); // reject marrow_vague_failure
+    assert!(!typed("n").err().is_none()); // reject marrow_vague_failure
+    #[rustfmt::skip]
+    assert!(!match typed("o") { Err(_) => false, Ok(_) => true }); // reject marrow_vague_failure
 }
 
 #[cfg(feature = "invalid")]

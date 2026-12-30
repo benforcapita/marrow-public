@@ -327,8 +327,9 @@ impl Session {
     }
 
     /// Recreates the device after loss or suspension. Stored pipelines,
-    /// textures and buffers are invalidated; frames rebuild them on next use. A dormant or
-    /// closed session has nothing to recreate. Failure is unrecoverable loss.
+    /// textures and buffers are invalidated; frames rebuild them on next use. A
+    /// dormant or closed session has nothing to recreate. Failure is
+    /// unrecoverable loss.
     pub fn recreate(&self) -> Result<(), GpuError> {
         let mut inner = try_lock_inner(self.inner)?;
         let adapter = inner.adapter;

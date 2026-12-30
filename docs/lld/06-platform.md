@@ -1,6 +1,6 @@
 # LLD 06: Platform and GPU
 
-**Approved by Ben on 2026-12-28 with Q1=B ([D065](../wiki/decisions.md#d065)); [plan 06](../plans/06-platform.md) approved by Ben in chat on 2026-12-28 ("Yes, I approved it").** Needs
+**Approved by Ben on 2026-12-28 with Q1=B ([D065](../wiki/decisions.md#d065)); [plan 06](../plans/06-platform.md) approved by Ben on 2026-12-28.** His words in chat: "Yes, I approved it". Needs
 [00](00-architecture.md) and [01](01-kernel-runtime.md). Follows
 [D021](../wiki/decisions.md#d021), [D028](../wiki/decisions.md#d028),
 [D036](../wiki/decisions.md#d036) to [D043](../wiki/decisions.md#d043),
@@ -157,8 +157,8 @@ resources persist in the session's keyed store under stable keys the renderer
 supplies; [LLD 07](07-render-retro.md#what-is-added) designs content keys.
 
 Device loss: `eng-gpu` detects it, recreates the device and clears stored
-pipelines so the renderer's creation closures rebuild them lazily on their next
-use. Up to two recoveries without 60 clean frames in between recover silently;
+pipelines, textures and buffers so the renderer's creation closures rebuild
+them lazily on their next use. Up to two recoveries without 60 clean frames in between recover silently;
 a third loss within that window returns `platform.device_lost` so a persistently
 failing shader or GPU does not reset silently forever ([D066](../wiki/decisions.md#d066)).
 Renderer code never branches on device health. Readback completion:

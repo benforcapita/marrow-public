@@ -1363,6 +1363,27 @@ fn many_sprites_at_one_distance_stay_behind_a_nearer_one() -> Result<(), Failure
     Ok(())
 }
 
+/// More meshes, or more sprites, than one buffer of the graphics device holds.
+#[test]
+fn a_3d_picture_with_too_much_in_it_stops_the_game() -> Result<(), Failure> {
+    type Ask = fn(&Actor, &mut Me);
+    let cases: [(&str, Ask); 2] = [
+        ("meshes", |_, me| {
+            me.send(deep());
+            (0..=1 << 20).for_each(|_| me.send(mesh("cube", 0.0, 0.0, 0.0)));
+        }),
+        ("sprites", |_, me| {
+            me.send(deep());
+            (0..1_250_000).for_each(|_| me.send(sprite("wall", 0.0, 0.0)));
+        }),
+    ];
+    for (name, ask) in cases {
+        let stopped = refused(&SMALL, things(), ask)?;
+        assert_eq!(stopped, Some("render.invalid_draw"), "{name}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_frame_of_a_wide_sprite_is_the_right_one() -> Result<(), Failure> {
     let mut library = dots();

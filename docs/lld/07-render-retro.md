@@ -31,7 +31,7 @@ Answers to the [rules in AGENTS.md](../../AGENTS.md#vision-check) ([D070](../wik
 | V5 | One addition, `every_tick`. It says nothing about drawing, and any entity can use it ([one kernel addition](#one-kernel-addition)). |
 | V6 | A game changes one `use` line and the brick in `game.toml`. Its entities stay the same ([swapping the renderer](#swapping-the-renderer)). |
 | V7 | Two crates, one command and no new dependencies, each with its reason. Four parts of the first design are gone ([what is added](#what-is-added)). |
-| V8 | Drawing cannot change the game. The same run gives the same pixels on one graphics adapter. Between adapters, 2D pixels are the same unless they blend, which may differ by one step in 255; 3D edges may differ too ([proof](#proof)). |
+| V8 | Drawing cannot change the game. The same run gives the same pixels on one graphics adapter. Between adapters, 2D pixels are the same unless they blend, which may differ by about one step in 255 for each blend; 3D edges may differ too ([proof](#proof)). |
 | V9 | `capture` writes PNGs and prints JSON. Until step 15 it runs the fixture games only, as D068 accepts ([capture](#capture)). |
 | V10 | The handle passed at start follows D064 and was checked against V3. The "brick asks" pattern of two test bricks is rejected, and PR 1 removes it from them ([delivery](#delivery)). |
 
@@ -106,8 +106,8 @@ let bricks = [render_retro::brick(&access, &content)?];
 - **Image:** RGBA8, from 1x1 to 4096x4096.
 - **Sprite:** a rectangle in an image, with its frames to the right of it. The pivot is the point that lands on the entity's position, counted from the frame's top left corner. It lies between pixels, so 8 is the middle of a frame 16 wide, and `flip` mirrors the sprite around it. `units_per_pixel` sets its size in 3D, up to 1,000.
 - **Map:** row by row from the top left. `0` is empty, and `n` is tile `n - 1` of the image. `units_per_pixel` sets its size in 3D, where it stands upright. At most 1,000,000 cells. In 3D all of them are drawn on each frame, at about 220 bytes of graphics memory each, so split a big world into several maps ([D075](../wiki/decisions.md#d075)).
-- **Mesh:** each vertex has a position, normal, image position and color. The image repeats beyond its edges, so a floor is one flat mesh. At most 1,000,000 triangles, no vertex farther than 1,000,000 units, and normals of length 1.
-- **Font:** equal cells from space to `~`. Any other character draws as `?`, and `\n` starts a new line.
+- **Mesh:** each vertex has a position, normal, image position and color. The image repeats beyond its edges, so a floor is one flat mesh. At most 1,000,000 triangles, no vertex farther than 1,000,000 units on any axis, and normals of length 1.
+- **Font:** equal cells from space to `~`. Any other character draws as `?`, and `\n` or `\r\n` starts a new line.
 
 `finish()` checks every size, index and reference. `Content` is `Copy` and has no
 way to change the library. A tile that changes during play is an entity that
@@ -191,6 +191,8 @@ eng capture --frames 2,60,120 --out shots/
 - Until step 15 the testing suite runs it: `cargo run -p testing-suite -- capture --game flat --frames 2,60,120 --out shots/`. `flat` is 2D and `deep` is 3D. `-- play --game flat` opens a window until it is closed; `--resize 500x300`, for the proof, changes its size after half a second and closes it after one. Stock `eng capture` returns `capture.no_renderer`.
 
 If the graphics device is lost, `capture` draws that tick once more before it fails. A failure names its frame.
+Where wgpu panics because of the loss, Rust prints that panic to stderr as plain
+text, also when the second try works. The JSON error, if any, comes after it.
 
 ## What is added
 
@@ -231,8 +233,8 @@ Nothing is replaced with a placeholder, because an agent would not notice.
 | `render.duplicate_event` | More than one view, `Focus` or `Fog`, or more than two lights, in a tick |
 | `render.invalid_view` | A side outside 1 to 1024, or `fov` outside 1 to 179 |
 | `render.unknown_content` | A request names an ID or frame that the library does not have |
-| `render.invalid_draw` | A number is not finite, a color is longer than `0xRRGGBBAA`, `far` is not beyond `near`, or a 3D request comes with `View2d` |
-| `platform.no_picture` | There is no picture to read, for example at tick 1 or while the window is minimized |
+| `render.invalid_draw` | A number is not finite, a color is longer than `0xRRGGBBAA`, `far` is not beyond `near`, a 3D request comes with `View2d`, or a tick asks for more than the graphics device holds in one buffer. That is often 256 MiB: about 2,200,000 sprites or tiles in view in 2D, and in 3D 1,240,000 sprites or 1,048,576 meshes, maps and changes of image. Only a run with a graphics device finds this one |
+| `platform.no_picture` | There is no picture to read, for example at tick 1 or while the window is minimized, or the host returned one with the wrong number of bytes |
 | `capture.invalid_args`, `play.invalid_args` | Arguments are unknown or missing |
 | `capture.invalid_frames` | Frames are empty, not rising, already past or over the limit |
 | `capture.no_renderer` | Nobody gave the host a way to take pictures |

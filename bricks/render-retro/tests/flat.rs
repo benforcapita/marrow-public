@@ -169,21 +169,6 @@ fn what_leaves_the_picture_is_cut_and_never_fails() -> Result<(), Failure> {
     Ok(())
 }
 
-#[test]
-fn positions_round_the_same_way_on_both_sides_of_zero() {
-    for (value, pixel) in [
-        (-1.5, -1),
-        (-0.6, -1),
-        (-0.5, 0),
-        (-0.4, 0),
-        (0.4, 0),
-        (0.5, 1),
-        (1.5, 2),
-    ] {
-        assert_eq!(render_retro::pixel(value), pixel, "{value}");
-    }
-}
-
 fn column(rows: &[String], letter: char) -> Option<usize> {
     rows.iter().find_map(|row| row.find(letter))
 }

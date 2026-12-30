@@ -308,7 +308,7 @@ struct Crate {
     layer: i64,
 }
 
-/// The resolution, and how far the hero is from the middle.
+/// How far the camera looks above the point it follows.
 struct Camera {
     y: f32,
 }
@@ -515,9 +515,7 @@ pub fn play(
     let run = run_windowed_with_adapter(&title, width, height, adapter, hooks);
     run.map_err(|error| {
         let refused = shown.borrow_mut().refused.take();
-        refused.unwrap_or_else(|| {
-            EngineError::new(ErrorClass::Runtime, error.code, error.message, error.hint)
-        })
+        refused.unwrap_or_else(|| from_platform(error))
     })
 }
 
@@ -583,6 +581,10 @@ pub fn open(name: &str, adapter: AdapterOverride) -> Result<(LinkedRuntime, Sess
     let session = Session::create(&BEHIND, adapter).map_err(to_engine)?;
     let runtime = start(game, &session.access())?;
     Ok((runtime, session))
+}
+
+pub fn from_platform(error: PlatformError) -> EngineError {
+    EngineError::new(ErrorClass::Runtime, error.code, error.message, error.hint)
 }
 
 pub fn to_engine(error: GpuError) -> EngineError {

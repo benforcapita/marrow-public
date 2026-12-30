@@ -297,11 +297,34 @@ fn a_wrong_call_of_play_fails_with_a_code() -> Result<(), Failure> {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn an_argument_that_is_not_utf8_is_refused() -> Result<(), Failure> {
+    use std::os::unix::ffi::OsStrExt;
+    let broken = std::ffi::OsStr::from_bytes(b"fl\xffat");
+    for (command, code) in [
+        ("capture", "capture.invalid_args"),
+        ("play", "play.invalid_args"),
+    ] {
+        for args in [&["--game".as_ref(), broken][..], &[broken, "flat".as_ref()]] {
+            let output = Command::new(env!("CARGO_BIN_EXE_testing-suite"))
+                .arg(command)
+                .args(args)
+                .output()?;
+            let error: Value = serde_json::from_slice(&output.stderr)?;
+            assert_eq!(error["code"], code, "{command} {args:?}");
+            assert_eq!(output.status.code(), Some(2), "{command} {args:?}");
+        }
+    }
+    Ok(())
+}
+
 /// Every command reads the same setting, so each refuses a wrong one the same way.
 #[test]
 fn a_wrong_adapter_setting_is_a_usage_error_for_every_command() -> Result<(), Failure> {
     for args in [
         &["--offscreen-check"][..],
+        &["--manual-keyboard"],
         &["play", "--game", "flat"],
         &[
             "capture", "--game", "flat", "--frames", "2", "--out", "never",

@@ -1,7 +1,7 @@
 //! The picture: what a game shows, at the size the game asks for. It is apart
 //! from the window, so its size never depends on the window's. A minimized window
-//! draws nothing, and so has no picture. Renderer
-//! bricks draw into it; the host reads it back.
+//! draws nothing, and so has no picture. Renderer bricks draw into it; the host
+//! reads it back.
 
 use crate::GpuError;
 use crate::session::{target_texture, validate_target_size};

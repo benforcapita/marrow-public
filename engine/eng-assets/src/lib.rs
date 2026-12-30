@@ -80,8 +80,8 @@ pub struct Vertex {
     /// The way the surface faces, with a length of 1.
     pub normal: [f32; 3],
     /// From 0 to 1 across the image, from its top left. It repeats beyond that,
-    /// so 1 is the start of the next image: end a side at 0.999 to keep its last
-    /// pixels from showing the first ones.
+    /// so 1 is the start of the next image: end a side half a pixel before it, at
+    /// `1 - 0.5 / width`, to keep its last pixels from showing the first ones.
     pub uv: [f32; 2],
     /// `0xRRGGBBAA`.
     pub color: u32,
@@ -293,7 +293,7 @@ impl Items {
                 near,
                 "mesh",
                 id,
-                "has a vertex more than 1,000,000 units from its middle",
+                "has a vertex more than 1,000,000 units from its middle on an axis",
             )?;
             let straight = mesh.vertices.iter().all(|vertex| {
                 let length = vertex.normal.iter().map(|part| part * part).sum::<f32>();

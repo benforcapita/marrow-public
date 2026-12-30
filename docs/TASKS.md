@@ -9,7 +9,7 @@ not claims about what works today.
 
 ## Where we left off
 
-**29 December 2026: step 07 is built and its three PRs are merged: 2D and `capture`, 3D, and enlarging in a window with `play`. PR 62 answers the last review.**
+**30 December 2026: step 07 is done: 2D and `capture`, 3D, and enlarging in a window with `play`. All review comments on it are answered.**
 Update this section whenever work stops. The [trace](wiki/traceability.md#19-platform-and-gpu-design) has the reasoning and evidence.
 
 | Part | State |
@@ -27,7 +27,7 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#19-pla
 
 **Pick up here:**
 
-**Step 07:** Ben reviews PR 62. **Step 08:** then design [LLD 08: input and record/replay](lld/08-input-replay.md).
+**Step 08:** design [LLD 08: input and record/replay](lld/08-input-replay.md).
 The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
 
 ## Before implementation

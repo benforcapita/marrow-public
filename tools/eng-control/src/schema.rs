@@ -69,7 +69,7 @@ const COMMANDS: &[CommandSpec] = &[
         scope: "hybrid",
         valid_states: OFFLINE_OR_PAUSED,
         effect: "advance_ticks",
-        description: "Play to each chosen tick, draw it and write the picture as a PNG.",
+        description: "Play to each chosen tick, draw it and write the picture as a PNG file into `out`, replacing one that is there.",
     },
     CommandSpec {
         name: "check",

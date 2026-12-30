@@ -1,11 +1,12 @@
 //! Draws quads on the graphics device. Every pixel reads one texel by
 //! its number, so nothing is smoothed. Opaque and clear pixels are the same on
-//! every adapter; one that blends may differ by one step in 255.
+//! every adapter; one that blends may differ by about one step in 255 for each
+//! blend.
 
-use eng_gpu::{Frame, PictureTarget};
+use eng_gpu::{Frame, GpuError, PictureTarget};
 
 use crate::flat::Quad;
-use crate::present::{filled, image, pass};
+use crate::present::{filled, fits, image, pass};
 
 /// Position and texel, two f32 each, then the tint.
 const STRIDE: u64 = 20;
@@ -37,12 +38,13 @@ pub fn draw(
     (width, height): (u32, u32),
     load: wgpu::LoadOp<wgpu::Color>,
     quads: &[Quad],
-) {
+) -> Result<(), GpuError> {
     if quads.is_empty() {
         drop(pass(frame, &target.color, load, None));
-        return;
+        return Ok(());
     }
-    let mut bytes = Vec::with_capacity(quads.len() * 6 * STRIDE as usize);
+    let limit = frame.device().limits().max_buffer_size;
+    let mut bytes = Vec::with_capacity(fits(limit, quads.len() * 6, STRIDE as usize)?);
     for quad in quads {
         push(&mut bytes, quad, width, height);
     }
@@ -78,6 +80,7 @@ pub fn draw(
         pass.set_bind_group(0, &image, &[]);
         pass.draw(corners, 0..1);
     }
+    Ok(())
 }
 
 /// Two triangles. Only quads that touch the picture get here, so their places

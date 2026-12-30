@@ -29,7 +29,8 @@ project lints also report inside macros from other crates ([D053](wiki/decisions
 `marrow_untyped_error` rejects a public signature that returns `String` or
 `&str` as its error, outside the testing suite. `marrow_vague_failure` rejects
 `assert!(result.is_err())`, `assert!(result.err().is_some())` and
-`assert!(matches!(result, Err(_)))`, which pass on any mistake.
+`assert!(matches!(result, Err(_)))`, which pass on any mistake, and the same said
+through success, such as `!result.is_ok()` and `result.ok().is_none()`.
 `marrow_lost_cause` rejects a `map_err` that ignores its error, under a name or
 not, unless the error says nothing: a poisoned lock, a closed channel, a panic
 or a failed downcast. The last two apply in every crate, tests included. The first
@@ -115,7 +116,7 @@ Each kind now fails a check, as far as a check can see it ([D067](wiki/decisions
 
 | Kind of mistake | What rejects it now | What no check sees |
 | --- | --- | --- |
-| A test passes on broken code | `marrow_vague_failure`; `compile_fail` codes compared on the pinned nightly; `checks/mutants.sh` covers every product crate | A test that checks the wrong thing exactly, or a vague check spelled another way, such as `if let Err(_)`. `mutants.sh` runs by hand, and window code needs a display |
+| A test passes on broken code | `marrow_vague_failure`; `compile_fail` codes compared on the pinned nightly; `checks/mutants.sh` covers every product crate | A test that checks the wrong thing exactly, or a vague check spelled another way, such as `if let Err(_)` or `let failed = result.is_err()`. `mutants.sh` runs by hand, and window code needs a display |
 | Documents and code disagree | `checks/consistency.py`: every error code, flag, `ENG_*` variable and command is in an LLD, and the files of ticked plan steps and finished tasks exist | Whether a sentence is true, or a manual step was really done. A plan whose steps were never ticked. A code that the documents list and nothing sends, since a design may come first |
 | An error loses its cause, code or file | `clippy::map_err_ignore`, `marrow_lost_cause`, `marrow_untyped_error` | `let _ = result`, which is legitimate when a client is already gone. `.ok()`, `.or(...)` and a closure that uses the cause without putting it in the new error |
 | A lost GPU device or surface panics inside `wgpu` | `clippy.toml` bans `poll`, `configure`, `get_current_texture` and `request_device` outside one guarded caller each in `eng-gpu`; `checks/consistency.py` lists who may silence the ban | A `wgpu` call that starts to panic in a new version. Read its notes on an upgrade |

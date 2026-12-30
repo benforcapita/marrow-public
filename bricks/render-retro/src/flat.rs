@@ -22,7 +22,7 @@ pub struct Quad {
 
 /// The pixel that a position falls on. Halves go up on both sides of zero, so
 /// a thing that passes zero moves as evenly as anywhere else.
-pub fn pixel(value: f32) -> i64 {
+fn pixel(value: f32) -> i64 {
     (f64::from(value) + 0.5).floor() as i64
 }
 
@@ -196,6 +196,21 @@ mod tests {
             (0, i64::MAX),
         ] {
             assert!(!shown(outside), "{outside:?}");
+        }
+    }
+
+    #[test]
+    fn positions_round_the_same_way_on_both_sides_of_zero() {
+        for (value, pixel) in [
+            (-1.5, -1),
+            (-0.6, -1),
+            (-0.5, 0),
+            (-0.4, 0),
+            (0.4, 0),
+            (0.5, 1),
+            (1.5, 2),
+        ] {
+            assert_eq!(super::pixel(value), pixel, "{value}");
         }
     }
 

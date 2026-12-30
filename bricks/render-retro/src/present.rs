@@ -52,13 +52,13 @@ fn draw(frame: &mut Frame<'_>, scene: &Scene) -> Result<(), GpuError> {
                 size,
                 background,
                 &flat::arrange(scene, view),
-            );
+            )?;
         }
         View::Deep(view) => {
-            solids::draw(frame, &target, background, &deep::arrange(scene, view));
+            solids::draw(frame, &target, background, &deep::arrange(scene, view))?;
             let text = flat::text(scene, width, height);
             if !text.is_empty() {
-                quads::draw(frame, &target, size, wgpu::LoadOp::Load, &text);
+                quads::draw(frame, &target, size, wgpu::LoadOp::Load, &text)?;
             }
         }
     }
@@ -137,6 +137,22 @@ pub fn upload(device: &wgpu::Device, queue: &wgpu::Queue, image: &Image) -> wgpu
     texture
 }
 
+/// The bytes of a buffer, or an error where wgpu would panic, because a graphics
+/// device limits the size of one. What the library keeps there is always smaller.
+pub fn fits(limit: u64, count: usize, each: usize) -> Result<usize, GpuError> {
+    let bytes = count * each;
+    if bytes as u64 <= limit {
+        return Ok(bytes);
+    }
+    Err(GpuError::new(
+        "render.invalid_draw",
+        format!(
+            "This tick asks for too much at once: {bytes} bytes, and the graphics device takes {limit}."
+        ),
+        "Ask for fewer things in one tick. In 2D, larger tiles help too.",
+    ))
+}
+
 /// A buffer with these bytes, of which there is at least one: a graphics device
 /// binds no empty buffer.
 pub fn filled(
@@ -154,4 +170,19 @@ pub fn filled(
     });
     queue.write_buffer(&buffer, 0, bytes);
     buffer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fits;
+
+    #[test]
+    fn a_buffer_may_be_as_big_as_the_limit_and_no_bigger() {
+        assert_eq!(fits(256, 0, 256), Ok(0));
+        assert_eq!(fits(256, 2, 128), Ok(256));
+        for (count, each) in [(257, 1), (2, 129)] {
+            let code = fits(256, count, each).map_err(|error| error.code);
+            assert_eq!(code, Err("render.invalid_draw"), "{count} of {each}");
+        }
+    }
 }

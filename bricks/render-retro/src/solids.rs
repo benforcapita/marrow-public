@@ -2,10 +2,10 @@
 //! sprites, with a depth for each pixel.
 
 use eng_assets::Image;
-use eng_gpu::{Frame, PictureTarget};
+use eng_gpu::{Frame, GpuError, PictureTarget};
 
 use crate::deep::{Corner, Shape, Thing, World, tiles, triangles};
-use crate::present::{filled, image, pass, upload};
+use crate::present::{filled, fits, image, pass, upload};
 
 /// Place and normal, three f32 each, two for the image, then the color.
 const STRIDE: u64 = 36;
@@ -99,12 +99,14 @@ pub fn draw(
     target: &PictureTarget,
     background: wgpu::LoadOp<wgpu::Color>,
     world: &World,
-) {
+) -> Result<(), GpuError> {
     if world.things.is_empty() {
         drop(pass(frame, &target.color, background, None));
-        return;
+        return Ok(());
     }
-    let mut bytes = Vec::with_capacity(world.things.len() * APART);
+    let limit = frame.device().limits().max_buffer_size;
+    fits(limit, world.faces.len(), STRIDE as usize)?;
+    let mut bytes = Vec::with_capacity(fits(limit, world.things.len(), APART)?);
     for thing in &world.things {
         describe(&mut bytes, thing, world);
     }
@@ -198,6 +200,7 @@ pub fn draw(
         };
         pass.draw(corners, 0..1);
     }
+    Ok(())
 }
 
 fn color(color: u32) -> [f32; 4] {

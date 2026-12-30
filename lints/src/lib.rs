@@ -261,13 +261,15 @@ fn calls(cx: &LateContext<'_>, expr: &Expr<'_>, home: &str, method: &str) -> boo
 }
 
 /// Whether the expression is true for every error: `is_err()`,
-/// `err().is_some()` or `matches!(.., Err(_))`.
+/// `err().is_some()`, `ok().is_none()` or `matches!(.., Err(_))`.
 fn accepts_any_error(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
     match expr.kind {
         ExprKind::MethodCall(_, receiver, ..) => {
             calls(cx, expr, "core::result::", "is_err")
                 || calls(cx, expr, "core::option::", "is_some")
                     && calls(cx, receiver, "core::result::", "err")
+                || calls(cx, expr, "core::option::", "is_none")
+                    && calls(cx, receiver, "core::result::", "ok")
         }
         // The first arm that is not for `Ok` decides, wherever it stands.
         ExprKind::Match(_, arms, _) => {
@@ -282,7 +284,7 @@ fn accepts_any_error(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
             };
             arms.get(oks).is_some_and(|arm| {
                 arm.guard.is_none()
-                    && is_true(arm.body)
+                    && is_bool(arm.body, true)
                     && (is_any(arm.pat, "Err")
                         || matches!(arm.pat.kind, PatKind::Wild) && only_errors_left())
             })
@@ -291,13 +293,37 @@ fn accepts_any_error(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
     }
 }
 
-/// Whether the expression is the literal `true`, as in `matches!`, in braces
-/// or not.
-fn is_true(expr: &Expr<'_>) -> bool {
+/// Whether the expression is false for every error and true for every success:
+/// `is_ok()`, `ok().is_some()`, `err().is_none()` or `matches!(.., Ok(_))`. Its
+/// opposite accepts any error.
+fn accepts_any_success(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
     match expr.kind {
-        ExprKind::Lit(lit) => matches!(lit.node, LitKind::Bool(true)),
+        ExprKind::MethodCall(_, receiver, ..) => {
+            calls(cx, expr, "core::result::", "is_ok")
+                || calls(cx, expr, "core::option::", "is_some")
+                    && calls(cx, receiver, "core::result::", "ok")
+                || calls(cx, expr, "core::option::", "is_none")
+                    && calls(cx, receiver, "core::result::", "err")
+        }
+        ExprKind::Match(_, [first, rest], _) => {
+            first.guard.is_none()
+                && (is_any(first.pat, "Ok")
+                    && is_bool(first.body, true)
+                    && is_bool(rest.body, false)
+                    || is_any(first.pat, "Err")
+                        && is_bool(first.body, false)
+                        && is_bool(rest.body, true))
+        }
+        _ => false,
+    }
+}
+
+/// Whether the expression is this literal, as in `matches!`, in braces or not.
+fn is_bool(expr: &Expr<'_>, wanted: bool) -> bool {
+    match expr.kind {
+        ExprKind::Lit(lit) => lit.node == LitKind::Bool(wanted),
         ExprKind::Block(block, _) => {
-            block.stmts.is_empty() && block.expr.is_some_and(|tail| is_true(tail))
+            block.stmts.is_empty() && block.expr.is_some_and(|tail| is_bool(tail, wanted))
         }
         _ => false,
     }
@@ -462,7 +488,12 @@ impl<'tcx> LateLintPass<'tcx> for Marrow {
     }
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        if accepts_any_error(cx, expr) && is_asserted(cx, expr) && !is_negated(cx, expr) {
+        let vague = if is_negated(cx, expr) {
+            accepts_any_success(cx, expr)
+        } else {
+            accepts_any_error(cx, expr)
+        };
+        if vague && is_asserted(cx, expr) {
             cx.emit_span_lint(MARROW_VAGUE_FAILURE, expr.span, VagueFailure);
         }
         if drops_the_cause(cx, expr) {

@@ -637,7 +637,8 @@ separate CLI validator or parallel schema path ([LLD 00](00-architecture.md),
 
 Every failure returns a structured JSON-line `EngineError` with a stable code,
 human-readable `message` naming the entity ID and field path, normalized
-project-relative `file` (forward slashes), and actionable `hint`:
+project-relative `file` (forward slashes), and actionable `hint`. For a name that
+is not UTF-8, which JSON cannot hold, `file` is the folder that it is in:
 
 | Code | JSON-RPC | CLI exit | Trigger |
 | --- | --- | --- | --- |

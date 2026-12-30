@@ -198,7 +198,7 @@ impl Places {
 
 /// What a thing multiplies its distance with to lie before those behind it. Past
 /// 125,000 places the order is lost.
-fn nearer(place: u32) -> f64 {
+fn closer(place: u32) -> f64 {
     1.0 - (f64::from(place) * STEP).min(0.5)
 }
 
@@ -246,12 +246,12 @@ pub fn arrange<'a>(scene: &Scene<'a>, view: &View3d) -> World<'a> {
                 // Rounded first, so that equal distances stay equal.
                 let distance = at[2] as f32;
                 let at = [at[0], at[1], f64::from(distance)];
-                let nearer = nearer(places.sprite(ask.z, distance));
+                let scale = closer(places.sprite(ask.z, distance));
                 if at.iter().any(|number| number.abs() >= FARTHEST) {
                     continue;
                 }
                 let start = faces.len() as u32;
-                face(&mut faces, ask, found, at, nearer);
+                face(&mut faces, ask, found, at, scale);
                 let end = faces.len() as u32;
                 // Sprites next to each other that share an image are one call.
                 if let Some(Thing {
@@ -281,11 +281,11 @@ pub fn arrange<'a>(scene: &Scene<'a>, view: &View3d) -> World<'a> {
             }
             Upright::Map((ask, found)) => {
                 let (place, slanted) = places.map(ask.z);
-                let nearer = nearer(place);
+                let scale = closer(place);
                 let at = camera
                     .sees(ask.x, ask.y, ask.z)
-                    .map(|number| number * nearer);
-                let Some(columns) = placed(&camera.turn, nearer, at) else {
+                    .map(|number| number * scale);
+                let Some(columns) = placed(&camera.turn, scale, at) else {
                     continue;
                 };
                 things.push(Thing {
@@ -372,7 +372,7 @@ fn face(
     ask: &crate::DrawSprite,
     Found { item, image, .. }: &Found<eng_assets::Sprite>,
     [x, y, z]: Vector,
-    nearer: f64,
+    scale: f64,
 ) {
     let unit = f64::from(item.units_per_pixel);
     let (width, height) = (f64::from(item.width), f64::from(item.height));
@@ -397,8 +397,8 @@ fn face(
     ];
     rectangle(
         faces,
-        edges.map(|edge| edge * nearer),
-        z * nearer,
+        edges.map(|edge| edge * scale),
+        z * scale,
         [first, high, last, low],
         ask.tint as u32,
     );

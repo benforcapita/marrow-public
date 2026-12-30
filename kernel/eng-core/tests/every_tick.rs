@@ -109,6 +109,36 @@ fn it_is_silent_in_the_tick_it_leaves_and_speaks_after_the_tick_it_appears()
 }
 
 #[test]
+fn a_kind_speaks_in_the_order_it_was_told_to_and_stops_when_it_leaves() -> Result<(), RuntimeError>
+{
+    let said: &'static Mutex<Vec<(u64, &str)>> = Box::leak(Box::default());
+    let say = move |tick: Tick, word| {
+        if let Ok(mut said) = said.lock() {
+            said.push((tick.0, word));
+        }
+    };
+    let mut game = RuntimeBuilder::new();
+    game.entity("hero", |kind| {
+        kind.at_start(Hero { x: 1 })
+            .every_tick(move |_, me| {
+                say(me.tick(), "first");
+                if me.tick() == Tick(2) {
+                    me.leave();
+                }
+                Ok(())
+            })
+            .every_tick(move |_, me| {
+                say(me.tick(), "second");
+                Ok(())
+            });
+    });
+    game.initialize()?.run(FrameCount(3))?;
+    let said = said.lock().map(|said| said.clone()).unwrap_or_default();
+    assert_eq!(said, [(1, "first"), (1, "second"), (2, "first")]);
+    Ok(())
+}
+
+#[test]
 fn an_entity_that_only_speaks_can_leave_and_names_itself() -> Result<(), RuntimeError> {
     let mut game = RuntimeBuilder::new();
     game.entity("hero", |kind| {

@@ -1,6 +1,6 @@
-//! A renderer for low-resolution 2D and simple 3D. On each tick, whoever wants to be seen
-//! sends a request such as [`DrawSprite`]; the brick draws the requests of the
-//! latest tick. It asks for nothing, sends nothing and remembers nothing.
+//! A renderer for low-resolution 2D and simple 3D. On each tick, whoever wants to
+//! be seen sends a request such as [`DrawSprite`]; the brick draws the requests of
+//! the latest tick. It asks for nothing, sends nothing and remembers nothing.
 //!
 //! In the world `x` points right, `y` up and `z` towards the viewer; in 2D one
 //! unit is one pixel. On the screen, where text goes, pixels count from the top
@@ -21,8 +21,6 @@ use eng_core::{Brick, Reader};
 use eng_gpu::GpuAccess;
 
 use requests::Asked;
-
-pub use flat::pixel;
 
 pub const NAME: &str = "render-retro";
 

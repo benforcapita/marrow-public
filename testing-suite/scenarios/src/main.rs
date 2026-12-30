@@ -8,15 +8,6 @@ use eng_gpu::{AdapterOverride, Mode, Session};
 use eng_platform::windowed::adapter_override_from_env;
 use testing_suite::retro;
 
-fn error_json(code: &str, message: &str, hint: &str) -> String {
-    serde_json::json!({
-        "code": code,
-        "message": message,
-        "hint": hint,
-    })
-    .to_string()
-}
-
 fn offscreen_check() -> Result<serde_json::Value, EngineError> {
     let mode = Mode::Offscreen {
         width: 64,
@@ -121,13 +112,9 @@ fn main() -> ExitCode {
         return finish(offscreen_check());
     }
     if std::env::args().any(|arg| arg == "--manual-keyboard") {
-        return match testing_suite::gpu::manual_keyboard() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("{}", error_json(error.code, &error.message, &error.hint));
-                ExitCode::FAILURE
-            }
-        };
+        return finish(adapter().and_then(|adapter| {
+            testing_suite::gpu::manual_keyboard(adapter).map_err(retro::from_platform)
+        }));
     }
     if std::env::args().any(|arg| arg == "--windowed-fail-check") {
         return match testing_suite::gpu::windowed_failure_releases_session() {
