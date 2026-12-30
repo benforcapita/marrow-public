@@ -12,9 +12,9 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 | Product | [Kernel and bricks](#d001), [Five-part kernel](#d017), [Default bricks and order](#d020), [Responsiveness first](#d024), [Agent interface](#d002), [LLD 03 approved](#d056), [LLD 04 approved](#d057), [LLD 05 approved](#d058), [Schema, loader and prefab grammar agree](#d060), [Narrow](#d003), [Renderer](#d004), [MIT license](#d054) |
 | ECS | [Backend](#d005), [Option B](#d006), [System parameters](#d019) |
 | Bricks | [Independent systems](#d036), [Entity creation](#d037), [Entities change themselves](#d039), [One step per tick](#d040), [Built into the API](#d041), [No memory in bricks](#d042), [LLD 02 approved](#d043), [Linking](#d044), [Host controls](#d045), [Resolver](#d038), [Same-phase order](#d030), [Manifest and resolution](#d031), [Typed control bus](#d032), [Shared infrastructure only](#d033), [Manifest parsing](#d034), [No self-send](#d049), [Known targets, no brick names](#d050), [Settings are entities](#d055) |
-| Runtime | [Host errors](#d059), [World restore](#d062), [Kinds spawn by name](#d079), [Time](#d007), [Randomness](#d018) (replaces [D008](#d008)), [Phases](#d021), [Separate ticks](#d027) (replaces [D022](#d022), [D023](#d023), [D025](#d025)), [Events](#d009), [Event timing](#d028) (replaces [D026](#d026)), [Scheduling](#d010), [Failures](#d011), [CLI](#d012), [Plain-value events](#d048), [Latest-tick drawing](#d051) |
+| Runtime | [Host errors](#d059), [World restore](#d062), [Kinds spawn by name](#d079), [Time](#d007), [Randomness](#d018) (replaces [D008](#d008)), [Phases](#d021), [Separate ticks](#d027) (replaces [D022](#d022), [D023](#d023), [D025](#d025)), [Events](#d009), [Event timing](#d028) (replaces [D026](#d026)), [Scheduling](#d010), [Failures](#d011), [CLI](#d012), [Plain-value events](#d048), [Newest-event drawing](#d080) (replaces [D051](#d051)) |
 | Development | [Testing suite](#d029), [Guardrails](#d013), [Toolchains](#d014), [Dependency checks](#d015), [Wiki](#d016), [Conversation record](#d035), [Build workflow](#d046), [Tight gates](#d047), [Real test bricks](#d052), [Lint overrides and aliases](#d053), [Non-UTF-8 directory escaping](#d061), [Vendored dev process](#d063), [Review mistakes as checks](#d067), [Designs answer the vision](#d070), [Independent design review](#d072), [Tool-sent keys count](#d074), [Links that outsiders can open](#d078) |
-| Platform | [GPU handoff](#d064), [LLD 06 approved](#d065), [Repeated device loss limit](#d066), [Renderer content and capture](#d068), [Entities tell the renderer](#d069), [LLD 07 approved, then restarted](#d071), [Restarted LLD 07 approved](#d073), [Maps and sizes in 3D](#d075), [2D and 3D stay one brick](#d076), [Number limits and leaning sprites](#d077) |
+| Platform | [GPU handoff](#d064), [LLD 06 approved](#d065), [Repeated device loss limit](#d066), [Renderer content and capture](#d068), [Entities tell the renderer](#d069), [LLD 07 approved, then restarted](#d071), [Restarted LLD 07 approved](#d073), [Maps and sizes in 3D](#d075), [2D and 3D stay one brick](#d076), [Number limits and leaning sprites](#d077), [A brick maps keys](#d081), [LLD 08 approved](#d082) |
 
 ## D001
 
@@ -294,7 +294,7 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Source:** Ben's direction on 2026-12-22 that a hit reaction falls on a different tick from the hit; built in the [event store](../../kernel/eng-core/src/ecs/adapter/system.rs).
 - **Decision:** An event sent in any phase reaches every phase of the next tick, never a later phase of the same tick. Drawing gets each event once, after it has arrived, however many ticks or drawings pass.
 - **Why:** The hit and its reaction stay separate and repeatable in every phase, so moving a brick to another phase never changes which tick it reacts in. Drawing follows the same rule, so a hit sound and the damage it causes appear together.
-- **Impact:** Replaces [D026](#d026) and keeps [D009](#d009). Each step in a chain costs a tick: hit, then damage, then score. The rule covers events only: a brick that writes another entity's component directly takes effect in the same tick, so send hits as events. On 2026-12-23 [D040](#d040) confirmed this and extended it to entities. [D041](#d041) removed the direct writes this record warns about. The drawing half of the decision and its "sound and damage appear together" promise no longer hold: [D051](#d051) supersedes it on 2026-12-24 — a draw system reads the events of the latest tick, the same batch the tick's phases read, however often the host draws — two drawings of one tick match, a frame does not depend on earlier drawings, and the store keeps one tick, so a run without a screen piles nothing up and no bookkeeping tracks what drawing consumed. Built in PR C of [plan 02](../plans/02-close-the-gaps.md). The next-tick delivery half stands.
+- **Impact:** Replaces [D026](#d026) and keeps [D009](#d009). Each step in a chain costs a tick: hit, then damage, then score. The rule covers events only: a brick that writes another entity's component directly takes effect in the same tick, so send hits as events. On 2026-12-23 [D040](#d040) confirmed this and extended it to entities. [D041](#d041) removed the direct writes this record warns about. The drawing half of the decision and its "sound and damage appear together" promise no longer hold: [D051](#d051) supersedes it on 2026-12-24 — a draw system reads the events of the latest tick, the same batch the tick's phases read, however often the host draws — two drawings of one tick match, a frame does not depend on earlier drawings, and the store keeps one tick, so a run without a screen piles nothing up and no bookkeeping tracks what drawing consumed. Built in PR C of [plan 02](../plans/02-close-the-gaps.md). The next-tick delivery half stands. On 2026-12-30 [D080](#d080) replaced [D051](#d051): a draw system reads the events sent during the latest tick, so it is the one reader that does not wait for the next tick.
 
 ## D029
 
@@ -519,11 +519,11 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 
 - **Title:** Drawing shows the latest tick
 - **Recorded:** 2026-12-24
-- **Status:** Accepted
+- **Status:** Superseded
 - **Source:** Ben in chat on 2026-12-24 ([trace](traceability.md#13-day-four-how-agents-build)): "i Accept the recomendation of the drawing on the latest thick".
 - **Decision:** `Reader` in a draw system reads the events of the current tick, however often the host draws. The event store keeps one tick and the drawing bookkeeping goes away. This replaces the drawing half of [D028](#d028).
 - **Why:** Drawing each event once meant a second draw in one tick showed nothing, so a fast screen flickered; golden frames depended on whether frame one was drawn; and undrawn events piled up without limit. A redraw of the same tick now matches the first draw.
-- **Impact:** One-off effects such as a sound need their own rule before step 07. Built in PR C of [plan 02](../plans/02-close-the-gaps.md).
+- **Impact:** One-off effects such as a sound need their own rule before step 07. Built in PR C of [plan 02](../plans/02-close-the-gaps.md). Superseded on 2026-12-30 by [D080](#d080): drawing reads the events sent during the latest tick instead of those that arrived for it. The rest of this decision is repeated there.
 
 ## D052
 
@@ -804,3 +804,33 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Decision:** `StartupContext::spawn_prepared` takes the name of the kind together with its values. When the game registered values of that type under another name, startup fails with `startup.kind_mismatch`.
 - **Why:** The kind was found by its Rust type alone. A scene of "fighter" started in a game that calls the same type "scout", and every entity became a scout. Only a later save noticed.
 - **Impact:** Only hosts can call it, so bricks and entities do not change. Every host that builds a `StartupPlan` passes one more argument. `eng-scene` passes the name in its registry.
+
+## D080
+
+- **Title:** Drawing shows what was sent in the latest tick
+- **Recorded:** 2026-12-30
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-30 ([trace](traceability.md#22-input-and-recordreplay-design)): "We don't want to wait another tick after moving the hero. We want to move the hero and then show it", then "Go ahead with the described D051 change and record the decision."
+- **Decision:** `Reader` in a draw system reads the events that were sent during the latest tick, however often the host draws. Bricks in a tick and entities still receive every event on the next tick. The event store keeps one tick, and a redraw of a tick matches the first draw.
+- **Why:** An entity asks to be drawn after it changed, and the picture then waited one more tick, about 17 ms, for no gain: drawing is outside the tick and cannot change the game. This also wins back the tick that the input brick costs ([D081](#d081), [D024](#d024)). Letting entities hear bricks in the same tick would save it too, but conflicts with [D028](#d028) and [D040](#d040).
+- **Impact:** Replaces [D051](#d051). Built on 2026-12-30 in the first PR of [step 08](../lld/08-input-replay.md#pictures-without-a-wait). Pictures of the two sample games are byte for byte the same, one tick sooner. Ten tests that expected the old tick changed. The file and line that each sent event carried are gone, because nothing read them. An event that the host sends straight into a tick, also through a control, no longer reaches `draw`. The review of the first PR found two planned bricks whose controls relied on it, `hud` and `debug`; their manifests are an [open question](../README.md#decisions-for-ben) for step 11. The first picture is at tick 1, and tick numbers of earlier captures move by one. Exchanging the lists took about 0.1 microseconds for each draw on an M1 Pro.
+
+## D081
+
+- **Title:** A separate input brick turns keys into actions
+- **Recorded:** 2026-12-30
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-30 ([trace](traceability.md#22-input-and-recordreplay-design)), choosing among three approaches: "I still want a separate input brick. I'm ready to accept this tradeoff."
+- **Decision:** An entity holds the key bindings and sends them on every tick. The `input` brick compares them with the keys that the host reports and announces named actions.
+- **Why:** Input mapping is a brick like every other feature, and bindings are an entity's values, so a game can change and save them. Mapping in each entity repeats the work in every game. Mapping in the host keeps settings outside entities.
+- **Impact:** An entity reacts one tick, about 17 ms, after the key. [D080](#d080) removes the same time from the picture. This approves the approach, not the rest of [LLD 08](../lld/08-input-replay.md).
+
+## D082
+
+- **Title:** Approve LLD 08
+- **Recorded:** 2026-12-30
+- **Status:** Accepted
+- **Source:** Ben in chat on 2026-12-30 ([trace](traceability.md#22-input-and-recordreplay-design)): "yes", answering "Do you approve the design, including those four choices?"
+- **Decision:** Build step 08 as [LLD 08](../lld/08-input-replay.md) describes, in three PRs. The four choices: the host reports held keys on every tick; a session always records, so a bug can be saved after it happened; a replay that ends differently is a result and not an error; and a recording has no seed until something draws random numbers.
+- **Why:** Reporting only presses and releases would make every entity count held keys. A recording that must be started first misses the bug nobody expected. A fixed bug should end differently.
+- **Impact:** Follows [D080](#d080) and [D081](#d081). Ben approved [plan 08](../plans/08-input-replay.md) in chat the same day: "yes, i aprove the plam". The checklist asked for a seed in each recording; that part waits.

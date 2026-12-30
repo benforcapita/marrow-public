@@ -6,7 +6,6 @@ use bevy_ecs::entity::Entity as BevyEntity;
 use bevy_ecs::prelude::{Mut, World};
 
 use super::system::{Arrived, announce, channel, unknown_export};
-use crate::events::Stamped;
 use crate::{Event, EventType, RuntimeError, SystemError, Tick};
 
 /// The name of one entity. It lets an event say who it is for, and nothing more:
@@ -84,7 +83,8 @@ impl Me<'_> {
         self.tick
     }
 
-    /// Announces an event. It arrives on the next tick.
+    /// Announces an event. It arrives on the next tick, and a drawing after this
+    /// tick already shows it.
     #[track_caller]
     pub fn send<E: Event>(&mut self, event: E) {
         self.out.push(event, std::panic::Location::caller());
@@ -112,7 +112,7 @@ trait Queue: Send + Sync {
     fn post(&mut self, world: &mut World);
 }
 
-impl<E: Event> Queue for Vec<Stamped<E>> {
+impl<E: Event> Queue for Vec<E> {
     fn events(&mut self) -> &mut dyn Any {
         self
     }
@@ -129,13 +129,13 @@ impl Outbox {
             Entry::Vacant(place) => {
                 // A refused event ends the game, so its type is checked only once.
                 self.unchecked.push((EventType::of::<E>(), at));
-                place.insert(Box::new(Vec::<Stamped<E>>::new()))
+                place.insert(Box::new(Vec::<E>::new()))
             }
         };
-        let Some(events) = queue.events().downcast_mut::<Vec<Stamped<E>>>() else {
+        let Some(events) = queue.events().downcast_mut::<Vec<E>>() else {
             unreachable!("queues are keyed by the type they hold");
         };
-        events.push((event, at));
+        events.push(event);
     }
 
     /// Stops the step at the first event of a brick that the game left out.

@@ -142,7 +142,7 @@ pub fn picture(
     ask: impl Fn(&Actor, &mut Me) + Copy + Send + Sync + 'static,
 ) -> Result<Picture, Failure> {
     let mut stage = Stage::new(&SMALL, content.finish()?, ask)?;
-    stage.play(2).map_err(|error| format!("{error:?}"))?;
+    stage.play(1).map_err(|error| format!("{error:?}"))?;
     Ok(stage.session.picture()?)
 }
 

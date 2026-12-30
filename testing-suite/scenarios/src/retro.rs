@@ -554,12 +554,12 @@ pub fn a_game_plays_in_a_window() -> Verdict {
         }
         let report: serde_json::Value = serde_json::from_str(&out).map_err(text)?;
         let windows = report["windows"].as_array().ok_or("no windows")?;
-        // The first picture exists at tick 2.
+        // The first picture exists at tick 1.
         let showed = |(width, height): (u32, u32)| {
             windows.iter().any(|window| {
                 window["width"] == width
                     && window["height"] == height
-                    && window["until_tick"].as_u64() >= Some(2)
+                    && window["until_tick"].as_u64() >= Some(1)
             })
         };
         if !showed(game.window()) || !showed((500, 300)) {
@@ -641,25 +641,25 @@ fn expect(tick: u64, picture: &Picture) -> Verdict {
         ("her shirt", 157, 125, ink('u')),
     ];
     places.extend(match tick {
-        2 => vec![
+        1 => vec![
             hero[0],
             hero[1],
             ("the back crate", 216, 120, ink('n')),
             ("the front crate", 276, 120, ink('n')),
         ],
-        60 => vec![
+        59 => vec![
             hero[0],
             hero[1],
             ("the back crate", 169, 120, ink('n')),
             ("the front crate", 218, 120, ink('n')),
         ],
-        64 => vec![
+        63 => vec![
             hero[0],
             hero[1],
             ("the crate behind her", 154, 120, ink('n')),
         ],
         // The front crate reaches her, and then hides her.
-        120 => vec![
+        119 => vec![
             hero[0],
             hero[1],
             ("the crate before her", 158, 120, ink('n')),
@@ -680,7 +680,7 @@ fn expect(tick: u64, picture: &Picture) -> Verdict {
     Ok(())
 }
 
-const TICKS: [u64; 5] = [2, 60, 64, 120, 124];
+const TICKS: [u64; 5] = [1, 59, 63, 119, 123];
 
 /// Plays a game and returns the picture of each tick in `TICKS`.
 fn pictures(name: &str, lose_device: bool) -> Result<(Vec<Picture>, LinkedRuntime), String> {
@@ -689,7 +689,7 @@ fn pictures(name: &str, lose_device: bool) -> Result<(Vec<Picture>, LinkedRuntim
     for tick in TICKS {
         let ahead = tick - runtime.tick().0;
         runtime.run(FrameCount(ahead)).map_err(text)?;
-        if lose_device && tick == 64 {
+        if lose_device && tick == TICKS[2] {
             session.destroy_device().map_err(text)?;
         }
         runtime.draw().map_err(text)?;
@@ -722,7 +722,7 @@ fn drawing_changes_nothing(name: &str) -> Verdict {
     let dormant = Session::create(&Mode::Dormant, AdapterOverride::None).map_err(text)?;
     let game = game(name, "capture.invalid_args").map_err(text)?;
     let mut never = start(game, &dormant.access()).map_err(text)?;
-    never.run(FrameCount(124)).map_err(text)?;
+    never.run(FrameCount(TICKS[4])).map_err(text)?;
     let expected = never.inspect().map_err(text)?;
     for (what, runtime) in [("drawing", drawn), ("a lost device", lost)] {
         if runtime.inspect().map_err(text)? != expected {
@@ -754,7 +754,7 @@ fn expect_deep(tick: u64, picture: &Picture) -> Verdict {
         ("the dusk", 160, 5, deep::DUSK as u32),
         ("the M", 8, 8, ink('w')),
         ("the gap between the letters", 11, 8, deep::DUSK as u32),
-        // At tick 120 a crate and the wall lie behind these.
+        // At tick 119 a crate and the wall lie behind these.
         ("her hair", 155, 110, ink('r')),
         ("her shirt", 160, 133, ink('u')),
     ] {
@@ -765,7 +765,7 @@ fn expect_deep(tick: u64, picture: &Picture) -> Verdict {
             ));
         }
     }
-    if tick == 120 {
+    if tick == 119 {
         // Two sides of the crate at the right, one of them turned to the light.
         let dark = brightness(picture, 188..206, 138..160);
         let light = brightness(picture, 222..245, 145..165);

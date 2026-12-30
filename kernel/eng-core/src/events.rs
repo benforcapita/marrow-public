@@ -1,5 +1,4 @@
 use std::any::{TypeId, type_name};
-use std::panic::Location;
 use std::slice::Iter;
 
 use crate::Entity;
@@ -138,11 +137,12 @@ impl EventType {
     }
 }
 
-/// Events of one type sent during the previous tick, in send order, followed by
-/// host input queued for this tick. Every phase and draw system reads the same
-/// batch, however often the host draws. A tick nobody draws is
-/// never seen in `draw`, and drawing twice in one tick shows the batch twice —
-/// a one-off effect such as a sound cannot key off `draw`.
+/// Events of one type, in send order. In a tick these are the ones sent during
+/// the previous tick, followed by host input for this one, and every phase reads
+/// the same batch. In `draw` they are the ones sent during the latest tick, so a
+/// picture shows what entities just became. Host input is not among them. A tick
+/// nobody draws is never seen in `draw`, and drawing one twice shows its events
+/// twice, so a one-off effect such as a sound cannot key off `draw`.
 pub struct Reader<'a, T>(pub(crate) &'a [T]);
 
 impl<'a, T> Reader<'a, T> {
@@ -160,16 +160,12 @@ impl<'a, T> IntoIterator for Reader<'a, T> {
     }
 }
 
-/// An event with the file and line of its `send`, so an error can point there
-/// even after the event travels through a type-erased queue.
-pub(crate) type Stamped<T> = (T, &'static Location<'static>);
-
-/// Sends events that arrive on the next tick, never on this one.
-pub struct Writer<'a, T>(pub(crate) &'a mut Vec<Stamped<T>>);
+/// Sends events that arrive on the next tick, never on this one. A drawing after
+/// this tick already shows them.
+pub struct Writer<'a, T>(pub(crate) &'a mut Vec<T>);
 
 impl<T> Writer<'_, T> {
-    #[track_caller]
     pub fn send(&mut self, event: T) {
-        self.0.push((event, Location::caller()));
+        self.0.push(event);
     }
 }

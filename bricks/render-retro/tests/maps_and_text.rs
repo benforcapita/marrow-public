@@ -94,7 +94,6 @@ fn a_big_map_has_no_gaps_and_costs_only_what_is_seen() -> Result<(), Failure> {
         me.send(View2d { x, y, ..view() });
         me.send(map("world", 0.0, 0.0));
     })?;
-    stage.runtime.step().map_err(|error| format!("{error:?}"))?;
     for tick in 1..=4u64 {
         stage.play(1).map_err(|error| format!("{error:?}"))?;
         let (x, y) = VIEWS[(tick % 4) as usize];

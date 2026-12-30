@@ -84,6 +84,6 @@ pub(crate) fn no_picture() -> GpuError {
     GpuError::new(
         "platform.no_picture",
         "The latest frame drew no picture.",
-        "Draw a tick in which an entity asks for a view. The first one can be tick 2.",
+        "Draw a tick in which an entity asks for a view. The first one can be tick 1.",
     )
 }

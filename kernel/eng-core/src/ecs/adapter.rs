@@ -230,7 +230,10 @@ impl Runner {
     }
 
     pub fn draw(&mut self) -> Result<(), RuntimeError> {
-        execute(&mut self.world, &mut self.draw)
+        system::exchange_events(&mut self.world);
+        let drawn = execute(&mut self.world, &mut self.draw);
+        system::exchange_events(&mut self.world);
+        drawn
     }
 
     pub fn inspect(&self) -> Vec<entity::EntitySnapshot> {

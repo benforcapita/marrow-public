@@ -4,7 +4,7 @@
 [01](01-kernel-runtime.md) and [02](02-brick-system.md). Follows
 [D002](../wiki/decisions.md#d002), [D032](../wiki/decisions.md#d032),
 [D041](../wiki/decisions.md#d041), [D045](../wiki/decisions.md#d045),
-[D046](../wiki/decisions.md#d046), [D051](../wiki/decisions.md#d051),
+[D046](../wiki/decisions.md#d046), [D080](../wiki/decisions.md#d080),
 [D055](../wiki/decisions.md#d055) and [D056](../wiki/decisions.md#d056).
 
 | Part | State |
@@ -87,7 +87,7 @@ then MCP + full cross-adapter parity tests.
   draining any controls queued for those ticks at each tick's opening,
   and returns to `Paused`.
 - **Explicit `draw` is allowed while paused.** Under
-  [D051](../wiki/decisions.md#d051), `Runtime::draw()` is read-only and
+  [D080](../wiki/decisions.md#d080), `Runtime::draw()` is read-only and
   reads the latest completed tick's batch; calling it repeatedly while
   paused returns the same picture and changes no simulation state.
   Headless `step` does not call `draw` automatically unless the caller
@@ -301,7 +301,7 @@ current tick:
   rejected before mutating the queue.
 - **Inspection and drawing:** both observe committed tick boundaries only.
   Calling `draw` while `Paused` runs the read-only `Draw` slot against the
-  latest completed tick ([D051](../wiki/decisions.md#d051)) and never
+  latest completed tick ([D080](../wiki/decisions.md#d080)) and never
   advances the tick counter or alters entity values.
 
 ### Client disconnects
@@ -402,7 +402,7 @@ to its event) and run the same sequence through **CLI**, **JSON-RPC** and
 | Cannot pause mid-tick | Issue `pause` while a multi-phase tick is executing; assert `prepare`, `simulate`, `react` and entity reactions all ran and committed tick `T` before `Paused` was observed. |
 | Cannot jump the queue | Enqueue controls `A`, `B` for tick `T` and `C` for tick `T + 1`, plus attempt tick `<= opened`; assert delivery order is `[A, B]` on tick `T`, `[C]` on tick `T + 1`, and the past-tick call returns `control.invalid_params` without altering pending events. |
 | Cannot reach an entity | Compile-fail and `architecture.py` checks confirm no brick can depend on `eng-control` or obtain an entity reference, and `ctl` only enqueues declared events through `ControlBus`. |
-| Draw while paused is read-only | Call `draw` twice while `Paused` at tick `T`; assert tick remains `T`, entity values from `inspect` are unchanged, and both drawings match ([D051](../wiki/decisions.md#d051)). |
+| Draw while paused is read-only | Call `draw` twice while `Paused` at tick `T`; assert tick remains `T`, entity values from `inspect` are unchanged, and both drawings match ([D080](../wiki/decisions.md#d080)). |
 | Disconnect safety | Close stdio / drop client mid-session and mid-batch; assert the active tick completes cleanly, no panic occurs, and the server exits cleanly. |
 | Project commands | Run `new`, `brick new`, `brick list`, `check` in a temp directory; verify scaffolded manifests pass `check` and invalid manifests report `file` and `line`. |
 

@@ -24,7 +24,7 @@ pub fn brick(environment: &Environment) -> Result<NativeBrick, ManifestError> {
         brick.draw(
             "line",
             move |tick: Tick, shown: Reader<Show>, marks: Reader<Mark>| {
-                // A drawing shows the latest tick, so every show here is current.
+                // A drawing shows what the latest tick sent, so every show here is current.
                 let mut line = ['.'; WIDTH];
                 for show in shown.read() {
                     let place = line.get_mut(show.place as usize);

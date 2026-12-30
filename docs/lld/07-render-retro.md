@@ -52,16 +52,17 @@ drafts had the same result and proof, and differed only in how a thing gets draw
 | | Does |
 | --- | --- |
 | **Entity** | Decides on each tick whether to be seen. If so, it sends a request such as `DrawSprite` |
-| **Renderer brick** | In `draw`, reads the requests of the current tick and draws them. Sends nothing, remembers nothing |
+| **Renderer brick** | In `draw`, reads the requests of the latest tick and draws them. Sends nothing, remembers nothing |
 | **Host** | Builds the content library, opens the graphics device, and calls `draw` when it wants a picture |
 
 An entity that sends no request is not in the picture. There is nothing to
 register, hide or remove.
 
-A request sent in tick 5 is an event of tick 6, like every event
-([D028](../wiki/decisions.md#d028)), so `draw` shows it after tick 6. Drawing
-tick 6 again reads the same requests and gives the same picture
-([D051](../wiki/decisions.md#d051)). The first picture is at tick 2.
+`draw` after tick 5 shows the requests that were sent in tick 5, so a picture shows
+what each entity just became. Drawing tick 5 again reads the same requests and gives
+the same picture. The first picture is at tick 1. Until
+[step 08](08-input-replay.md#pictures-without-a-wait) each picture came one tick later
+([D080](../wiki/decisions.md#d080)).
 
 ## One kernel addition
 
@@ -234,7 +235,7 @@ Nothing is replaced with a placeholder, because an agent would not notice.
 | `render.invalid_view` | A side outside 1 to 1024, or `fov` outside 1 to 179 |
 | `render.unknown_content` | A request names an ID or frame that the library does not have |
 | `render.invalid_draw` | A number is not finite, a color is longer than `0xRRGGBBAA`, `far` is not beyond `near`, a 3D request comes with `View2d`, or a tick asks for more than the graphics device holds in one buffer. That is often 256 MiB: about 2,200,000 sprites or tiles in view in 2D, and in 3D 1,240,000 sprites or 1,048,576 meshes, maps and changes of image. Only a run with a graphics device finds this one |
-| `platform.no_picture` | There is no picture to read, for example at tick 1 or while the window is minimized, or the host returned one with the wrong number of bytes |
+| `platform.no_picture` | There is no picture to read, for example when no entity asked for a view or while the window is minimized, or the host returned one with the wrong number of bytes |
 | `capture.invalid_args`, `play.invalid_args` | Arguments are unknown or missing |
 | `capture.invalid_frames` | Frames are empty, not rising, already past or over the limit |
 | `capture.no_renderer` | Nobody gave the host a way to take pictures |

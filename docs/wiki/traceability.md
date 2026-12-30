@@ -709,4 +709,35 @@ as plain text.
 | "use multiple subagents to work togather, i need the entire repo to be clean, make sure we start the next step with clean slat" (2026-12-30) | Three read-only agents checked the old review comments, step 07 against its design, and the open PR. All old comments but issue 65 were fixed, and step 07 is complete. |
 | "Approve and build (Recommended)", for issue 65; "Delete all (Recommended)", for merged branches and replaced stashes (2026-12-30) | [D079](decisions.md#d079) is built. The merged branches and the two stashes are deleted. |
 
-**Next:** the design of step 08.
+
+## 22 Input and record/replay (design)
+
+**30 December 2026 | branch `input/08-input-replay` | main at 11f8137**
+
+**Question:** how does a key reach the hero when a brick remembers nothing, and how
+is a played game repeated exactly?
+
+| Ben asked or directed | Outcome |
+| --- | --- |
+| "We need to start planning Step 8 [...] Make sure we start by creating the tests before trying to build anything. Start by explaining in layman's terms" | Three approaches compared with Jev. Only the input brick had no conflict. Each PR of the design starts with its failing tests. |
+| "I still want a separate input brick. I'm ready to accept this tradeoff." | [D081](decisions.md#d081). |
+| "Please still investigate whether there's an option to keep the game logic and the separate input brick while mitigating the millisecond delay. If not, we're still keeping it." | A trial in a throwaway copy showed that drawing the newest requests wins the tick back without a change to any game. Same-tick delivery to entities was rejected: three conflicts. |
+| Asked whether the independent reviewer assessed the drawing change, and what it found | It read a one-page draft, not code or tests. No conflict in two runs, but it gave D051 only 0.08, although the change replaces it. A clean result from Jev does not show that a decision is untouched. |
+| "We don't want to wait another tick after moving the hero. We want to move the hero and then show it", then "the reaction and picture should appear on the same tick. Go ahead with the described D051 change and record the decision." | [D080](decisions.md#d080) replaces [D051](decisions.md#d051). It is the first PR of the step. |
+| "What are the possible drawbacks of this D051 timing change?" | Tested: `draw` no longer sees an event that the host sends straight into a tick, and ten tests expect the old tick. The order of a hit and the lost health in pictures stays the same. Listed in [D080](decisions.md#d080) and [LLD 08](../lld/08-input-replay.md#pictures-without-a-wait). |
+| "yes", when asked to approve the design with its four choices | [D082](decisions.md#d082). [Plan 08](../plans/08-input-replay.md) is written, with its failing tests before the code of each task. |
+| "yes, i aprove the plam" | Added to [D082](decisions.md#d082). PR 1 is built. |
+
+**Built in PR 1:** tasks 1 and 2 of the plan. Six pictures of `flat` and `deep` at ticks
+1, 59 and 119 are byte for byte those of 2, 60 and 120 before the change, and
+`fight.txt` moved by exactly one line. Two of the new tests first failed for a wrong
+reason, because their brick read an event that it sends itself
+([D049](decisions.md#d049)). They were corrected before the code was written.
+
+**Review of PR 1:** one fresh reviewer found no fault in the kernel change. It found
+that the design was wrong to say that no brick relies on `draw` seeing host events:
+controls of the planned `hud` and `debug` bricks do. That is now an
+[open question](../README.md#decisions-for-ben) for step 11. The other findings were
+gaps in documents and one missing case, a drawing at tick 0 after `startup`.
+
+**Next:** Ben reviews PR 1. Then the input brick.

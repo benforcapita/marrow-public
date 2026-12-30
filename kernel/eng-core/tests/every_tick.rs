@@ -67,7 +67,7 @@ fn seen(
 fn a_still_entity_speaks_on_every_tick() -> Result<(), RuntimeError> {
     assert_eq!(
         seen(&[1], 4, |_, _| {})?,
-        [vec![], vec![1], vec![1], vec![1]]
+        [vec![1], vec![1], vec![1], vec![1]]
     );
     Ok(())
 }
@@ -79,7 +79,7 @@ fn it_speaks_after_its_reactions_wherever_it_is_listed() -> Result<(), RuntimeEr
             input.send(Move {});
         }
     })?;
-    assert_eq!(seen, [vec![], vec![1], vec![1], vec![2], vec![2]]);
+    assert_eq!(seen, [vec![1], vec![1], vec![2], vec![2], vec![2]]);
     Ok(())
 }
 
@@ -97,14 +97,14 @@ fn it_is_silent_in_the_tick_it_leaves_and_speaks_after_the_tick_it_appears()
             input.send(Leave {});
         }
     })?;
-    assert_eq!(leaving, [vec![], vec![1], vec![1], vec![], vec![]]);
+    assert_eq!(leaving, [vec![1], vec![1], vec![], vec![], vec![]]);
     let born = seen(&[], 6, |tick, input| {
         if tick == Tick(3) {
             input.send(Born { x: 9 });
         }
     })?;
-    // Created in tick 3, speaks in tick 4, drawn after tick 5.
-    assert_eq!(born, [vec![], vec![], vec![], vec![], vec![9], vec![9]]);
+    // Created in tick 3, speaks in tick 4 and is drawn after it.
+    assert_eq!(born, [vec![], vec![], vec![], vec![9], vec![9], vec![9]]);
     Ok(())
 }
 

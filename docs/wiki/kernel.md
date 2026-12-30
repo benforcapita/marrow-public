@@ -66,7 +66,7 @@ builder.entity("enemy", |kind| {
 | `on(event)` | Subscribe. The reaction gets its own values to change and the event to read. |
 | `every_tick(speak)` | Speak once in every tick, after all reactions, even if no event arrived. It can read the entity's values and send events, but change nothing ([D073](decisions.md#d073)). |
 | `uses(brick)` | The game does not start without this brick. |
-| `me.send(event)` | Announce something. It arrives on the next tick. |
+| `me.send(event)` | Announce something. It arrives on the next tick. A drawing after this tick already shows it ([D080](decisions.md#d080)). |
 | `me.leave()` | Ask the runtime to remove this entity. It handles nothing more. |
 
 An event can name one entity with `Event::target`, and then only that entity gets
@@ -170,8 +170,8 @@ builder.import("weather", |brick| {
 
 | Parameter | Gives the brick | When others notice |
 | --- | --- | --- |
-| `Writer<Hit>` | Send an event | Next tick |
-| `Reader<Hit>` | Events sent last tick and host input queued for this tick; `draw` reads that same latest-tick batch | |
+| `Writer<Hit>` | Send an event | Next tick. `draw` shows it after this one |
+| `Reader<Hit>` | In a tick: events sent last tick, and host input queued for this one. In `draw`: events sent during the latest tick, without host input ([D080](decisions.md#d080)) | |
 | `Tick` | The current tick number | |
 
 4. **Order it only where it matters.** If two systems in a phase send the same event, the game refuses to start until one says `after("system")`. The error names both systems and the event. All other systems run by brick name, then system name, so the order of your imports never matters ([D030](decisions.md#d030)).

@@ -470,7 +470,7 @@ impl Runtime {
         Ok(self.report)
     }
 
-    /// Shows the latest tick. Call it as often as the screen needs, or never.
+    /// Shows what the latest tick sent. Call it as often as the screen needs, or never.
     pub fn draw(&mut self) -> Result<(), RuntimeError> {
         self.reject_failed()?;
         self.failed = true;

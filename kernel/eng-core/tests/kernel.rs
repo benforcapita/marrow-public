@@ -832,10 +832,14 @@ fn every_phase_reads_an_event_once_on_the_next_tick() -> Test {
 }
 
 #[test]
-fn drawing_reads_the_latest_tick_however_often_it_runs() -> Test {
+fn drawing_reads_what_the_latest_tick_sent_however_often_it_runs() -> Test {
     let seen = Log::default();
     let mut builder = RuntimeBuilder::new();
     builder.import("counter", |brick| {
+        brick.startup("first", |mut out: Writer<Number>| {
+            out.send(Number { value: 9 });
+            Ok(())
+        });
         brick.react("send", |tick: Tick, mut out: Writer<Number>| {
             out.send(Number { value: tick.0 });
             Ok(())
@@ -852,13 +856,13 @@ fn drawing_reads_the_latest_tick_however_often_it_runs() -> Test {
     });
     let mut game = builder.initialize()?;
     // Ticks before each drawing: none, one, none, three, one. Two drawings of
-    // one tick match, and each shows only what the latest tick brought.
+    // one tick match, and each shows only what the latest tick sent.
     for ticks in [0, 1, 0, 3, 1] {
         game.run(FrameCount(ticks))?;
         game.draw()?;
         game.draw()?;
     }
-    let expected: [&[u64]; 5] = [&[], &[], &[], &[3], &[4]];
+    let expected: [&[u64]; 5] = [&[9], &[1], &[1], &[4], &[5]];
     let both: Vec<_> = expected
         .iter()
         .flat_map(|events| {
@@ -871,6 +875,109 @@ fn drawing_reads_the_latest_tick_however_often_it_runs() -> Test {
         })
         .collect();
     assert_eq!(entries(&seen), both);
+    Ok(())
+}
+
+#[test]
+fn drawing_does_not_wait_for_the_next_tick_and_everyone_else_does() -> Test {
+    let (drawn, phases, entity) = (Log::default(), Log::default(), Log::default());
+    let mut builder = brick(|brick| {
+        brick.react("send", |tick: Tick, mut out: Writer<Number>| {
+            out.send(Number { value: tick.0 });
+            Ok(())
+        });
+    });
+    builder.import("reader", |brick| {
+        for phase in PHASES {
+            in_phase(
+                brick,
+                phase,
+                format!("read {phase:?}"),
+                move |tick: Tick, events: Reader<Number>| {
+                    for number in events.read() {
+                        log(&phases, (tick.0, number.value));
+                    }
+                    Ok(())
+                },
+            );
+        }
+        brick.draw("read", move |tick: Tick, events: Reader<Number>| {
+            for number in events.read() {
+                log(&drawn, (tick.0, number.value));
+            }
+            Ok(())
+        });
+    });
+    builder.entity("listener", |kind| {
+        kind.at_start(()).on(move |(), number: &Number, me| {
+            log(&entity, (me.tick().0, number.value));
+            Ok(())
+        });
+    });
+    let mut game = builder.initialize()?;
+    for _ in 0..4 {
+        game.step()?;
+        game.draw()?;
+    }
+    assert_eq!(entries(&drawn), [(1, 1), (2, 2), (3, 3), (4, 4)]);
+    let next = [(2, 1), (3, 2), (4, 3)];
+    assert_eq!(entries(&entity), next);
+    assert_eq!(entries(&phases), next.map(|seen| [seen; 3]).concat());
+    Ok(())
+}
+
+#[test]
+fn what_the_host_sends_reaches_the_tick_and_not_the_drawing() -> Test {
+    let (drawn, read) = (Log::default(), Log::default());
+    let builder = brick(|brick| {
+        let keep = move |seen: Log<(u64, u64)>| {
+            move |tick: Tick, events: Reader<Number>| {
+                for number in events.read() {
+                    log(&seen, (tick.0, number.value));
+                }
+                Ok(())
+            }
+        };
+        brick.prepare("read", keep(read));
+        brick.draw("draw", keep(drawn));
+    });
+    let mut game = builder.initialize()?;
+    for _ in 0..5 {
+        game.run_with_input(FrameCount(1), |tick, input| {
+            if tick == Tick(3) {
+                input.send(Number { value: 7 });
+            }
+        })?;
+        game.draw()?;
+    }
+    assert_eq!(entries(&read), [(3, 7)]);
+    assert_eq!(entries(&drawn), []);
+    Ok(())
+}
+
+#[test]
+fn a_failed_drawing_keeps_its_own_error() -> Test {
+    let mut builder = brick(|brick| {
+        brick.react("send", |mut out: Writer<Number>| {
+            out.send(Number { value: 1 });
+            Ok(())
+        });
+    });
+    builder.import("screen", |brick| {
+        brick.draw("fail", |_: Reader<Number>| broken());
+    });
+    let mut game = builder.initialize()?;
+    game.step()?;
+    let first = game.draw().err().ok_or("the drawing passed")?;
+    let cause = first.cause.ok_or("the drawing lost its cause")?;
+    assert_eq!(
+        (first.code, first.tick),
+        ("runtime.system_failed", Some(Tick(1)))
+    );
+    assert_eq!(cause.code, broken().err().ok_or("broken() passed")?.code);
+    for again in [game.draw(), game.step().map(drop)] {
+        assert_eq!(again.err().map(|error| error.code), Some("runtime.failed"));
+    }
     Ok(())
 }
 

@@ -1,5 +1,5 @@
 use std::any::type_name;
-use std::mem::take;
+use std::mem::{swap, take};
 
 use bevy_ecs::prelude::{IntoScheduleConfigs, Res, ResMut, Resource, World};
 use bevy_ecs::query::FilteredAccessSet;
@@ -7,11 +7,10 @@ use bevy_ecs::schedule::Schedule;
 use bevy_ecs::system::{StaticSystemParam, SystemParam, SystemParamItem};
 
 use super::{Failure, Names, Now, Order};
-use crate::events::Stamped;
 use crate::{Event, EventType, Reader, RuntimeError, Slot, SystemError, Tick, Writer};
 
-/// Events of one type that arrived for this tick. Nothing older is kept: a
-/// draw system reads the same batch the tick's phases read.
+/// Events of one type that systems read now: those that arrived for the tick,
+/// or during a drawing those that the latest tick sent. Nothing older is kept.
 #[derive(Resource)]
 pub(crate) struct Arrived<T: Send + Sync + 'static> {
     events: Vec<T>,
@@ -24,7 +23,7 @@ impl<T: Send + Sync + 'static> Arrived<T> {
 }
 
 #[derive(Resource)]
-pub(crate) struct Sent<T: Send + Sync + 'static>(Vec<Stamped<T>>);
+pub(crate) struct Sent<T: Send + Sync + 'static>(Vec<T>);
 
 /// Every event the game's bricks export. Absent in kernel-only games, which
 /// are unchecked: nothing can be unknown without a list to check against.
@@ -61,8 +60,14 @@ pub(crate) fn unknown_export(
     })
 }
 
+/// What to do with the events of one type, without knowing it.
+struct Channel {
+    exchange: fn(&mut World),
+    forget_sent: fn(&mut World),
+}
+
 #[derive(Resource, Default)]
-struct Channels(Vec<fn(&mut World)>);
+struct Channels(Vec<Channel>);
 
 pub(crate) fn channel<T: Send + Sync + 'static>(world: &mut World) {
     if world.contains_resource::<Sent<T>>() {
@@ -73,14 +78,14 @@ pub(crate) fn channel<T: Send + Sync + 'static>(world: &mut World) {
     let id = world.register_component::<Sent<T>>();
     let mut names = world.get_resource_or_init::<Names>();
     names.0.insert(id, format!("event {}", type_name::<T>()));
-    world
-        .get_resource_or_init::<Channels>()
-        .0
-        .push(deliver::<T>);
+    world.get_resource_or_init::<Channels>().0.push(Channel {
+        exchange: exchange::<T>,
+        forget_sent: |world| world.resource_mut::<Sent<T>>().0.clear(),
+    });
 }
 
 /// Sends what entities announced, after everything the bricks sent.
-pub(crate) fn announce<T: Event>(world: &mut World, events: &mut Vec<Stamped<T>>) {
+pub(crate) fn announce<T: Event>(world: &mut World, events: &mut Vec<T>) {
     channel::<T>(world);
     world.resource_mut::<Sent<T>>().0.append(events);
 }
@@ -101,25 +106,32 @@ pub(super) fn send_input<T: Event>(
         return;
     }
     channel::<T>(world);
-    world.resource_mut::<Sent<T>>().0.push((event, at));
+    world.resource_mut::<Sent<T>>().0.push(event);
 }
 
-fn deliver<T: Send + Sync + 'static>(world: &mut World) {
-    let sent = take(&mut world.resource_mut::<Sent<T>>().0);
-    let mut arrived = world.resource_mut::<Arrived<T>>();
-    arrived.events.clear();
-    arrived
-        .events
-        .extend(sent.into_iter().map(|(event, _)| event));
+fn exchange<T: Send + Sync + 'static>(world: &mut World) {
+    let mut events = take(&mut world.resource_mut::<Sent<T>>().0);
+    swap(&mut events, &mut world.resource_mut::<Arrived<T>>().events);
+    world.resource_mut::<Sent<T>>().0 = events;
+}
+
+fn for_each_channel(world: &mut World, act: impl Fn(&Channel, &mut World)) {
+    let channels = take(&mut world.get_resource_or_init::<Channels>().0);
+    channels.iter().for_each(|channel| act(channel, world));
+    world.resource_mut::<Channels>().0 = channels;
 }
 
 /// Hands everything sent in the last tick to this one.
 pub(crate) fn deliver_events(world: &mut World) {
-    let channels = take(&mut world.get_resource_or_init::<Channels>().0);
-    for deliver in &channels {
-        deliver(world);
-    }
-    world.resource_mut::<Channels>().0 = channels;
+    for_each_channel(world, |channel, world| {
+        (channel.exchange)(world);
+        (channel.forget_sent)(world);
+    });
+}
+
+/// Lets systems read what was sent and not delivered yet. A second call undoes it.
+pub(crate) fn exchange_events(world: &mut World) {
+    for_each_channel(world, |channel, world| (channel.exchange)(world));
 }
 
 #[cfg(test)]

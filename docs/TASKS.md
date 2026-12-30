@@ -23,11 +23,12 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#19-pla
 | [Testing suite](wiki/kernel.md#the-testing-suite) | Eight test bricks (including `testing-keys` and `testing-renderer`), four kinds of entity, six kernel scenarios, four offscreen GPU proofs, four renderer scenarios (`flat` and `deep`), two windowed proofs, four-adapter control parity suite, and cross-adapter graph parity suite, all passing. Run `cargo run -p testing-suite`, or `-- play --game deep` to see one in a window |
 | Platform & GPU (step 06) | Built ([PR #48](https://github.com/benforcapita/marrow-public/commit/d895257fb3d95737857f718789265a72e30acea4) for `eng-gpu`, `testing-keys`, `testing-renderer`, and offscreen proofs; [PR #49](https://github.com/benforcapita/marrow-public/commit/e5fc71fd9e5721fddf4dad58e3cd67483487613b) for `eng-platform` and windowed lifecycle proof; [PR #52](https://github.com/benforcapita/marrow-public/commit/26b14abd366447560bca195f45ba1580e9874daa) for Issues #51 and #50 hardening, [D066](wiki/decisions.md#d066)). Manual macOS keyboard pass done 2026-12-29 (`cargo run -p testing-suite -- --manual-keyboard`): arrow-key events injected at the macOS level by the agent's computer-control tool, not typed by hand, moved the marker exactly: right, right, down, from (1,1) to (3,2). Left and up were not tried. Clean close, exit 0. |
 | Renderer (step 07) | Built ([D073](wiki/decisions.md#d073)): `every_tick`, `eng-assets`, the picture target, 2D, 3D, text, `capture`, and whole-number enlarging in a window |
-| Steps 08 to 15 | Not started. |
+| Input and replay (step 08) | In progress ([D082](wiki/decisions.md#d082)). Built: `draw` shows what the latest tick sent ([D080](wiki/decisions.md#d080)). Next: the `input` brick |
+| Steps 09 to 15 | Not started. |
 
 **Pick up here:**
 
-**Step 08:** design [LLD 08: input and record/replay](lld/08-input-replay.md).
+**Step 08:** [LLD 08: input and record/replay](lld/08-input-replay.md) is approved ([D082](wiki/decisions.md#d082)). [Plan 08](plans/08-input-replay.md) is approved. PR 1 is built: pictures show the tick that just ended. PR 2, the input brick, follows after Ben approves it.
 The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
 
 ## Before implementation
@@ -62,7 +63,7 @@ Needs: 01.
 - [x] Define linked `Brick` registrations and validate their bindings against the manifest ([D044](wiki/decisions.md#d044)).
 - [x] Run `prepare`, `simulate` and `react` in every tick, with a separate read-only `draw` ([D021](wiki/decisions.md#d021)).
 - [x] Keep creation, interaction and removal on separate ticks ([D027](wiki/decisions.md#d027)). Only the runtime creates entities ([D037](wiki/decisions.md#d037)).
-- [x] Read events on the next tick in every phase; drawing reads the latest tick ([D028](wiki/decisions.md#d028), [D051](wiki/decisions.md#d051)).
+- [x] Read events on the next tick in every phase; drawing reads what the latest tick sent ([D028](wiki/decisions.md#d028), [D080](wiki/decisions.md#d080)).
 - [x] Let a game change the phase and order a brick recommends ([D020](wiki/decisions.md#d020)).
 - [x] Support offering a default selection with phases and order at import ([D020](wiki/decisions.md#d020)). An offered default is an ordinary `game.toml`; no production defaults in step 02.
 - [x] Resolve versions, capabilities and named ordering before registration. Reject order cycles, competing providers and any dependency between bricks ([D038](wiki/decisions.md#d038)).
@@ -119,9 +120,10 @@ Needs: 02, 05, 06.
 
 ### 08. [Input and record/replay](lld/08-input-replay.md)
 
-Needs: 01, 02.
+Needs: 02, 03, 06, 07.
 
-- [ ] Map device events to named actions in `input`. Record the seed and tick-ordered input stream.
+- [x] Let `draw` read the events sent in the latest tick ([D080](wiki/decisions.md#d080)).
+- [ ] Map device events to named actions in `input` ([D081](wiki/decisions.md#d081)). Record the tick-ordered input stream.
 - [ ] Replay a recording headlessly with `eng replay` and compare state and captured frames with the original.
 
 ## Third proof: edit and test a playable sample
@@ -145,6 +147,7 @@ Needs: 01, 05.
 
 Needs: 02, 07, 09.
 
+- [ ] Change the controls of `hud` and `debug`, whose events `draw` no longer sees ([open](README.md#decisions-for-ben)).
 - [ ] Confirm collision scope. Build `collision` and its kinematic controller; test contact, separation and movement.
 - [ ] Implement `audio`, `tween`, `hud` and `debug` as independent bricks with declared interfaces and isolated tests.
 - [ ] Assemble the chosen sample outside the kernel. Play and replay a short interaction with debug overlays disabled.

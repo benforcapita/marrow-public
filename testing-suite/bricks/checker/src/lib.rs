@@ -190,15 +190,15 @@ fn review(environment: &Environment, ticks: u64, totals: Totals) -> Result<(), S
     pictures(environment, &records)
 }
 
-/// Each drawing shows the latest tick: the marks entities sent the tick before,
-/// however many ticks or drawings passed since.
+/// Each drawing shows the marks that entities sent in the latest tick, however
+/// many ticks or drawings came before.
 fn pictures(environment: &Environment, records: &[Record]) -> Result<(), SystemError> {
     for picture in environment.pictures() {
-        let arrived = records.iter().filter(|record| {
-            record.what == What::Sent(Label::Mark) && record.tick + 1 == picture.tick
-        });
+        let sent = records
+            .iter()
+            .filter(|record| record.what == What::Sent(Label::Mark) && record.tick == picture.tick);
         let what = format!("Marks drawn in tick {}", picture.tick);
-        same(&what, picture.marks, arrived.count())?;
+        same(&what, picture.marks, sent.count())?;
     }
     Ok(())
 }

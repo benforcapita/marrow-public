@@ -228,7 +228,7 @@ fn a_tick_without_a_view_has_no_picture() -> Result<(), Failure> {
         );
     }
     let missing = Err("platform.no_picture");
-    assert_eq!(seen, [missing, Ok(()), Ok(()), missing, Ok(())]);
+    assert_eq!(seen, [Ok(()), Ok(()), missing, Ok(()), Ok(())]);
     Ok(())
 }
 

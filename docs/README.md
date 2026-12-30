@@ -71,5 +71,6 @@ For timing questions, prefer responsiveness over throughput when they conflict (
 | --- | --- | --- |
 | Any time | Links in the documents go only to the public `marrow-public` ([D078](wiki/decisions.md#d078)) | Keep it. It is built, and a check enforces it. |
 | After work on bricks starts | Default bricks and their order | Deliberately left open until then. Each brick needs a recommended phase ([D020](wiki/decisions.md#d020)). |
+| 11 | What the controls `show-text` of `hud` and `set-overlay` of `debug` do, since `draw` no longer sees what a control sends ([D080](wiki/decisions.md#d080)) | An entity receives the event, keeps the value and asks to be drawn on every tick. Then reject a control whose event the brick's own `draw` reads, so that the mistake cannot come back. |
 | 11 | Collision implementation | Lightweight AABB and capsule tests first; defer Rapier. |
 | 14 | Shared brick library | Git repository rather than a local folder or registry. |

@@ -170,7 +170,7 @@ fn a_tick_without_a_view_shows_black() -> Result<(), Failure> {
     let (black, white) = (".".repeat(16), "W".repeat(16));
     assert_eq!(
         seen,
-        [&black, &white, &white, &black, &black].map(String::as_str)
+        [&white, &white, &black, &black, &black].map(String::as_str)
     );
     Ok(())
 }

@@ -374,7 +374,7 @@ fn frame_zero_is_named_as_too_early_not_as_past() -> Result<(), Failure> {
     assert_eq!(refused.code, "capture.invalid_frames");
     assert_eq!(
         refused.message,
-        "Frame 0 has no picture. The first one is usually at tick 2."
+        "Frame 0 has no picture. The first one is usually at tick 1."
     );
     Ok(())
 }

@@ -150,12 +150,6 @@ fn a_wrong_call_of_the_suite_fails_with_a_code() -> Result<(), Failure> {
             ],
             "capture.invalid_args",
         ),
-        (
-            &[
-                "capture", "--game", "flat", "--frames", "1", "--out", "never",
-            ],
-            "platform.no_picture",
-        ),
     ] {
         let output = suite(args)?;
         assert!(

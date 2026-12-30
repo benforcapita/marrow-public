@@ -80,7 +80,7 @@ fn check_frames(frames: &[u64], tick: u64, limit: Option<u64>) -> Result<(), Eng
     };
     if *first == 0 {
         return Err(invalid_frames(
-            "Frame 0 has no picture. The first one is usually at tick 2.",
+            "Frame 0 has no picture. The first one is usually at tick 1.",
         ));
     }
     if *first < tick {
