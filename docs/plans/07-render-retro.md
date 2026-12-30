@@ -173,7 +173,7 @@
 
 - [x] **Step 1: Write the failing proof.** Under `ENG_WINDOWED_PROOF=1`, `play --game flat` opens, shows a picture at two sizes and closes. A second run under xvfb covers it in CI.
 - [x] **Step 2: Implement** with `run_windowed`.
-- [x] **Step 3:** Set `status = "implemented"`, update the documents and run `bash checks/verify.sh`. Attach a picture of the window and open the PR. **Stop for Ben.**
+- [x] **Step 3:** Set `status = "implemented"`, update the documents and run `bash checks/verify.sh`. Attach a picture of the window and open the PR. **Stop for Ben.** (The picture came after PR 3 was merged, with PR 62: [first size](../wiki/captures/window-deep.png), [wide](../wiki/captures/window-deep-wide.png), [small](../wiki/captures/window-deep-small.png) and [2D](../wiki/captures/window-flat.png).)
 
 ## Verification
 

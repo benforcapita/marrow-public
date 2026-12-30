@@ -200,7 +200,7 @@ def reviewed_text(design):
     approval changes, and without the author's own answers, which would lead it."""
     intro, heading, body = re.match(r"(.*?)((?:^## |\Z))(.*)", design, re.M | re.S).groups()
     # Only links, dates and these words, so that no sentence can hide in it.
-    words = r"\[(?:D\d+|(?:LLD|plan) \d+[a-z]?)\]\([^)*\s]*\)|\d[\d-]*|by Ben on|for Ben's (?:review|approval)|plan|within|with|and|in|PRs?|is|are|built|[ .,;()]"
+    words = r"\[(?:D\d+|(?:LLD|plan) \d+[a-z]?)\]\((?:\.\.?/)*[\w/-]+\.md(?:#[\w-]+)?\)|\d[\d-]*|by Ben on|for Ben's (?:review|approval)|plan|within|with|and|in|PRs?|is|are|built|[ .,;()]"
     status = rf"^\*\*(?:Draft|Outline|Approved|Implemented)(?:{words})*\*\*"
     text = re.sub(status, "", intro, count=1, flags=re.M) + heading + body
     return re.sub(r"^## Vision check\s*$.*?(?=^## |\Z)", "", text, flags=re.M | re.S)

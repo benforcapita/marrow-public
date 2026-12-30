@@ -5,7 +5,7 @@
 use eng_gpu::{Frame, PictureTarget};
 
 use crate::flat::Quad;
-use crate::present::{image, pass};
+use crate::present::{filled, image, pass};
 
 /// Position and texel, two f32 each, then the tint.
 const STRIDE: u64 = 20;
@@ -46,13 +46,8 @@ pub fn draw(
     for quad in quads {
         push(&mut bytes, quad, width, height);
     }
-    let corners = frame.device().create_buffer(&wgpu::BufferDescriptor {
-        label: Some("quads"),
-        size: bytes.len() as u64,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    frame.queue().write_buffer(&corners, 0, &bytes);
+    let vertex = wgpu::BufferUsages::VERTEX;
+    let corners = filled(frame.device(), frame.queue(), "quads", vertex, &bytes);
     let pipeline = frame.pipeline("quads", pipeline);
     let layout = pipeline.get_bind_group_layout(0);
     // Quads next to each other that share an image are one call.

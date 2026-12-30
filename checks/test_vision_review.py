@@ -108,9 +108,10 @@ class VisionReview(unittest.TestCase):
                 self.write(name, before)
 
     def test_only_a_real_status_line_is_left_out(self):
-        for status in ("**Draft.**", "**Outline.** Needs 01.", "**Approved by Ben on 2026-12-29 ([D1](d)).** Needs 01.",
-                       "**Draft for Ben's review.**", "**Implemented ([D1](d)).**",
-                       "**Approved by Ben on 2026-12-29 ([D1](d)), with [plan 07](p). PRs 1 and 2 are built.**"):
+        for status in ("**Draft.**", "**Outline.** Needs 01.", "**Approved by Ben on 2026-12-29 ([D1](../wiki/decisions.md#d001)).** Needs 01.",
+                       "**Draft for Ben's review.**", "**Implemented ([D1](../wiki/decisions.md#d001)).**",
+                       "**Approved by Ben on 2026-12-29 ([D1](../wiki/decisions.md#d001)), with [plan 07](../plans/07-render-retro.md). PRs 1 and 2 are built.**",
+                       "**Approved by Ben on 2026-12-29, with [plan 07](./../plans/07-render-retro.md).**"):
             with self.subTest(status):
                 self.assertNotIn("**", consistency.reviewed_text(f"# LLD\n\n{status}\n\n## Events\n\nIt reads.\n"))
         for body in ("# LLD\n\n**Draft behavior: the renderer polls.**\n\n## Events\n",
@@ -124,6 +125,8 @@ class VisionReview(unittest.TestCase):
                      "# LLD\n\n**Implemented ([D1](d-the-renderer-polls-entities \"the renderer polls\")).**\n"):
             with self.subTest(body):
                 self.assertIn("the renderer polls", consistency.reviewed_text(body).lower())
+        # An address with words in it is no page of ours.
+        self.assertIn("polls-every-entity", consistency.reviewed_text("**Implemented ([D1](https://example.com/polls-every-entity)).**\n"))
         # A second one is not the status.
         self.assertIn("**Draft.**", consistency.reviewed_text("**Outline.**\n\n## Events\n\n**Draft.** It polls.\n"))
 

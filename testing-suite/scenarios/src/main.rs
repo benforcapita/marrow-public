@@ -4,8 +4,9 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 
 use eng_control::EngineError;
-use eng_gpu::{Mode, Session};
+use eng_gpu::{AdapterOverride, Mode, Session};
 use eng_platform::windowed::adapter_override_from_env;
+use testing_suite::retro;
 
 fn error_json(code: &str, message: &str, hint: &str) -> String {
     serde_json::json!({
@@ -16,28 +17,13 @@ fn error_json(code: &str, message: &str, hint: &str) -> String {
     .to_string()
 }
 
-fn offscreen_check() -> ExitCode {
-    let adapter = match adapter_override_from_env() {
-        Ok(adapter) => adapter,
-        Err(error) => {
-            eprintln!("{}", error_json(error.code, &error.message, &error.hint));
-            return ExitCode::FAILURE;
-        }
-    };
+fn offscreen_check() -> Result<serde_json::Value, EngineError> {
     let mode = Mode::Offscreen {
         width: 64,
         height: 36,
     };
-    match Session::create(&mode, adapter) {
-        Ok(_) => {
-            println!("{}", serde_json::json!({ "status": "ok" }));
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("{}", error_json(error.code, &error.message, &error.hint));
-            ExitCode::FAILURE
-        }
-    }
+    Session::create(&mode, adapter()?).map_err(retro::to_engine)?;
+    Ok(serde_json::json!({ "status": "ok" }))
 }
 
 /// Reads `--name value` pairs. Each name may come once.
@@ -59,6 +45,11 @@ fn flags<const N: usize>(
     Ok(values)
 }
 
+fn adapter() -> Result<AdapterOverride, EngineError> {
+    adapter_override_from_env()
+        .map_err(|error| EngineError::usage(error.code, error.message, error.hint))
+}
+
 fn number<T: std::str::FromStr>(text: &str) -> Option<T> {
     let digits = text.bytes().all(|byte| byte.is_ascii_digit());
     digits.then(|| text.parse().ok()).flatten()
@@ -67,8 +58,11 @@ fn number<T: std::str::FromStr>(text: &str) -> Option<T> {
 /// `capture --game flat --frames 2,60 --out shots/`. As strict as `eng capture`,
 /// which will do this for any project from step 15.
 fn capture(args: impl Iterator<Item = OsString>) -> Result<serde_json::Value, EngineError> {
-    const USE: &str = "Use capture --game flat|deep --frames N,N,... --out <dir>.";
-    let usage = |problem| EngineError::usage("capture.invalid_args", problem, USE);
+    let hint = format!(
+        "Use capture --game {} --frames N,N,... --out <dir>.",
+        retro::names()
+    );
+    let usage = |problem| EngineError::usage("capture.invalid_args", problem, &hint);
     let [Some(game), Some(frames), Some(out)] =
         flags(args, ["--game", "--frames", "--out"], usage)?
     else {
@@ -77,20 +71,20 @@ fn capture(args: impl Iterator<Item = OsString>) -> Result<serde_json::Value, En
     let frames: Option<Vec<u64>> = frames.split(',').map(number).collect();
     let frames = frames.ok_or_else(|| {
         let problem = "--frames is not a list of tick numbers.";
-        EngineError::usage("capture.invalid_frames", problem, USE)
+        EngineError::usage("capture.invalid_frames", problem, &hint)
     })?;
-    let adapter = adapter_override_from_env()
-        .map_err(|error| EngineError::usage(error.code, error.message, error.hint))?;
-    testing_suite::retro::capture_game(&game, adapter, &frames, out.as_ref())
+    retro::capture_game(&game, adapter()?, &frames, out.as_ref())
 }
 
 /// `play --game flat`: a window until it is closed. `--resize 500x300` is for the
 /// proof, which has nobody to close it.
 fn play(args: impl Iterator<Item = OsString>) -> Result<String, EngineError> {
-    const USE: &str = "Use play --game flat|deep [--resize WIDTHxHEIGHT].";
-    let usage = |problem| EngineError::usage("play.invalid_args", problem, USE);
+    let hint = format!(
+        "Use play --game {} [--resize WIDTHxHEIGHT].",
+        retro::names()
+    );
+    let usage = |problem| EngineError::usage("play.invalid_args", problem, &hint);
     let [game, resize] = flags(args, ["--game", "--resize"], usage)?;
-    let game = game.filter(|game| ["flat", "deep"].contains(&game.as_str()));
     let game = game.ok_or_else(|| usage("Name a game to play.".into()))?;
     let size = |text: String| {
         let (width, height) = text.split_once('x')?;
@@ -99,7 +93,7 @@ fn play(args: impl Iterator<Item = OsString>) -> Result<String, EngineError> {
     let resize = resize
         .map(|text| size(text).ok_or_else(|| usage("--resize is not a size.".into())))
         .transpose()?;
-    testing_suite::retro::play(&game, resize)
+    retro::play(&game, adapter()?, resize)
 }
 
 /// Prints the JSON of a command, or its error.
@@ -124,7 +118,7 @@ fn main() -> ExitCode {
         _ => {}
     }
     if std::env::args().any(|arg| arg == "--offscreen-check") {
-        return offscreen_check();
+        return finish(offscreen_check());
     }
     if std::env::args().any(|arg| arg == "--manual-keyboard") {
         return match testing_suite::gpu::manual_keyboard() {

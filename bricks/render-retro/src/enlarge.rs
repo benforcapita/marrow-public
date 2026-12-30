@@ -3,7 +3,7 @@
 
 use eng_gpu::Frame;
 
-use crate::present::pass;
+use crate::present::{filled, pass};
 
 const SHADER: &str = r"
 // The left, the top and the scale of the picture in the window.
@@ -50,17 +50,14 @@ pub fn place(picture: (u32, u32), window: (u32, u32)) -> Place {
 
 pub fn draw(frame: &mut Frame<'_>, picture: &wgpu::TextureView, size: (u32, u32)) {
     let Place { left, top, scale } = place(size, frame.size());
-    let uniform = frame.device().create_buffer(&wgpu::BufferDescriptor {
-        label: Some("enlarge"),
-        size: 16,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    let bytes: Vec<u8> = [left, top, scale, 0]
-        .into_iter()
-        .flat_map(i32::to_le_bytes)
-        .collect();
-    frame.queue().write_buffer(&uniform, 0, &bytes);
+    let bytes = [left, top, scale, 0].map(i32::to_le_bytes);
+    let uniform = filled(
+        frame.device(),
+        frame.queue(),
+        "enlarge",
+        wgpu::BufferUsages::UNIFORM,
+        bytes.as_flattened(),
+    );
     let format = frame.format();
     let pipeline = frame.pipeline("enlarge", |device| pipeline(device, format));
     let bound = frame

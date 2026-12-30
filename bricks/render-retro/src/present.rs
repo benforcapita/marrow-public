@@ -136,3 +136,22 @@ pub fn upload(device: &wgpu::Device, queue: &wgpu::Queue, image: &Image) -> wgpu
     );
     texture
 }
+
+/// A buffer with these bytes, of which there is at least one: a graphics device
+/// binds no empty buffer.
+pub fn filled(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    usage: wgpu::BufferUsages,
+    bytes: &[u8],
+) -> wgpu::Buffer {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: bytes.len() as u64,
+        usage: usage | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&buffer, 0, bytes);
+    buffer
+}

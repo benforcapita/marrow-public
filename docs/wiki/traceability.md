@@ -667,4 +667,12 @@ pixel of the picture. Two findings of the last review of PR 60 are fixed too:
 sprites at one distance share a place, and no sentence can hide in a link of a
 design's status.
 
-**Next:** Ben reviews PR 3. Then the design of step 08.
+**Reviews of [PR 61](https://github.com/benforcapita/marrow-engine/pull/61) and [PR 62](https://github.com/benforcapita/marrow-engine/pull/62):** answered in PR 62. The real window is
+now pictured at [its first size](captures/window-deep.png), [wide](captures/window-deep-wide.png) and [small](captures/window-deep-small.png), and once [in 2D](captures/window-flat.png).
+Every command of the testing suite refuses a wrong adapter setting with exit code 2,
+and an unknown game is reported before a missing adapter. Left as they are: the
+windowed proof checks that frames arrive, not what is in them, because a window
+cannot be read back; and `--resize` has no decision record, because only that proof
+uses it and LLD 07 describes it.
+
+**Next:** Ben reviews PR 62. Then the design of step 08.

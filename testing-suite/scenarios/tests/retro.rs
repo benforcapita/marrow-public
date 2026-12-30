@@ -174,6 +174,16 @@ fn a_wrong_call_of_the_suite_fails_with_a_code() -> Result<(), Failure> {
         .output()?;
     let error: Value = serde_json::from_slice(&blind.stderr)?;
     assert_eq!(error["code"], "platform.no_adapter");
+    // A game that does not exist is the first thing to fix, adapter or not.
+    let unknown = Command::new(env!("CARGO_BIN_EXE_testing-suite"))
+        .args([
+            "capture", "--game", "tall", "--frames", "2", "--out", "never",
+        ])
+        .env("ENG_GPU_ADAPTER", "none")
+        .output()?;
+    let error: Value = serde_json::from_slice(&unknown.stderr)?;
+    assert_eq!(error["code"], "capture.invalid_args");
+    assert_eq!(unknown.status.code(), Some(2));
     let _ = fs::remove_dir("never");
     Ok(())
 }
@@ -283,6 +293,30 @@ fn a_wrong_call_of_play_fails_with_a_code() -> Result<(), Failure> {
         );
         let error: Value = serde_json::from_slice(&output.stderr)?;
         assert_eq!(error["code"], "play.invalid_args", "{args:?}");
+    }
+    Ok(())
+}
+
+/// Every command reads the same setting, so each refuses a wrong one the same way.
+#[test]
+fn a_wrong_adapter_setting_is_a_usage_error_for_every_command() -> Result<(), Failure> {
+    for args in [
+        &["--offscreen-check"][..],
+        &["play", "--game", "flat"],
+        &[
+            "capture", "--game", "flat", "--frames", "2", "--out", "never",
+        ],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_testing-suite"))
+            .args(args)
+            .env("ENG_GPU_ADAPTER", "bogus")
+            .output()?;
+        let error: Value = serde_json::from_slice(&output.stderr)?;
+        assert_eq!(
+            error["code"], "platform.invalid_adapter_override",
+            "{args:?}"
+        );
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
     }
     Ok(())
 }

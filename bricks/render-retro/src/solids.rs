@@ -5,7 +5,7 @@ use eng_assets::Image;
 use eng_gpu::{Frame, PictureTarget};
 
 use crate::deep::{Corner, Shape, Thing, World, tiles, triangles};
-use crate::present::{image, pass, upload};
+use crate::present::{filled, image, pass, upload};
 
 /// Place and normal, three f32 each, two for the image, then the color.
 const STRIDE: u64 = 36;
@@ -109,9 +109,21 @@ pub fn draw(
         describe(&mut bytes, thing, world);
     }
     let uniform = wgpu::BufferUsages::UNIFORM;
-    let described = filled(frame.device(), frame.queue(), uniform, &bytes);
+    let described = filled(
+        frame.device(),
+        frame.queue(),
+        "solids things",
+        uniform,
+        &bytes,
+    );
     let vertex = wgpu::BufferUsages::VERTEX;
-    let faces = filled(frame.device(), frame.queue(), vertex, &packed(&world.faces));
+    let faces = filled(
+        frame.device(),
+        frame.queue(),
+        "solids faces",
+        vertex,
+        &packed(&world.faces),
+    );
     let pipeline = frame.pipeline("solids", pipeline);
     let layout = pipeline.get_bind_group_layout(0);
     let mut calls = Vec::new();
@@ -130,11 +142,23 @@ pub fn draw(
         let kept = match &thing.shape {
             Shape::Faces(_) => None,
             Shape::Mesh(id, mesh) => Some(frame.buffer(&format!("mesh/{id}"), |device, queue| {
-                filled(device, queue, vertex, &packed(&triangles(mesh)))
+                filled(
+                    device,
+                    queue,
+                    "solids mesh",
+                    vertex,
+                    &packed(&triangles(mesh)),
+                )
             })),
             Shape::Map(id, map, pixels) => {
                 Some(frame.buffer(&format!("map/{id}"), |device, queue| {
-                    filled(device, queue, vertex, &packed(&tiles(map, pixels)))
+                    filled(
+                        device,
+                        queue,
+                        "solids map",
+                        vertex,
+                        &packed(&tiles(map, pixels)),
+                    )
                 }))
             }
         };
@@ -209,7 +233,12 @@ fn describe(bytes: &mut Vec<u8>, thing: &Thing, world: &World) {
     bytes.resize(bytes.len().next_multiple_of(APART), 0);
 }
 
+/// The bytes of the corners. None at all become one that shows nothing, because a
+/// graphics device binds no empty buffer.
 fn packed(corners: &[Corner]) -> Vec<u8> {
+    if corners.is_empty() {
+        return vec![0; STRIDE as usize];
+    }
     let mut bytes = Vec::with_capacity(corners.len() * STRIDE as usize);
     for corner in corners {
         for number in corner.place.iter().chain(&corner.normal).chain(&corner.uv) {
@@ -218,26 +247,6 @@ fn packed(corners: &[Corner]) -> Vec<u8> {
         bytes.extend_from_slice(&corner.color.to_le_bytes());
     }
     bytes
-}
-
-/// A buffer with these bytes. An empty one holds a corner that shows nothing,
-/// because a graphics device binds no empty buffer.
-fn filled(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    usage: wgpu::BufferUsages,
-    bytes: &[u8],
-) -> wgpu::Buffer {
-    let nothing = [0; STRIDE as usize];
-    let bytes = if bytes.is_empty() { &nothing } else { bytes };
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("solids"),
-        size: bytes.len() as u64,
-        usage: usage | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    queue.write_buffer(&buffer, 0, bytes);
-    buffer
 }
 
 fn pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
