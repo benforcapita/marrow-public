@@ -123,8 +123,8 @@ fn linked_game_spawns_prepared_entities_before_tick_zero() -> Test {
     game.with_startup_plan(StartupPlan::new(|ctx| {
         let one = ctx.allocate("one")?;
         let two = ctx.allocate("two")?;
-        ctx.spawn_prepared(one, 1_i64)?;
-        ctx.spawn_prepared(two, 2_i64)?;
+        ctx.spawn_prepared(one, "counter", 1_i64)?;
+        ctx.spawn_prepared(two, "counter", 2_i64)?;
         Ok(())
     }));
     let runtime = game.initialize()?;
@@ -141,7 +141,7 @@ fn linked_game_aborts_atomically_when_the_startup_plan_fails() -> Test {
     let mut game = link(&selection("first", "")?, &[first::brick()?])?;
     game.with_startup_plan(StartupPlan::new(|ctx| {
         let lone = ctx.allocate("lone")?;
-        ctx.spawn_prepared(lone, 1_i64)?;
+        ctx.spawn_prepared(lone, "counter", 1_i64)?;
         Ok(())
     }));
     let error = game

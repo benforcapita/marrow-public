@@ -28,7 +28,6 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#19-pla
 **Pick up here:**
 
 **Step 08:** design [LLD 08: input and record/replay](lld/08-input-replay.md).
-Issue 65 waits for a [decision](README.md#decisions-for-ben).
 The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
 
 ## Before implementation

@@ -139,6 +139,7 @@ fn startup_plan_allocates_handles_before_construction_after_startup_before_tick_
         assert_eq!(ctx.resolver().resolve("tower"), Some(tower));
         ctx.spawn_prepared(
             scout,
+            "node",
             Node {
                 other: Some(tower),
                 label: 1,
@@ -146,6 +147,7 @@ fn startup_plan_allocates_handles_before_construction_after_startup_before_tick_
         )?;
         ctx.spawn_prepared(
             tower,
+            "node",
             Node {
                 other: Some(scout),
                 label: 2,
@@ -206,6 +208,7 @@ fn startup_plan_resolver_iterates_every_allocation_in_sorted_order()
         for (_, entity) in entries {
             ctx.spawn_prepared(
                 entity,
+                "node",
                 Node {
                     other: None,
                     label: 1,
@@ -236,12 +239,14 @@ fn startup_plan_rejects_unregistered_kind_and_drops_the_world_atomically()
     let mut game = RuntimeBuilder::new();
     game.with_startup_plan(StartupPlan::new(|ctx| {
         let lone = ctx.allocate("lone")?;
-        ctx.spawn_prepared(lone, 7_i64)?;
+        ctx.spawn_prepared(lone, "num", 7_i64)?;
         Ok(())
     }));
     let error = game.initialize().err().ok_or("spawned an unknown kind")?;
     assert_eq!(error.code, "startup.unknown_kind");
-    assert!(error.message.contains("i64"));
+    for name in ["\"lone\"", "\"num\"", "i64"] {
+        assert!(error.message.contains(name), "{error}");
+    }
     assert!(!error.hint.is_empty());
     Ok(())
 }
@@ -302,8 +307,8 @@ fn spawn_prepared_rejects_a_handle_that_is_not_pending() -> Result<(), Box<dyn s
     });
     game.with_startup_plan(StartupPlan::new(|ctx| {
         let one = ctx.allocate("one")?;
-        ctx.spawn_prepared(one, 1_i64)?;
-        ctx.spawn_prepared(one, 2_i64)?;
+        ctx.spawn_prepared(one, "num", 1_i64)?;
+        ctx.spawn_prepared(one, "num", 2_i64)?;
         Ok(())
     }));
     let error = game.initialize().err().ok_or("spawned one handle twice")?;
@@ -313,10 +318,29 @@ fn spawn_prepared_rejects_a_handle_that_is_not_pending() -> Result<(), Box<dyn s
 }
 
 #[test]
+fn a_kind_that_the_game_calls_something_else_is_not_spawned()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut game = RuntimeBuilder::new();
+    game.entity("score", |kind| {
+        kind.at_start(0_i64);
+    });
+    game.with_startup_plan(StartupPlan::new(|ctx| {
+        let one = ctx.allocate("one")?;
+        ctx.spawn_prepared(one, "num", 1_i64)
+    }));
+    let error = game.initialize().err().ok_or("a num became a score")?;
+    assert_eq!(error.code, "startup.kind_mismatch");
+    for name in ["\"one\"", "\"num\"", "\"score\""] {
+        assert!(error.message.contains(name), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_restoring_startup_plan_skips_at_start_entities() -> Result<(), Box<dyn std::error::Error>> {
     let plan = |ctx: &mut eng_core::StartupContext| {
         let one = ctx.allocate("one")?;
-        ctx.spawn_prepared(one, 5_i64)?;
+        ctx.spawn_prepared(one, "num", 5_i64)?;
         Ok(())
     };
     // Restoring a saved world: the file already carries the at_start entity,

@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import re
 import subprocess
 import tempfile
@@ -428,7 +429,8 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
 
     def test_a_checkout_that_git_refuses_says_why(self):
         self.write(".git", "gitdir: nowhere\n")
-        refusal = subprocess.run(["git", "-C", str(self.root), "rev-parse"], capture_output=True, text=True).stderr.strip()
+        refusal = subprocess.run(["git", "-C", str(self.root), "rev-parse"], capture_output=True, text=True,
+                                 env={**os.environ, "LC_ALL": "C"}).stderr.strip()
         self.assertTrue(refusal)
         with self.assertRaises(SystemExit) as stopped:
             consistency.markdown_files(self.root)
@@ -452,6 +454,14 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
             ('<a href="../target/graph.html">graph</a>', False),
             ("[brief](../.superpowers/sdd/brief.md)", False),
             (f"```md\n[PR 1]({private}/pull/1) [process](../.process/PROCESS.md)\n```", True),
+            ('<a href="../target/">folder</a>', False),
+            ('<a href="/.process/PROCESS.md">process</a>', False),
+            ('<a href="//example.com/target/a.md">elsewhere</a>', True),
+            ("[process](../.process//PROCESS.md#a//b)", False),
+            (f"```markdown``` is a language.\n[PR 1]({private}/pull/1)", False),
+            (f"```sh\ngit clone {private}\n```", False),
+            (f"````md\n```\n[PR 1]({private}/pull/1)\n```\n````", True),
+            (f"```sh\necho '```'\n```\n[PR 1]({private}/pull/1)\n\n```sh\nls\n```", False),
             ("[page](../docs/b.md)", True),
             ("[outside](../../target/a.md)", True),
             ("[PR 1](https://github.com/benforcapita/marrow-public/commit/abc)", True),
@@ -465,7 +475,11 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
                 self.write("docs/a.md", f"# A\n\n{text}\n")
                 found = self.check(consistency.private_links)
                 self.assertEqual(found == [], accepted, found)
-                self.assertTrue(all(error.startswith("docs/a.md:3: ") for error in found))
+                line = text[:text.find(private)].count("\n") + 3 if private in text else 3
+                self.assertTrue(all(error.startswith(f"docs/a.md:{line}: ") for error in found), found)
+        # A block that nobody closed, on the last line of the page.
+        self.write("docs/a.md", f"```sh\ngit clone {private}")
+        self.assertEqual(len(self.check(consistency.private_links)), 1)
         # Generated copies are never published.
         self.write("docs/a.md")
         self.write(".process/plugin/README.md", f"[PR 1]({private}/pull/1)")

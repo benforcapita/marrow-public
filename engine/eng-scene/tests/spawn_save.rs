@@ -258,6 +258,30 @@ fn load(
     Ok(loaded)
 }
 
+/// Otherwise the scene starts, and only a save finds out.
+#[test]
+fn a_game_that_calls_the_kind_something_else_does_not_start() -> Test {
+    let root = project("other-name")?;
+    standard_project(&root)?;
+    let expanded = expand_and_validate_scene(&root, "scenes/arena.scene.json", &registry()?)?;
+    let (plan, handle) = prepare_scene_startup(expanded, &registry()?)?;
+    let mut game = RuntimeBuilder::new();
+    game.entity::<Fighter>("scout", |_| {});
+    game.with_startup_plan(plan);
+    match handle.finish(game.initialize()) {
+        Err(StartupLoadError::Runtime(error)) => {
+            assert_eq!(error.code, "startup.kind_mismatch");
+            assert!(
+                error.message.contains("\"fighter\"") && error.message.contains("\"scout\""),
+                "{error}"
+            );
+            Ok(())
+        }
+        Err(other) => Err(format!("another failure: {other:?}").into()),
+        Ok(_) => Err("a scene of fighters started as scouts".into()),
+    }
+}
+
 #[test]
 fn mutual_references_spawn_in_deterministic_allocation_order() -> Test {
     let root = project("mutual")?;

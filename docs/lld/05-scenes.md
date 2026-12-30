@@ -476,6 +476,8 @@ invalid data can never mutate or partially populate a world:
      resolves every `entity` field through `LogicalIdMap` to its concrete
      `Entity` handle, calls `KindSchema::construct`, attaches `Body<V>` to the
      pre-allocated `Entity`, and registers it in its `Kind<V>`'s `living` list.
+     The game must call that kind by the scene's name, or startup fails with
+     `startup.kind_mismatch` ([D079](../wiki/decisions.md#d079)).
    - **Cleanup and `SceneError` preservation on failure:** if any constructor
      returns `Err(SceneError)`, the startup callback stores the full
      `SceneError` (preserving its exact `scene.*` code, normalized `file`,
@@ -671,7 +673,7 @@ that builds a `StartupPlan` can cause them; `SceneStartupHandle::finish` turns
 | `startup.unprepared_entity` | An entity was spawned twice, or was not allocated by this plan. |
 | `startup.unconstructed_entity` | An allocated entity was never constructed. |
 | `startup.unknown_kind` | No registered kind has that value type. |
-| `startup.kind_mismatch` | A constructor returned another kind's values. |
+| `startup.kind_mismatch` | A constructor returned another kind's values, or the game registered the kind under another name than the scene uses. |
 | `startup.outcome_poisoned` | The plan panicked while it held its result. |
 | `startup.scene_load` | An entity failed to construct. |
 

@@ -692,10 +692,10 @@ now, each with a test where one can be written:
 - The JSON Schema of scenes took override names that the loader refuses, and was not valid for a game without kinds of entity.
 - A read control or a `config` of any type now gets the hint that says what to do.
 - `checks/consistency.py` took a redirection for a part of the word before it.
-- `checks/mutants.sh` skipped edits that were not committed, and `checks/bootstrap.sh` accepted any version of Dylint on `PATH`.
+- `checks/mutants.sh` skipped edits that were not committed, and `checks/bootstrap.sh` accepted any version of Dylint on `PATH`, as did `checks/verify.sh`.
 
-One is left for Ben, because its fix adds to the kernel's host API: issue 65, in
-the [open decisions](../README.md#decisions-for-ben).
+One needed Ben, because its fix changes the kernel's host API. He approved it the
+same day ([D079](decisions.md#d079)).
 
 **Links for outsiders (2026-12-30):** a scheduled Devin session checked the public
 mirror from a fresh clone, as a newcomer would, and opened PR 63. Ben asked to
@@ -703,5 +703,10 @@ merge the open PRs that day; he has not confirmed the rule itself
 ([D078](decisions.md#d078)). The PR had also removed commit hashes and CI run
 numbers together with their links. The review of it found that, and they are back
 as plain text.
+
+| Ben asked or directed | Outcome |
+| --- | --- |
+| "use multiple subagents to work togather, i need the entire repo to be clean, make sure we start the next step with clean slat" (2026-12-30) | Three read-only agents checked the old review comments, step 07 against its design, and the open PR. All old comments but issue 65 were fixed, and step 07 is complete. |
+| "Approve and build (Recommended)", for issue 65; "Delete all (Recommended)", for merged branches and replaced stashes (2026-12-30) | [D079](decisions.md#d079) is built. The merged branches and the two stashes are deleted. |
 
 **Next:** the design of step 08.

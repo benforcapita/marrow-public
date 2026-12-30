@@ -51,7 +51,7 @@
 **Interfaces:**
 - Produces in `eng-core`:
   - `InspectValue::Null` variant on `eng_core::InspectValue`.
-  - Host-only `StartupPlan` (built via `StartupPlan::new(...)`) and `StartupContext` / `EntityResolver` allowing phase-1 `Entity` pre-allocation in deterministic order and phase-2 `spawn_prepared<V: Send + Sync + 'static>(entity: Entity, values: V) -> Result<(), RuntimeError>` attaching `Body<V>` and registering `entity` in `Kind<V>`'s `living` list (returning `Err(RuntimeError)` if `Kind<V>` was not registered on the builder or if the callback fails).
+  - Host-only `StartupPlan` (built via `StartupPlan::new(...)`) and `StartupContext` / `EntityResolver` allowing phase-1 `Entity` pre-allocation in deterministic order and phase-2 `spawn_prepared<V: Send + Sync + 'static>(entity: Entity, values: V) -> Result<(), RuntimeError>` attaching `Body<V>` and registering `entity` in `Kind<V>`'s `living` list (returning `Err(RuntimeError)` if `Kind<V>` was not registered on the builder or if the callback fails). ([D079](../wiki/decisions.md#d079) added the kind's name later.)
   - `RuntimeBuilder::with_startup_plan(&mut self, plan: StartupPlan) -> &mut Self` (rejects attaching two startup plans with a deterministic `RuntimeError`, executes in `Runner::build` strictly after `Brick::startup` and `Kind::at_start` before tick 0, and drops the unstarted `World` atomically on error).
 - Produces in `eng-brick`:
   - `start_scene: Option<String>` on `GameData` (`#[serde(deny_unknown_fields)]`) and `GameManifest::start_scene(&self) -> Option<&str>`.

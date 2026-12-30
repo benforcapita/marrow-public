@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Breaks the lines this branch changed in every crate outside the testing suite,
 # and fails when no test notices a break. Run before opening a PR that changes
-# them. On main itself the diff is empty, so there is nothing to check.
+# them. On a clean main the diff is empty, so there is nothing to check.
 # checks/consistency.py fails when a crate is missing from the list below.
 # Window code that needs a display survives here: the windowed proof covers it,
 # and cargo-mutants does not run that proof.
@@ -10,8 +10,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source checks/env.sh
 
-if ! command -v cargo-mutants >/dev/null; then
-    echo "Missing cargo-mutants. Run:" >&2
+if [ "$(cargo mutants --version 2>/dev/null)" != "cargo-mutants 27.1.0" ]; then
+    echo "Missing the pinned cargo-mutants. Run:" >&2
     echo "  cargo install --locked --root target/dev-tools cargo-mutants@27.1.0" >&2
     exit 1
 fi

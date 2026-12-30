@@ -76,24 +76,35 @@ impl StartupContext<'_> {
     }
 
     /// Phase 2: constructs an entity's values and attaches them to a handle
-    /// phase 1 allocated, registering the entity with its kind.
+    /// phase 1 allocated, registering the entity with its kind. `name` is what
+    /// the host calls that kind; the game must call it the same.
     pub fn spawn_prepared<V: Send + Sync + 'static>(
         &mut self,
         entity: Entity,
+        name: &str,
         values: V,
     ) -> Result<(), RuntimeError> {
-        if self.pending.remove(&entity.0).is_none() {
+        let Some(logical_id) = self.pending.remove(&entity.0) else {
             return Err(RuntimeError::new(
                 "startup.unprepared_entity",
                 "spawn_prepared needs an entity allocated by this plan that is not spawned yet.",
                 "Allocate the entity in phase 1 and spawn it exactly once.",
             ));
-        }
+        };
         let kind = self
             .kinds
             .iter_mut()
             .find(|kind| kind.values().0 == std::any::TypeId::of::<V>());
         match kind {
+            Some(kind) if kind.name() != name => Err(RuntimeError::new(
+                "startup.kind_mismatch",
+                format!(
+                    "The host spawns {logical_id:?} as a {name:?}, but the game calls entities with values {} {:?}.",
+                    std::any::type_name::<V>(),
+                    kind.name()
+                ),
+                "Give the kind one name, in RuntimeBuilder::entity and in the host's registry.",
+            )),
             Some(kind) => {
                 kind.attach_prepared(self.world, entity.0, Box::new(values));
                 Ok(())
@@ -101,10 +112,10 @@ impl StartupContext<'_> {
             None => Err(RuntimeError::new(
                 "startup.unknown_kind",
                 format!(
-                    "No entity kind with values {} is registered.",
+                    "The host spawns {logical_id:?} as a {name:?}, but no entity kind has values {}.",
                     std::any::type_name::<V>()
                 ),
-                "Register the kind with RuntimeBuilder::entity before spawning it.",
+                "Register the kind with RuntimeBuilder::entity, with the values that the host spawns.",
             )),
         }
     }
@@ -135,7 +146,7 @@ impl StartupContext<'_> {
 /// });
 /// game.with_startup_plan(StartupPlan::new(|ctx| {
 ///     let extra = ctx.allocate("extra")?;
-///     ctx.spawn_prepared(extra, 5_i64)?;
+///     ctx.spawn_prepared(extra, "score", 5_i64)?;
 ///     Ok(())
 /// }));
 /// let runtime = game.initialize()?;

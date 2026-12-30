@@ -1049,7 +1049,7 @@ fn restoring_a_saved_world_skips_brick_startup_systems() -> Test {
     };
     let plan = |ctx: &mut StartupContext| {
         let saved = ctx.allocate("saved")?;
-        ctx.spawn_prepared(saved, Enemy { health: 9 })?;
+        ctx.spawn_prepared(saved, "enemy", Enemy { health: 9 })?;
         Ok(())
     };
     // Loading an authored scene: startup runs, the event fires, and tick 1
@@ -1090,7 +1090,7 @@ fn restoring_a_saved_world_drops_unused_at_start_values() -> Test {
     });
     let plan = |ctx: &mut StartupContext| {
         let saved = ctx.allocate("saved")?;
-        ctx.spawn_prepared(saved, Tracked(Arc::new(AtomicUsize::new(0))))?;
+        ctx.spawn_prepared(saved, "ghost", Tracked(Arc::new(AtomicUsize::new(0))))?;
         Ok(())
     };
     game.with_startup_plan(StartupPlan::new(plan).restoring_world());

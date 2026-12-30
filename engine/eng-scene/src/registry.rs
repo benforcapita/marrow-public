@@ -228,7 +228,7 @@ impl TypeRegistry {
         }
         let name = schema.name.clone();
         self.kinds.insert(
-            name,
+            name.clone(),
             RegisteredKind {
                 schema,
                 type_id,
@@ -248,7 +248,7 @@ impl TypeRegistry {
                             "Construct values with the kind's registered constructor.",
                         )
                     })?;
-                    ctx.spawn_prepared(entity, *concrete)
+                    ctx.spawn_prepared(entity, &name, *concrete)
                 }),
             },
         );

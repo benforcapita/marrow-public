@@ -1,5 +1,5 @@
 use std::any::{Any, TypeId, type_name};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 
 use bevy_ecs::component::{Component, Mutable, StorageType};
 use bevy_ecs::entity::Entity as BevyEntity;
@@ -101,7 +101,7 @@ impl Me<'_> {
 #[derive(Default)]
 pub(crate) struct Outbox {
     queues: BTreeMap<TypeId, Box<dyn Queue>>,
-    /// What the entity that acts now sent of a brick's events.
+    /// The types that the entity that acts now is the first to send.
     unchecked: Vec<(EventType, &'static std::panic::Location<'static>)>,
     /// The event that stopped the step, because the game left out its brick.
     pub(super) refused: Option<RuntimeError>,
@@ -124,15 +124,14 @@ impl<E: Event> Queue for Vec<Stamped<E>> {
 
 impl Outbox {
     fn push<E: Event>(&mut self, event: E, at: &'static std::panic::Location<'static>) {
-        let sent = EventType::of::<E>();
-        // One of a row is enough.
-        if E::EXPORTED && self.unchecked.last().is_none_or(|(last, _)| *last != sent) {
-            self.unchecked.push((sent, at));
-        }
-        let queue = self
-            .queues
-            .entry(TypeId::of::<E>())
-            .or_insert_with(|| Box::new(Vec::<Stamped<E>>::new()));
+        let queue = match self.queues.entry(TypeId::of::<E>()) {
+            Entry::Occupied(queue) => queue.into_mut(),
+            Entry::Vacant(place) => {
+                // A refused event ends the game, so its type is checked only once.
+                self.unchecked.push((EventType::of::<E>(), at));
+                place.insert(Box::new(Vec::<Stamped<E>>::new()))
+            }
+        };
         let Some(events) = queue.events().downcast_mut::<Vec<Stamped<E>>>() else {
             unreachable!("queues are keyed by the type they hold");
         };

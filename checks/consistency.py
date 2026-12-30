@@ -546,7 +546,8 @@ def unmutated_crates(root):
 
 def git(root, *arguments, given=None, fine=(0,)):
     """What git prints. When it refuses the folder, its own message says why."""
-    done = subprocess.run(["git", "-C", str(root), *arguments], input=given, capture_output=True, text=True)
+    done = subprocess.run(["git", "-C", str(root), *arguments], input=given, capture_output=True, text=True,
+                          env={**os.environ, "LC_ALL": "C"})
     if done.returncode not in fine:
         raise SystemExit(f"consistency: git cannot read {root}: {done.stderr.strip()}")
     return [name for name in done.stdout.split("\0") if name]
@@ -573,25 +574,37 @@ def ignored(root, names):
     return {name for name in names if hidden & set(name.split("/"))}
 
 
-def without_code(text):
-    """A page without its code blocks, whose links nobody can click. The lines
-    keep their numbers."""
-    return re.sub(r"```.*?```", lambda block: "\n" * block[0].count("\n"), text, flags=re.S)
+# A fence starts its line, and one that is as long or longer closes it. With
+# another backtick on that line it is code inside a sentence.
+CODE_BLOCK = re.compile(r"^ {0,3}(`{3,}(?![^\n]*`)|~{3,})[ \t]*([\w-]*)[^\n]*\n.*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", re.M | re.S)
+
+
+def without_code(text, languages=None):
+    """A page without its code blocks, or those in these languages, whose links
+    nobody can click. The lines keep their numbers."""
+    return CODE_BLOCK.sub(lambda block: "\n" * block[0].count("\n") if languages is None or block[2] in languages
+                          else block[0], text)
 
 
 def private_links(root):
     """The documents are published, and outsiders can open only the public copy."""
     local = []
     for path in markdown_files(root):
-        for number, line in enumerate(without_code(path.read_text()).splitlines(), 1):
+        page = path.read_text()
+        # Readers paste an address from a shell example, so only Markdown is an example of a link.
+        lines = zip(without_code(page, {"md", "markdown"}).split("\n"), without_code(page).split("\n"))
+        for number, (pasted, line) in enumerate(lines, 1):
             where = f"{path.relative_to(root)}:{number}"
-            for repo in OWN_REPO.findall(line):
+            for repo in OWN_REPO.findall(pasted):
                 if repo.lower().removesuffix(".git").rstrip(".") != PUBLIC_REPO:
                     yield (f"{where}: outsiders cannot open {repo}; link the {PUBLIC_REPO} commit that says "
                            "'Synced from' with the PR's number, or keep the text without a link")
             for target in LINK_TARGET.findall(line):
-                name = os.path.normpath(path.relative_to(root).parent / target.partition("#")[0])
-                if "://" not in target and not name.startswith(("..", "/")):
+                link = target.partition("#")[0]
+                # The slash tells git that it is a folder, even when it is not there.
+                folder = Path() if link.startswith("/") else path.relative_to(root).parent
+                name = os.path.normpath(folder / link.lstrip("/")) + "/" * link.endswith("/")
+                if "://" not in link and not link.startswith("//") and not name.startswith(".."):
                     local.append((where, target, name))
     hidden = ignored(root, [name for _, _, name in local])
     for where, target, name in local:

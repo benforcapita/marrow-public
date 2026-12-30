@@ -48,9 +48,10 @@ an illustrative signature into a requirement.
 
 These documents are copied to the public `marrow-public`, whose readers cannot
 open this repository ([D078](decisions.md#d078)). Name a PR, issue, commit or
-CI run in plain text, with its number or short hash, such as "PR 62". To link a merged PR, use its commit in
-`marrow-public`: the one whose message says `Synced from` with the PR's number.
-Never link a gitignored path such as `.process/`.
+CI run in plain text, with its number or short hash, such as "PR 62". To link a
+merged PR, use its commit in `marrow-public`: the one whose message says
+`Synced from` with the PR's number. Never link a gitignored path such as
+`.process/`.
 
 ## Record the conversation
 
