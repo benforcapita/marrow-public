@@ -6,14 +6,15 @@
 use std::collections::BTreeMap;
 
 use eng_brick::{GameManifest, LinkedGame, LinkedRuntime, ManifestError, NativeBrick, link};
-use eng_core::{FrameCount, InspectValue, Me, SystemError};
+use eng_control::recording::Recorded;
+use eng_core::{InspectValue, Me, SystemError};
 use eng_gpu::{AdapterOverride, GpuAccess, Mode, Session};
 use eng_platform::error::PlatformError;
 use eng_platform::input::DeviceInput;
 use input::{Action, Bind};
 use testing_renderer::{self as renderer, Paint};
 
-use crate::retro::{press, to_platform};
+use crate::retro::{game_failed, press};
 
 const WIDTH: usize = 64;
 const HEIGHT: usize = 36;
@@ -119,10 +120,13 @@ fn linked(
 
 /// Composes the handoff exactly as a runner would: the access goes into the
 /// renderer's constructor, then link, define, initialize.
-pub fn compose_game(access: &GpuAccess) -> Result<LinkedRuntime, PlatformError> {
+pub fn compose_game(access: &GpuAccess) -> Result<Recorded, PlatformError> {
     let mut linked = linked(access, GPU_GAME, []).map_err(manifest_error_to_platform)?;
     define(&mut linked);
-    linked.initialize().map_err(runtime_error_to_platform)
+    linked
+        .initialize()
+        .map(Recorded::new)
+        .map_err(runtime_error_to_platform)
 }
 
 /// Keeps the code, the hint and the place of a brick or game that is refused.
@@ -136,7 +140,7 @@ fn manifest_error_to_platform(error: ManifestError) -> PlatformError {
 }
 
 /// Creates a session for `mode` and composes the fixture game on it.
-fn gpu_game(mode: &Mode, adapter: AdapterOverride) -> Result<(LinkedRuntime, Session), String> {
+fn gpu_game(mode: &Mode, adapter: AdapterOverride) -> Result<(Recorded, Session), String> {
     let session = Session::create(mode, adapter).map_err(text)?;
     let runtime = compose_game(&session.access()).map_err(text)?;
     Ok((runtime, session))
@@ -186,9 +190,9 @@ fn assert_frame(got: &[u8], want: &[u8], label: &str) -> Verdict {
 }
 
 /// Plays some ticks. The keys named with a tick go down in it, for that tick only.
-fn play(runtime: &mut LinkedRuntime, ticks: u64, keys: &[(u64, &'static str)]) -> Verdict {
+fn play(runtime: &mut Recorded, ticks: u64, keys: &[(u64, &'static str)]) -> Verdict {
     for _ in 0..ticks {
-        let next = runtime.tick().0 + 1;
+        let next = runtime.runtime().tick().0 + 1;
         let down = keys.iter().filter(|(tick, _)| *tick == next);
         let down: Vec<_> = down
             .map(|(_, key)| DeviceInput::Key {
@@ -206,7 +210,9 @@ fn play(runtime: &mut LinkedRuntime, ticks: u64, keys: &[(u64, &'static str)]) -
 /// input, and returns the post-input bytes for the determinism comparison.
 fn scripted_frame() -> Result<Vec<u8>, String> {
     let (mut runtime, session) = gpu_game(&OFFSCREEN, AdapterOverride::Auto)?;
-    runtime.run(FrameCount(4)).map_err(text)?;
+    for _ in 0..4 {
+        runtime.step().map_err(text)?;
+    }
     runtime.draw().map_err(text)?;
     let before = session.readback().map_err(text)?;
     assert_frame(&before, &expected_frame((1, 1)), "before input")?;
@@ -241,7 +247,7 @@ pub fn simulation_only_never_touches_the_gpu() -> Verdict {
     play(&mut runtime, 10, &[(5, "ArrowRight")])?;
     runtime.draw().map_err(text)?;
     runtime.draw().map_err(text)?;
-    let snapshots = runtime.inspect().map_err(text)?;
+    let snapshots = runtime.runtime().inspect().map_err(text)?;
     let fixture = snapshots
         .iter()
         .find(|entity| entity.kind == "fixture")
@@ -271,7 +277,9 @@ pub fn a_missing_adapter_fails_closed() -> Verdict {
 /// lazily from the keyed store.
 pub fn the_frame_survives_device_loss() -> Verdict {
     let (mut runtime, session) = gpu_game(&OFFSCREEN, AdapterOverride::Auto)?;
-    runtime.run(FrameCount(10)).map_err(text)?;
+    for _ in 0..10 {
+        runtime.step().map_err(text)?;
+    }
     runtime.draw().map_err(text)?;
     let before = session.readback().map_err(text)?;
     let expected = expected_frame((1, 1));
@@ -308,9 +316,9 @@ struct WindowProbe {
 
 /// Plays one tick with its input. Shared by the scripted proofs and the manual
 /// keyboard pass.
-fn turn(runtime: &mut LinkedRuntime, inputs: &[DeviceInput]) -> Result<(), PlatformError> {
-    press(runtime, inputs).map_err(to_platform)?;
-    runtime.step().map(drop).map_err(runtime_error_to_platform)
+fn turn(runtime: &mut Recorded, inputs: &[DeviceInput]) -> Result<(), PlatformError> {
+    press(runtime, inputs).map_err(game_failed)?;
+    runtime.step().map_err(game_failed)
 }
 
 /// Reads the marker entity's cell out of the runtime for the close report.
@@ -385,7 +393,7 @@ pub fn windowed_lifecycle() -> Verdict {
     };
     use std::sync::{Arc, Mutex};
 
-    let runtime_error = runtime_error_to_platform;
+    let runtime_error = game_failed;
 
     if matches!(adapter_override_from_env(), Ok(AdapterOverride::None)) {
         let result = run_windowed(
@@ -425,7 +433,7 @@ pub fn windowed_lifecycle() -> Verdict {
     let probed_turn = {
         let probe = Arc::clone(&probe);
         let access_slot = Arc::clone(&access_slot);
-        move |runtime: &mut LinkedRuntime, inputs: &[DeviceInput]| {
+        move |runtime: &mut Recorded, inputs: &[DeviceInput]| {
             {
                 let mut probe = probe.lock().unwrap_or_else(|p| p.into_inner());
                 probe.turns_with_ticks += 1;
@@ -453,7 +461,7 @@ pub fn windowed_lifecycle() -> Verdict {
     let draw = {
         let probe = Arc::clone(&probe);
         let access_slot = Arc::clone(&access_slot);
-        move |runtime: &mut LinkedRuntime| {
+        move |runtime: &mut Recorded| {
             let access = *access_slot.lock().unwrap_or_else(|p| p.into_inner());
             let before = access.map_or(0, |a| a.presented_frames());
             runtime.draw().map_err(runtime_error)?;
@@ -474,8 +482,8 @@ pub fn windowed_lifecycle() -> Verdict {
     };
     let close = {
         let probe = Arc::clone(&probe);
-        move |runtime: &LinkedRuntime| {
-            let marker_x = marker_cell(runtime).map_or_else(
+        move |runtime: &Recorded| {
+            let marker_x = marker_cell(runtime.runtime()).map_or_else(
                 |error| serde_json::json!(error.to_string()),
                 |(x, _)| serde_json::json!(x),
             );
@@ -627,8 +635,8 @@ pub fn manual_keyboard(adapter: AdapterOverride) -> Result<serde_json::Value, Pl
     let marker = Rc::new(RefCell::new(None));
     let close = {
         let marker = Rc::clone(&marker);
-        move |runtime: &LinkedRuntime| {
-            *marker.borrow_mut() = Some(marker_cell(runtime));
+        move |runtime: &Recorded| {
+            *marker.borrow_mut() = Some(marker_cell(runtime.runtime()));
             String::new()
         }
     };
@@ -649,7 +657,7 @@ pub fn manual_keyboard(adapter: AdapterOverride) -> Result<serde_json::Value, Pl
                 Ok(runtime)
             },
             turn,
-            |runtime: &mut LinkedRuntime| runtime.draw().map_err(runtime_error_to_platform),
+            |runtime: &mut Recorded| runtime.draw().map_err(game_failed),
             close,
             |_| vec![],
         ),
@@ -716,6 +724,7 @@ pub fn windowed_failure_releases_session() -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eng_core::FrameCount;
 
     #[test]
     fn runtime_error_preserves_inner_cause_code_and_hint() -> Result<(), String> {

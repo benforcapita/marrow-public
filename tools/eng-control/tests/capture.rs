@@ -6,6 +6,7 @@ use std::sync::mpsc::{Sender, channel};
 
 use eng_brick::{GameManifest, LinkedRuntime, link};
 use eng_control::capture::{Picture, TakePicture, capture};
+use eng_control::recording::Recorded;
 use eng_control::{EngineError, ErrorClass, Request, SessionHandle, dispatch_offline, png};
 use serde_json::{Value, json};
 
@@ -71,7 +72,7 @@ fn code<T>(result: Result<T, EngineError>) -> Option<String> {
 fn it_plays_to_each_tick_and_writes_a_file_for_it() -> Result<(), Failure> {
     let folder = Folder::new("ticks");
     let out = folder.0.join("made/for/it");
-    let mut runtime = game()?;
+    let mut runtime = Recorded::new(game()?);
     let shots = capture(&mut runtime, &mut camera(), &[2, 60, 1_234_567], &out)?;
     let path = |name| out.join(name).display().to_string();
     assert_eq!(
@@ -82,7 +83,7 @@ fn it_plays_to_each_tick_and_writes_a_file_for_it() -> Result<(), Failure> {
             { "frame": 1_234_567, "path": path("frame-1234567.png"), "width": 3, "height": 2 },
         ]})
     );
-    assert_eq!(runtime.tick().0, 1_234_567);
+    assert_eq!(runtime.runtime().tick().0, 1_234_567);
     assert_eq!(
         fs::read(out.join("frame-000060.png"))?,
         png::encode(&colors())
@@ -100,10 +101,10 @@ fn it_plays_to_each_tick_and_writes_a_file_for_it() -> Result<(), Failure> {
 #[test]
 fn frames_that_make_no_sense_are_refused_before_anything_happens() -> Result<(), Failure> {
     let folder = Folder::new("refused");
-    let mut runtime = game()?;
-    runtime
-        .run(eng_core::FrameCount(4))
-        .map_err(|error| format!("{error:?}"))?;
+    let mut runtime = Recorded::new(game()?);
+    for _ in 0..4 {
+        runtime.step().map_err(|error| format!("{error:?}"))?;
+    }
     for frames in [&[][..], &[0], &[5, 5], &[9, 7], &[3], &[3, 9]] {
         let refused = code(capture(&mut runtime, &mut camera(), frames, &folder.0));
         assert_eq!(
@@ -112,7 +113,7 @@ fn frames_that_make_no_sense_are_refused_before_anything_happens() -> Result<(),
             "{frames:?}"
         );
     }
-    assert_eq!(runtime.tick().0, 4);
+    assert_eq!(runtime.runtime().tick().0, 4);
     assert!(!folder.0.exists());
     Ok(())
 }
@@ -146,7 +147,7 @@ fn a_lost_device_gets_a_second_try_and_nothing_else_does() -> Result<(), Failure
         let folder = Folder::new("lost");
         let (sender, receiver) = channel();
         let mut camera = failing(fails, with, sender);
-        let shot = capture(&mut game()?, &mut camera, &[3], &folder.0);
+        let shot = capture(&mut Recorded::new(game()?), &mut camera, &[3], &folder.0);
         assert_eq!(code(shot).as_deref(), result);
         assert_eq!(receiver.try_iter().count(), calls);
         assert_eq!(folder.files().len(), usize::from(result.is_none()));
@@ -155,7 +156,10 @@ fn a_lost_device_gets_a_second_try_and_nothing_else_does() -> Result<(), Failure
 }
 
 fn session(take: TakePicture) -> Result<SessionHandle, Failure> {
-    Ok(SessionHandle::start_with_pictures(game()?, take))
+    Ok(SessionHandle::start_with_pictures(
+        Recorded::new(game()?),
+        take,
+    ))
 }
 
 fn ask(frames: &Value, folder: &Folder) -> Request {
@@ -219,7 +223,7 @@ fn arguments_are_checked_and_a_host_without_pictures_says_so() -> Result<(), Fai
     let folder = Folder::new("arguments");
     let out = folder.0.display().to_string();
     let live = session(camera())?;
-    let blind = SessionHandle::start(game()?);
+    let blind = SessionHandle::start(Recorded::new(game()?));
     let cases = [
         (json!({ "out": out }), "capture.invalid_args"),
         (json!({ "frames": [2] }), "capture.invalid_args"),
@@ -315,7 +319,7 @@ fn a_host_that_returns_too_few_bytes_gets_no_file() -> Result<(), Failure> {
             ..colors()
         })
     });
-    let shot = capture(&mut game()?, &mut camera, &[2], &folder.0);
+    let shot = capture(&mut Recorded::new(game()?), &mut camera, &[2], &folder.0);
     assert_eq!(code(shot).as_deref(), Some("platform.no_picture"));
     assert_eq!(folder.files(), [""; 0]);
     Ok(())
@@ -333,7 +337,12 @@ fn whatever_stops_a_capture_names_its_frame() -> Result<(), Failure> {
     let folder = Folder::new("named");
     let (sender, _calls) = channel();
     let mut camera = failing(&[2], "platform.no_picture", sender);
-    let failed = capture(&mut game()?, &mut camera, &[2, 60, 120], &folder.0);
+    let failed = capture(
+        &mut Recorded::new(game()?),
+        &mut camera,
+        &[2, 60, 120],
+        &folder.0,
+    );
     let failed = failed.err().ok_or("it went on")?;
     assert_eq!(
         (failed.code.as_str(), failed.hint.as_str()),
@@ -346,10 +355,10 @@ fn whatever_stops_a_capture_names_its_frame() -> Result<(), Failure> {
 
 #[test]
 fn a_folder_without_a_name_is_refused_by_the_rust_api_too() -> Result<(), Failure> {
-    let mut runtime = game()?;
+    let mut runtime = Recorded::new(game()?);
     let shot = capture(&mut runtime, &mut camera(), &[2], "".as_ref());
     assert_eq!(code(shot).as_deref(), Some("capture.invalid_args"));
-    assert_eq!(runtime.tick().0, 0);
+    assert_eq!(runtime.runtime().tick().0, 0);
     Ok(())
 }
 
@@ -358,18 +367,23 @@ fn a_folder_without_a_name_is_refused_by_the_rust_api_too() -> Result<(), Failur
 #[test]
 fn a_folder_that_is_not_utf8_is_refused_before_anything_happens() -> Result<(), Failure> {
     use std::os::unix::ffi::OsStrExt;
-    let mut runtime = game()?;
+    let mut runtime = Recorded::new(game()?);
     let out = std::path::Path::new(std::ffi::OsStr::from_bytes(b"shots-\xff"));
     let shot = capture(&mut runtime, &mut camera(), &[2], out);
     assert_eq!(code(shot).as_deref(), Some("capture.invalid_args"));
-    assert_eq!(runtime.tick().0, 0);
+    assert_eq!(runtime.runtime().tick().0, 0);
     assert!(!out.exists());
     Ok(())
 }
 
 #[test]
 fn frame_zero_is_named_as_too_early_not_as_past() -> Result<(), Failure> {
-    let refused = capture(&mut game()?, &mut camera(), &[0], "never".as_ref());
+    let refused = capture(
+        &mut Recorded::new(game()?),
+        &mut camera(),
+        &[0],
+        "never".as_ref(),
+    );
     let refused = refused.err().ok_or("captured tick 0")?;
     assert_eq!(refused.code, "capture.invalid_frames");
     assert_eq!(

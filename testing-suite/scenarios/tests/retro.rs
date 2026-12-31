@@ -9,7 +9,6 @@ use std::process::{Command, ExitCode};
 use std::thread;
 
 use eng_control::{Request, SessionHandle, jsonrpc, mcp};
-use eng_core::FrameCount;
 use eng_gpu::AdapterOverride;
 use serde_json::{Value, json};
 use testing_suite::retro;
@@ -64,9 +63,9 @@ fn captures(game: &str, width: u32, height: u32) -> Result<(), Failure> {
 
     let (mut runtime, session) =
         retro::open(game, AdapterOverride::Auto).map_err(|error| error.code)?;
-    runtime
-        .run(FrameCount(60))
-        .map_err(|error| format!("{error:?}"))?;
+    for _ in 0..60 {
+        runtime.step().map_err(|error| format!("{error:?}"))?;
+    }
     runtime.draw().map_err(|error| format!("{error:?}"))?;
     let raw = folder.0.join("raw");
     fs::write(&raw, session.picture()?.rgba)?;

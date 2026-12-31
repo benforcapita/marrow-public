@@ -8,6 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use eng_control::graph::GraphModel;
+use eng_control::recording::Recorded;
 use eng_control::{SessionHandle, jsonrpc, mcp};
 use serde_json::{Value, json};
 use testing_suite::linked_fight;
@@ -158,8 +159,7 @@ fn graph_parity_across_offline_cli_jsonrpc_mcp_and_linked_fixture() -> TestResul
             .find(|n| n.id == format!("brick:{brick_name}@0.1.0"))
             .ok_or_else(|| format!("missing brick node {brick_name}"))?;
         let status = match brick_name {
-            "render-retro" => "implemented",
-            "input" => "in-progress",
+            "render-retro" | "input" => "implemented",
             _ => "planned",
         };
         assert_eq!(node.status.as_deref(), Some(status));
@@ -167,7 +167,7 @@ fn graph_parity_across_offline_cli_jsonrpc_mcp_and_linked_fixture() -> TestResul
     }
 
     // 2. Live linked_fight() session over JSON-RPC, MCP, and CLI (--connect + --connect --out).
-    let session = SessionHandle::start(linked_fight()?);
+    let session = SessionHandle::start(Recorded::new(linked_fight()?));
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let addr = listener.local_addr()?.to_string();
     let server_session = session.clone();
@@ -212,7 +212,7 @@ fn graph_parity_across_offline_cli_jsonrpc_mcp_and_linked_fixture() -> TestResul
     // 3. Static-subset parity across offline CLI, live JSON-RPC, live MCP, and live CLI --connect on repo root.
     let rpc_root = call_jsonrpc(&session, "graph", json!({ "path": root_str }))?;
     let rpc_root_model: GraphModel = serde_json::from_value(rpc_root["result"].clone())?;
-    let mcp_session = SessionHandle::start(linked_fight()?);
+    let mcp_session = SessionHandle::start(Recorded::new(linked_fight()?));
     let mcp_root_val = call_mcp_graph(&mcp_session, json!({ "path": root_str }))?;
     let mcp_root_model: GraphModel = serde_json::from_value(mcp_root_val)?;
     let (cli_code, cli_live_val, cli_live_err) =
@@ -267,7 +267,7 @@ fn graph_parity_across_offline_cli_jsonrpc_mcp_and_linked_fixture() -> TestResul
             "rpc: {rpc_err}"
         );
 
-        let mcp_session_err = SessionHandle::start(linked_fight()?);
+        let mcp_session_err = SessionHandle::start(Recorded::new(linked_fight()?));
         let req = json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -323,7 +323,7 @@ fn graph_parity_across_offline_cli_jsonrpc_mcp_and_linked_fixture() -> TestResul
         )?;
         let game = GameManifest::parse("game.toml", "[bricks.fail-brick]\nversion = \"1.0.0\"\n")?;
         let failed_rt = link(&game, &[fail_brick])?.initialize()?;
-        let failed_session = SessionHandle::start(failed_rt);
+        let failed_session = SessionHandle::start(Recorded::new(failed_rt));
         let step_err = call_jsonrpc(&failed_session, "step", json!({ "frames": 2 }))?;
         assert!(step_err.get("error").is_some(), "expected step failure");
         let rpc_failed = call_jsonrpc(&failed_session, "graph", json!({ "path": empty_str }))?;
@@ -371,7 +371,7 @@ fn graph_parity_across_offline_cli_jsonrpc_mcp_and_linked_fixture() -> TestResul
         "JSON-RPC broken-project error must match CLI error in full"
     );
 
-    let mcp_broken_session = SessionHandle::start(linked_fight()?);
+    let mcp_broken_session = SessionHandle::start(Recorded::new(linked_fight()?));
     let broken_req = json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -496,7 +496,7 @@ fn lld04_proofs_five_test_cases_across_five_outputs_and_stepped_live_tick()
     assert!(mmd.contains(":::missing"));
 
     // 2. Stepped live session -> JSON-RPC and MCP both report session.tick == 3 and all 5 cases.
-    let session = SessionHandle::start(linked_fight()?);
+    let session = SessionHandle::start(Recorded::new(linked_fight()?));
     let step_resp = call_jsonrpc(&session, "step", json!({ "frames": 3 }))?;
     assert!(step_resp.get("error").is_none(), "{step_resp:?}");
 

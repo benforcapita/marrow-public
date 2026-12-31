@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use eng_brick::{GameManifest, link};
 use eng_control::project::{check_project, check_project_with_registry};
+use eng_control::recording::Recorded;
 use eng_control::schema::describe;
 use eng_control::{
     EngineError, ErrorClass, Request, SessionHandle, jsonrpc, mcp, project_schema_with_registry,
@@ -23,7 +24,7 @@ fn probe_session(value: InspectValue) -> Result<SessionHandle, Box<dyn std::erro
         kind.at_start(Probe(value))
             .inspect_with(|probe| BTreeMap::from([("speed".into(), probe.0.clone())]));
     });
-    Ok(SessionHandle::start(linked.initialize()?))
+    Ok(SessionHandle::start(Recorded::new(linked.initialize()?)))
 }
 
 fn inspect_over_jsonrpc(session: &SessionHandle) -> Result<Value, Box<dyn std::error::Error>> {

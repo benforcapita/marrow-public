@@ -170,16 +170,16 @@
   - `fingerprint(entities: &[EntitySnapshot]) -> String`
   - `capture`, `camera` hosts and `retro::press` take `&mut Recorded` instead of `&mut LinkedRuntime`
 
-- [ ] **Step 1: Write the failing tests** with a small game whose brick has one control `push { amount: i64 }`.
+- [x] **Step 1: Write the failing tests** with a small game whose brick has one control `push { amount: i64 }`.
   - `a_recording_has_these_lines`: pushes of 2 in ticks 3, 4 and 5 and of 7 in tick 5, ended at tick 8, give exactly the header, a line from 3 to 4, a line from 5 to 5 with both calls in order, and `{"end":8,"state":...}`.
   - `calls_are_saved_in_the_order_they_were_played`: a call for tick 9 made at tick 0, then one for tick 9 made at tick 8, stand in that order. A call for a tick after the end is not in the file. A refused call is not either.
   - `a_failed_game_is_recorded_with_its_tick_and_code`: `{"end":4,"failed":"runtime.entity_failed"}` when tick 4 fails.
   - `the_fingerprint_sees_every_change`: another value, kind, field name, field type, `-0.0` instead of `0.0`, `NaN`, and one entity more each change it. Moving text from a kind into its first field name does too. The same entities give the same text.
   - `a_file_is_whole_or_absent`: a folder that does not exist returns `io.failed`, and an older file stays when the write fails.
   - `a_game_that_already_ran_cannot_be_recorded`: `record.late_start`.
-- [ ] **Step 2:** `cargo test -p eng-control --test recording` fails to compile.
-- [ ] **Step 3: Implement.** `step` closes a tick: it takes the calls of that tick and either makes the last line longer or adds one. Serialize lines from structs, so the fields keep their order. The fingerprint writes the length before each text, a tag before each value, and the bits of each `f32`. Share the write-then-rename of `capture.rs`. The session holds a `Recorded`, so `ctl` cannot bypass it.
-- [ ] **Step 4:** `cargo test -p eng-control` passes with the present session and capture tests unchanged but for the type. Commit.
+- [x] **Step 2:** `cargo test -p eng-control --test recording` fails to compile.
+- [x] **Step 3: Implement.** `step` closes a tick: it takes the calls of that tick and either makes the last line longer or adds one. Serialize lines from structs, so the fields keep their order. The fingerprint writes the length before each text, a tag before each value, and the bits of each `f32`. Share the write-then-rename of `capture.rs`. The session holds a `Recorded`, so `ctl` cannot bypass it.
+- [x] **Step 4:** `cargo test -p eng-control` passes with the present session and capture tests unchanged but for the type. Commit.
 
 ### Task 7: `replay`
 
@@ -189,7 +189,7 @@
 - Consumes: `Recorded`, `TakePicture`
 - Produces: `Order::parse(params: &Value) -> Result<Order, EngineError>` for `{ file, until?, frames?, out? }`; `replay(game: &mut Recorded, take: Option<&mut TakePicture>, order: &Order, stop: impl FnMut() -> bool) -> Result<Value, EngineError>`
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `a_replay_ends_the_same`: `{"tick":8,"same_end":true}`, and entities equal on every tick to those noted while recording.
   - `recording_a_replay_gives_the_same_bytes`.
   - `a_different_end_is_a_result`: with another number in `state`, `same_end` is `false`.
@@ -200,9 +200,9 @@
   - `another_start_is_refused`: `replay.different_start`. `a_game_that_ran_is_refused`: `replay.already_started`, also with a queued call at tick 0.
   - `arguments_must_fit_together`: `frames` without `out`, `out` without `frames`, a frame after `until`, `until` after the end, an unknown name.
   - `a_huge_file_costs_no_memory_before_it_runs`: a line up to `u64::MAX` with `until: 3` returns at once.
-- [ ] **Step 2:** They fail to compile.
-- [ ] **Step 3: Implement.** Check the file in one pass. Then `Recorded` keeps the lines and sends the calls of one tick in `step`, after those already queued for it. `stop` is asked before each tick; when it says yes, the result has the tick reached and `same_end: null`.
-- [ ] **Step 4:** `cargo test -p eng-control --test replay` passes. Commit.
+- [x] **Step 2:** They fail to compile.
+- [x] **Step 3: Implement.** Check the file in one pass. Then `Recorded` keeps the lines and sends the calls of one tick in `step`, after those already queued for it. `stop` is asked before each tick; when it says yes, the result has the tick reached and `same_end: null`.
+- [x] **Step 4:** `cargo test -p eng-control --test replay` passes. Commit.
 
 ### Task 8: the two commands
 
@@ -211,23 +211,23 @@
 **Interfaces:**
 - Produces: `record { out }`, valid when paused or failed; `replay { file, until?, frames?, out? }`, valid when paused, and offline only through a host with a game. `eng record --out FILE` and `eng replay --file FILE [--until N] [--frames N,N --out DIR]`, each with `[--connect HOST:PORT]`.
 
-- [ ] **Step 1: Write the failing tests.** A session records after a failed tick and returns the path and tick. `record` while running returns `session.invalid_state`, and offline `session.not_running`. Stock `eng replay` returns `replay.no_game`. A `pause` sent during a long replay stops it, and the session is paused at the tick it reached. A replay longer than 10,000 ticks finishes. Repeated and missing flags return the codes of the LLD. The schema and the MCP tools list both commands.
-- [ ] **Step 2: Implement.** `stop` looks for a waiting `pause` or `shutdown`, as `step` does.
-- [ ] **Step 3:** `cargo test -p eng-control -p eng-cli`. Add both rows and the flags to LLD 03. Commit.
+- [x] **Step 1: Write the failing tests.** A session records after a failed tick and returns the path and tick. `record` while running returns `session.invalid_state`, and offline `session.not_running`. Stock `eng replay` returns `replay.no_game`. A `pause` sent during a long replay stops it, and the session is paused at the tick it reached. A replay longer than 10,000 ticks finishes. Repeated and missing flags return the codes of the LLD. The schema and the MCP tools list both commands.
+- [x] **Step 2: Implement.** `stop` looks for a waiting `pause` or `shutdown`, as `step` does.
+- [x] **Step 3:** `cargo test -p eng-control -p eng-cli`. Add both rows and the flags to LLD 03. Commit.
 
 ### Task 9: the whole proof, and closing the step
 
 **Files:** `testing-suite/scenarios/src/main.rs`, `testing-suite/scenarios/src/retro.rs`, `testing-suite/scenarios/tests/replay.rs`, `bricks/input/brick.toml`, `docs/TASKS.md`, `docs/README.md`, `docs/wiki/kernel.md`, `docs/wiki/traceability.md`
 
-- [ ] **Step 1: Write the failing tests** in `replay.rs`.
+- [x] **Step 1: Write the failing tests** in `replay.rs`.
   - `a_played_game_replays_without_a_window`: `walk` with walking, a jump, a changed binding and a click for 120 ticks. The replay has equal entities on every tick, and equal pictures at 1, 59 and 119.
   - `every_way_to_ask_replays_the_same`: the suite, JSON-RPC and MCP return the same JSON and write the same files.
   - `a_fixed_fault_ends_differently`: `walk` with the test brick `faulty` is recorded as it fails, fails again in its replay, and gives `same_end: false` without the brick.
   - `a_wrong_call_of_replay_fails_with_a_code`: each code of the LLD for the suite.
   - Under `ENG_WINDOWED_PROOF=1`, `play --game walk --record FILE` writes a file when it closes and when `turn` fails.
-- [ ] **Step 2: Implement** `replay` and `play --record`. The window drops the game after a failure, so write the file inside the hook that failed.
-- [ ] **Step 3:** On macOS, play `walk` in a window with keys sent through the system, close it, and replay the file: `same_end` is `true`.
-- [ ] **Step 4:** Set `status = "implemented"` and update the documents. `bash checks/verify.sh`, `checks/mutants.sh`. Open the PR with a recording, its replay, build time, dependencies and binary size. **Stop for Ben.**
+- [x] **Step 2: Implement** `replay` and `play --record`. The window drops the game after a failure, so write the file inside the hook that failed.
+- [x] **Step 3:** On macOS, play `walk` in a window with keys sent through the system, close it, and replay the file: `same_end` is `true`.
+- [x] **Step 4:** Set `status = "implemented"` and update the documents. `bash checks/verify.sh`, `checks/mutants.sh`. Open the PR with a recording, its replay, build time, dependencies and binary size. **Stop for Ben.**
 
 ## Verification
 

@@ -121,6 +121,20 @@ const COMMANDS: &[CommandSpec] = &[
         description: "Pause a running session after the current tick finishes.",
     },
     CommandSpec {
+        name: "record",
+        scope: "session",
+        valid_states: &["paused", "failed"],
+        effect: "write_fs",
+        description: "Write the control calls the game received since tick 0 as one recording file.",
+    },
+    CommandSpec {
+        name: "replay",
+        scope: "session",
+        valid_states: PAUSED_ONLY,
+        effect: "advance_ticks",
+        description: "Play a recording headlessly: send each call in its tick, run to the end and compare it.",
+    },
+    CommandSpec {
         name: "resume",
         scope: "session",
         valid_states: PAUSED_ONLY,
@@ -283,6 +297,34 @@ pub fn command_input_schema_for_mode(name: &str, live: bool) -> Value {
                     "minItems": 1,
                     "items": { "type": "integer", "minimum": 1 },
                     "description": "Rising tick numbers. A live session plays at most 10000 ticks in one call."
+                },
+                "out": { "type": "string", "minLength": 1 }
+            }
+        }),
+        "record" => json!({
+            "type": "object",
+            "required": ["out"],
+            "additionalProperties": false,
+            "properties": {
+                "out": { "type": "string", "minLength": 1 }
+            }
+        }),
+        "replay" => json!({
+            "type": "object",
+            "required": ["file"],
+            "additionalProperties": false,
+            "properties": {
+                "file": { "type": "string", "minLength": 1 },
+                "until": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Stop at this tick; the rest of the calls wait."
+                },
+                "frames": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "type": "integer", "minimum": 1 },
+                    "description": "Rising tick numbers to draw into `out`."
                 },
                 "out": { "type": "string", "minLength": 1 }
             }

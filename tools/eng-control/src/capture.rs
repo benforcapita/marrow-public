@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use eng_brick::LinkedRuntime;
+use crate::recording::Recorded;
 use serde_json::{Value, json};
 
 use crate::dispatch::{expect_object, reject_unknown_keys, required_str};
@@ -104,7 +104,7 @@ fn check_frames(frames: &[u64], tick: u64, limit: Option<u64>) -> Result<(), Eng
 /// Plays to each frame, draws it and writes `frame-NNNNNN.png` into `out`. The
 /// files written before a failure stay.
 pub fn capture(
-    runtime: &mut LinkedRuntime,
+    runtime: &mut Recorded,
     take: &mut TakePicture,
     frames: &[u64],
     out: &Path,
@@ -113,7 +113,7 @@ pub fn capture(
 }
 
 pub(crate) fn capture_within(
-    runtime: &mut LinkedRuntime,
+    runtime: &mut Recorded,
     take: &mut TakePicture,
     frames: &[u64],
     out: &Path,
@@ -123,21 +123,21 @@ pub(crate) fn capture_within(
     if out.to_str().is_none_or(str::is_empty) {
         return Err(no_folder());
     }
-    check_frames(frames, runtime.tick().0, limit)?;
+    check_frames(frames, runtime.runtime().tick().0, limit)?;
     fs::create_dir_all(out).map_err(|error| cannot_write(frames[0], out, &error))?;
     let mut shots = Vec::with_capacity(frames.len());
     for &frame in frames {
-        let ahead = frame - runtime.tick().0;
-        let picture = runtime
-            .run(eng_core::FrameCount(ahead))
-            .map_err(EngineError::from)
-            .and_then(|_| shoot(runtime, take))
+        let ahead = frame - runtime.runtime().tick().0;
+        let picture = (0..ahead)
+            .try_for_each(|_| runtime.step())
+            .and_then(|()| shoot(runtime, take))
             .map_err(|mut error| {
                 error.message = format!("Capturing frame {frame} failed. {}", error.message);
                 error
             })?;
         let path = out.join(format!("frame-{frame:06}.png"));
-        write(&path, &png::encode(&picture)).map_err(|error| cannot_write(frame, &path, &error))?;
+        write_atomic(&path, &png::encode(&picture))
+            .map_err(|error| cannot_write(frame, &path, &error))?;
         shots.push(json!({
             "frame": frame,
             "path": path.display().to_string(),
@@ -149,7 +149,10 @@ pub(crate) fn capture_within(
 }
 
 /// Drawing a tick again changes nothing, so a lost device gets a second try.
-fn shoot(runtime: &mut LinkedRuntime, take: &mut TakePicture) -> Result<Picture, EngineError> {
+pub(crate) fn shoot(
+    runtime: &mut Recorded,
+    take: &mut TakePicture,
+) -> Result<Picture, EngineError> {
     runtime.draw()?;
     let picture = match take() {
         Err(error) if error.code == "platform.device_lost" => {
@@ -178,8 +181,8 @@ fn shoot(runtime: &mut LinkedRuntime, take: &mut TakePicture) -> Result<Picture,
 }
 
 /// A reader never sees half a file: it is moved into place when it is whole.
-fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let part = path.with_extension(format!("png.{}.part", std::process::id()));
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let part = path.with_extension(format!("{}.part", std::process::id()));
     fs::write(&part, bytes)
         .and_then(|()| fs::rename(&part, path))
         .inspect_err(|_| {
@@ -187,7 +190,7 @@ fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         })
 }
 
-fn cannot_write(frame: u64, path: &Path, error: &std::io::Error) -> EngineError {
+pub(crate) fn cannot_write(frame: u64, path: &Path, error: &std::io::Error) -> EngineError {
     EngineError::io(
         "io.failed",
         format!("The picture of frame {frame} could not be written: {error}"),

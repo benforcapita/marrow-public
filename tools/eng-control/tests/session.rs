@@ -3,6 +3,7 @@ use std::thread;
 use std::time::Duration;
 
 use eng_brick::{FieldType, GameManifest, LinkedRuntime, NativeBrick, link, publish};
+use eng_control::recording::Recorded;
 use eng_control::{Request, SessionHandle, codec};
 use eng_core::{Entity, InspectValue, SystemError, Tick, Writer};
 use serde_json::json;
@@ -138,7 +139,7 @@ params = { target = "entity", label = "string" }
 
 #[test]
 fn live_session_ctl_inspect_draw_and_strict_validation() -> Result<(), Box<dyn std::error::Error>> {
-    let session = SessionHandle::start(build_fixture_runtime(None, false)?);
+    let session = SessionHandle::start(Recorded::new(build_fixture_runtime(None, false)?));
 
     let status = session.dispatch(&Request::new("status", json!({})))?;
     assert_eq!(status["state"], "paused");
@@ -235,7 +236,7 @@ fn live_session_ctl_inspect_draw_and_strict_validation() -> Result<(), Box<dyn s
     );
 
     // Prove draw actually executes the brick's draw system (not a no-op).
-    let draw_probe = SessionHandle::start(build_fixture_runtime(None, true)?);
+    let draw_probe = SessionHandle::start(Recorded::new(build_fixture_runtime(None, true)?));
     let draw_err = draw_probe.dispatch(&Request::new("draw", json!({}))).err();
     assert_eq!(
         draw_err.as_ref().map(|e| e.code.as_str()),
@@ -344,7 +345,7 @@ fn live_session_ctl_inspect_draw_and_strict_validation() -> Result<(), Box<dyn s
 #[test]
 fn pause_happens_only_between_complete_ticks_and_failed_runtime_transitions_state()
 -> Result<(), Box<dyn std::error::Error>> {
-    let session = SessionHandle::start(build_fixture_runtime(None, false)?);
+    let session = SessionHandle::start(Recorded::new(build_fixture_runtime(None, false)?));
     session.dispatch(&Request::new("resume", json!({})))?;
     let mut ticked = false;
     for _ in 0..2000 {
@@ -369,7 +370,7 @@ fn pause_happens_only_between_complete_ticks_and_failed_runtime_transitions_stat
     session.shutdown()?;
 
     // Failing tick during resume transitions session to Failed and preserves the error in status.
-    let failing = SessionHandle::start(build_fixture_runtime(Some(2), false)?);
+    let failing = SessionHandle::start(Recorded::new(build_fixture_runtime(Some(2), false)?));
     failing.dispatch(&Request::new("resume", json!({})))?;
     let mut failed_status = None;
     for _ in 0..2000 {
@@ -424,6 +425,22 @@ fn session_schema_includes_commands_and_field_types_and_step_rejects_null_frames
         run_spec["input_schema"]["properties"]["frames"]["maximum"],
         eng_control::session::MAX_STEP_FRAMES
     );
+    // `record` and `replay` tell an agent their arguments.
+    let record_spec = commands
+        .iter()
+        .find(|c| c["name"] == "record")
+        .ok_or("session schema missing record command")?;
+    assert_eq!(record_spec["input_schema"]["required"], json!(["out"]));
+    assert!(record_spec["input_schema"]["properties"]["out"].is_object());
+    let replay_spec = commands
+        .iter()
+        .find(|c| c["name"] == "replay")
+        .ok_or("session schema missing replay command")?;
+    assert_eq!(replay_spec["input_schema"]["required"], json!(["file"]));
+    let properties = &replay_spec["input_schema"]["properties"];
+    assert_eq!(properties["until"]["minimum"], json!(0));
+    assert!(properties["frames"].is_object());
+    assert!(properties["out"].is_object());
     assert_eq!(schema["controls"], json!([]));
 
     // Finding 02: explicit `frames: null` is rejected with -32602 and leaves tick at 0.
@@ -448,7 +465,7 @@ fn live_graph_works_in_paused_and_failed_states_and_rejects_out()
     let _ = std::fs::remove_dir_all(&empty_dir);
     std::fs::create_dir_all(&empty_dir)?;
 
-    let session = SessionHandle::start(build_fixture_runtime(Some(1), false)?);
+    let session = SessionHandle::start(Recorded::new(build_fixture_runtime(Some(1), false)?));
 
     // Paused state: live graph returns runtime_only binding, entity:* nodes, and session.controls.
     let paused_graph = session.dispatch(&Request::new(
@@ -493,5 +510,200 @@ fn live_graph_works_in_paused_and_failed_states_and_rejects_out()
 
     session.shutdown()?;
     let _ = std::fs::remove_dir_all(&empty_dir);
+    Ok(())
+}
+
+#[test]
+fn a_session_records_after_a_failed_tick_and_returns_the_path_and_tick()
+-> Result<(), Box<dyn std::error::Error>> {
+    let out = std::env::temp_dir().join("marrow_session_record_failed.jsonl");
+    let session = SessionHandle::start(Recorded::new(build_fixture_runtime(Some(2), false)?));
+    session.dispatch(&Request::new("resume", json!({})))?;
+    let mut failed = false;
+    for _ in 0..2000 {
+        let st = session.dispatch(&Request::new("status", json!({})))?;
+        if st["state"] == "failed" {
+            failed = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(failed, "session never reached failed state");
+    let result = session.dispatch(&Request::new(
+        "record",
+        json!({ "out": out.display().to_string() }),
+    ))?;
+    assert_eq!(result["path"], json!(out.display().to_string()));
+    let text = std::fs::read_to_string(&out)?;
+    let last: serde_json::Value = serde_json::from_str(text.lines().last().ok_or("empty file")?)?;
+    assert_eq!(last["failed"], json!("runtime.system_failed"));
+    assert_eq!(result["ticks"], last["end"]);
+    session.shutdown()?;
+    Ok(())
+}
+
+#[test]
+fn a_paused_session_records_and_a_running_one_cannot() -> Result<(), Box<dyn std::error::Error>> {
+    let out = std::env::temp_dir().join("marrow_session_record_paused.jsonl");
+    let session = SessionHandle::start(Recorded::new(build_fixture_runtime(None, false)?));
+    session.dispatch(&Request::new("step", json!({ "frames": 3 })))?;
+    let result = session.dispatch(&Request::new(
+        "record",
+        json!({ "out": out.display().to_string() }),
+    ))?;
+    assert_eq!(result["ticks"], json!(3));
+    let text = std::fs::read_to_string(&out)?;
+    let last: serde_json::Value = serde_json::from_str(text.lines().last().ok_or("empty file")?)?;
+    assert!(
+        last.get("state").is_some(),
+        "a healthy run ends with a state"
+    );
+    assert!(last.get("failed").is_none());
+    session.dispatch(&Request::new("resume", json!({})))?;
+    let refused = session
+        .dispatch(&Request::new(
+            "record",
+            json!({ "out": out.display().to_string() }),
+        ))
+        .err();
+    assert_eq!(
+        refused.as_ref().map(|e| e.code.as_str()),
+        Some("session.invalid_state")
+    );
+    session.dispatch(&Request::new("pause", json!({})))?;
+    let missing = session.dispatch(&Request::new("record", json!({}))).err();
+    assert_eq!(
+        missing.as_ref().map(|e| e.code.as_str()),
+        Some("record.invalid_args")
+    );
+    session.shutdown()?;
+    Ok(())
+}
+
+#[test]
+fn a_replay_longer_than_ten_thousand_ticks_finishes() -> Result<(), Box<dyn std::error::Error>> {
+    let file = std::env::temp_dir().join("marrow_session_replay_long.jsonl");
+    std::fs::write(&file, "{\"recording\":1}\n{\"end\":10001}\n")?;
+    let session = SessionHandle::start(Recorded::new(build_fixture_runtime(None, false)?));
+    let result = session.dispatch(&Request::new(
+        "replay",
+        json!({ "file": file.display().to_string() }),
+    ))?;
+    assert_eq!(result["tick"], json!(10001));
+    assert_eq!(result["same_end"], serde_json::Value::Null);
+    let st = session.dispatch(&Request::new("status", json!({})))?;
+    assert_eq!(st["tick"], json!(10001));
+    session.shutdown()?;
+    Ok(())
+}
+
+#[test]
+fn a_pause_stops_a_long_replay_and_the_session_keeps_the_reached_tick()
+-> Result<(), Box<dyn std::error::Error>> {
+    let file = std::env::temp_dir().join("marrow_session_replay_pause.jsonl");
+    std::fs::write(&file, "{\"recording\":1}\n{\"end\":10000000}\n")?;
+    let session = SessionHandle::start(Recorded::new(build_fixture_runtime(None, false)?));
+    let mut paused = None;
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            thread::sleep(Duration::from_millis(50));
+            session.dispatch(&Request::new("pause", json!({})))
+        });
+        let result = session.dispatch(&Request::new(
+            "replay",
+            json!({ "file": file.display().to_string() }),
+        ));
+        paused = Some(result);
+    });
+    let result = paused.ok_or("no replay result")??;
+    let reached = result["tick"].as_u64().ok_or("missing tick")?;
+    assert!(
+        reached < 10_000_000,
+        "the replay was not stopped: {reached}"
+    );
+    assert_eq!(result["same_end"], serde_json::Value::Null);
+    let st = session.dispatch(&Request::new("status", json!({})))?;
+    assert_eq!(st["state"], json!("paused"));
+    assert_eq!(st["tick"], json!(reached));
+    session.shutdown()?;
+    Ok(())
+}
+
+#[test]
+fn replay_needs_a_paused_fresh_game_and_until_leaves_the_rest_waiting()
+-> Result<(), Box<dyn std::error::Error>> {
+    let file = std::env::temp_dir().join("marrow_session_replay_until.jsonl");
+    std::fs::write(
+        &file,
+        concat!(
+            "{\"recording\":1}\n",
+            "{\"from\":2,\"to\":2,\"calls\":[{\"control\":\"mover/push\",\"params\":{\"delta\":5}}]}\n",
+            "{\"end\":6}\n"
+        ),
+    )?;
+    let session = SessionHandle::start(Recorded::new(build_fixture_runtime(None, false)?));
+    let result = session.dispatch(&Request::new(
+        "replay",
+        json!({ "file": file.display().to_string(), "until": 4 }),
+    ))?;
+    assert_eq!(result["tick"], json!(4));
+    assert_eq!(result["same_end"], serde_json::Value::Null);
+    // The replayed call landed: x moved by 5 in tick 2.
+    let snap = session.dispatch(&Request::new("inspect", json!({ "kind": "box" })))?;
+    assert_eq!(snap["entities"][0]["values"]["x"], json!(5));
+    // `step` continues the replay: no calls remain after tick 2, but ticks advance.
+    let stepped = session.dispatch(&Request::new("step", json!({ "frames": 2 })))?;
+    assert_eq!(stepped["tick"], json!(6));
+    // A started game refuses a replay.
+    let second = session
+        .dispatch(&Request::new(
+            "replay",
+            json!({ "file": file.display().to_string() }),
+        ))
+        .err();
+    assert_eq!(
+        second.as_ref().map(|e| e.code.as_str()),
+        Some("replay.already_started")
+    );
+    session.shutdown()?;
+    Ok(())
+}
+
+/// A recorded failure that comes back in its replay poisons the runtime, and
+/// `status` must name it like every other failure does.
+#[test]
+fn a_recurred_failure_is_named_in_status() -> Result<(), Box<dyn std::error::Error>> {
+    let file = std::env::temp_dir().join(format!(
+        "marrow_session_replay_recur-{}.jsonl",
+        std::process::id()
+    ));
+    // Play the failing game to its failure and record it.
+    let original = SessionHandle::start(Recorded::new(build_fixture_runtime(Some(2), false)?));
+    original.dispatch(&Request::new("step", json!({ "frames": 1 })))?;
+    original
+        .dispatch(&Request::new("step", json!({ "frames": 1 })))
+        .err()
+        .ok_or("tick 2 did not fail")?;
+    original.dispatch(&Request::new(
+        "record",
+        json!({ "out": file.display().to_string() }),
+    ))?;
+    original.shutdown()?;
+    // A fresh game with the same fault replays it: the failure comes back.
+    let again = SessionHandle::start(Recorded::new(build_fixture_runtime(Some(2), false)?));
+    let result = again.dispatch(&Request::new(
+        "replay",
+        json!({ "file": file.display().to_string() }),
+    ))?;
+    assert_eq!(result["same_end"], json!(true));
+    assert_eq!(result["failed"], json!("runtime.system_failed"));
+    let status = again.dispatch(&Request::new("status", json!({})))?;
+    assert_eq!(status["failed"], json!(true));
+    assert_eq!(
+        status["error"]["code"], "runtime.system_failed",
+        "status must name the failure: {status}"
+    );
+    again.shutdown()?;
+    let _ = std::fs::remove_file(&file);
     Ok(())
 }

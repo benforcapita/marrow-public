@@ -12,20 +12,21 @@ use std::rc::Rc;
 use eng_assets::{
     AssetError, Content, FIRST_CHARACTER, Font, Image, LAST_CHARACTER, Library, Map, Sprite,
 };
-use eng_brick::{
-    ControlArgs, ControlError, ControlValue, GameManifest, LinkedGame, LinkedRuntime, link,
-};
+use eng_brick::{GameManifest, LinkedGame, link};
 use eng_control::capture::{self, TakePicture};
+use eng_control::recording::Recorded;
+use eng_control::replay::{self, Order};
 use eng_control::{EngineError, ErrorClass};
-use eng_core::{Entity, FrameCount, InspectValue, Me, SystemError, Tick, event};
+use eng_core::{Entity, InspectValue, Me, SystemError, Tick, event};
 use eng_gpu::{AdapterOverride, GpuAccess, GpuError, Mode, Picture, Session};
 use eng_platform::error::PlatformError;
 use eng_platform::input::DeviceInput;
 use eng_platform::windowed::adapter_override_from_env;
 use render_retro::{self as renderer, DrawMap, DrawSprite, DrawText, Focus, View2d};
 
-use crate::gpu::{runtime_error_to_platform, windowed_proof_enabled};
+use crate::gpu::windowed_proof_enabled;
 use crate::{deep, walk};
+use testing_faulty as faulty;
 
 type Outcome = Result<(), SystemError>;
 type Verdict = Result<(), String>;
@@ -450,19 +451,37 @@ fn game(name: &str, code: &str) -> Result<&'static Game, EngineError> {
 }
 
 /// Links a game as a host would: both handles go to the renderer.
-fn start(game: &Game, access: &GpuAccess) -> Result<LinkedRuntime, EngineError> {
+fn start(game: &Game, access: &GpuAccess) -> Result<Recorded, EngineError> {
+    start_with(game, access, None)
+}
+
+fn start_with(
+    game: &Game,
+    access: &GpuAccess,
+    fail_on_tick: Option<u64>,
+) -> Result<Recorded, EngineError> {
     let content = (game.content)()
         .map_err(|error| EngineError::project(error.code, error.message, error.hint))?;
-    let manifest = GameManifest::parse("game.toml", game.manifest)?;
-    let bricks = [renderer::brick(access, &content)?, input::brick()?];
+    let manifest_text = match fail_on_tick {
+        Some(_) => format!("{}[bricks.faulty]\nversion = \"1.0.0\"\n", game.manifest),
+        None => game.manifest.to_string(),
+    };
+    let manifest = GameManifest::parse("game.toml", &manifest_text)?;
+    let mut bricks = vec![renderer::brick(access, &content)?, input::brick()?];
+    if let Some(tick) = fail_on_tick {
+        bricks.push(
+            faulty::brick_at(tick)
+                .map_err(|error| EngineError::project(error.code, error.message, error.hint))?,
+        );
+    }
     let mut linked = link(&manifest, &bricks)?;
     (game.define)(&mut linked);
-    Ok(linked.initialize()?)
+    Ok(Recorded::new(linked.initialize()?))
 }
 
 /// Sends the input of one tick through the controls, for the tick that opens next.
-pub fn press(runtime: &mut LinkedRuntime, inputs: &[DeviceInput]) -> Result<(), ControlError> {
-    let next = Tick(runtime.tick().0 + 1);
+pub fn press(runtime: &mut Recorded, inputs: &[DeviceInput]) -> Result<(), EngineError> {
+    let next = Tick(runtime.runtime().tick().0 + 1);
     for input in inputs {
         let (control, params) = match *input {
             DeviceInput::Pointer {
@@ -472,12 +491,7 @@ pub fn press(runtime: &mut LinkedRuntime, inputs: &[DeviceInput]) -> Result<(), 
                 height,
             } => (
                 "cap:input/pointer",
-                ControlArgs::from([
-                    ("x".into(), ControlValue::F32(x)),
-                    ("y".into(), ControlValue::F32(y)),
-                    ("width".into(), ControlValue::U64(width.into())),
-                    ("height".into(), ControlValue::U64(height.into())),
-                ]),
+                serde_json::json!({ "x": x, "y": y, "width": width, "height": height }),
             ),
             DeviceInput::Key {
                 key,
@@ -485,14 +499,10 @@ pub fn press(runtime: &mut LinkedRuntime, inputs: &[DeviceInput]) -> Result<(), 
                 changed,
             } => (
                 "cap:input/key",
-                ControlArgs::from([
-                    ("key".into(), ControlValue::String(key.into())),
-                    ("pressed".into(), ControlValue::Bool(pressed)),
-                    ("changed".into(), ControlValue::Bool(changed)),
-                ]),
+                serde_json::json!({ "key": key, "pressed": pressed, "changed": changed }),
             ),
         };
-        runtime.enqueue(control, next, &params)?;
+        runtime.call(control, next, &params)?;
     }
     Ok(())
 }
@@ -504,15 +514,23 @@ struct Shown {
     windows: BTreeMap<(u32, u32), u64>,
     /// Why the game could not start, with its own code.
     refused: Option<EngineError>,
+    /// What `--record` wrote, or why it could not be written.
+    recording: Option<serde_json::Value>,
+    record_error: Option<EngineError>,
 }
 
 /// `testing-suite play`: a game in a window until somebody closes it. With
 /// `resize`, the window takes that size after half a second and closes after one.
+/// With `record`, the keys and clicks are written to the file when the window
+/// closes or the game fails. With `fail_at`, the proof's failing brick is
+/// linked in and stops the game at that tick.
 /// Returns the last tick and every size that was shown, by width, as JSON.
 pub fn play(
     name: &str,
     adapter: AdapterOverride,
     resize: Option<(u32, u32)>,
+    record: Option<std::path::PathBuf>,
+    fail_at: Option<u64>,
 ) -> Result<String, EngineError> {
     use eng_platform::windowed::{PilotCommand, WindowedHooks, run_windowed_with_adapter};
     let game = game(name, "play.invalid_args")?;
@@ -521,7 +539,7 @@ pub fn play(
         let shown = Rc::clone(&shown);
         move |access: &GpuAccess| {
             shown.borrow_mut().access = Some(*access);
-            start(game, access).map_err(|error| {
+            start_with(game, access, fail_at).map_err(|error| {
                 let failed =
                     PlatformError::new("platform.run_failed", &*error.message, &*error.hint);
                 shown.borrow_mut().refused = Some(error);
@@ -531,22 +549,37 @@ pub fn play(
     };
     // A game without the input brick has no use for keys.
     let takes_keys = game.manifest.contains("[bricks.input]");
-    let turn = move |runtime: &mut LinkedRuntime, inputs: &[DeviceInput]| {
-        if takes_keys {
-            press(runtime, inputs).map_err(to_platform)?;
+    let turn = {
+        let shown = Rc::clone(&shown);
+        let record = record.clone();
+        move |runtime: &mut Recorded, inputs: &[DeviceInput]| {
+            let outcome = (|| {
+                if takes_keys {
+                    press(runtime, inputs).map_err(game_failed)?;
+                }
+                runtime.step().map_err(game_failed)
+            })();
+            // The window drops the game after a failure, so the recording is
+            // written here, inside the hook that failed.
+            if outcome.is_err()
+                && let Some(path) = record.as_ref()
+                && let Err(error) = runtime.record(path)
+            {
+                shown.borrow_mut().record_error = Some(error);
+            }
+            outcome
         }
-        runtime.step().map(drop).map_err(runtime_error_to_platform)
     };
     let draw = {
         let shown = Rc::clone(&shown);
-        move |runtime: &mut LinkedRuntime| {
+        move |runtime: &mut Recorded| {
             let mut shown = shown.borrow_mut();
             let presented = |access: Option<GpuAccess>| access.map_or(0, |a| a.presented_frames());
             let before = presented(shown.access);
-            runtime.draw().map_err(runtime_error_to_platform)?;
+            runtime.draw().map_err(game_failed)?;
             let size = shown.access.and_then(|access| access.target_size());
             if let Some(size) = size.filter(|_| presented(shown.access) > before) {
-                let tick = runtime.tick().0;
+                let tick = runtime.runtime().tick().0;
                 shown.windows.insert(size, tick);
             }
             Ok(())
@@ -554,13 +587,24 @@ pub fn play(
     };
     let close = {
         let shown = Rc::clone(&shown);
-        move |runtime: &LinkedRuntime| {
+        move |runtime: &Recorded| {
+            if let Some(path) = record.as_ref() {
+                match runtime.record(path) {
+                    Ok(written) => shown.borrow_mut().recording = Some(written),
+                    Err(error) => shown.borrow_mut().record_error = Some(error),
+                }
+            }
             let windows = shown.borrow().windows.clone();
             let windows = windows.iter().map(|((width, height), until)| {
                 serde_json::json!({ "width": width, "height": height, "until_tick": until })
             });
             let windows: Vec<_> = windows.collect();
-            serde_json::json!({ "tick": runtime.tick().0, "windows": windows }).to_string()
+            let mut report =
+                serde_json::json!({ "tick": runtime.runtime().tick().0, "windows": windows });
+            if let Some(written) = shown.borrow().recording.clone() {
+                report["recording"] = written;
+            }
+            report.to_string()
         }
     };
     let mut stage = 0;
@@ -577,10 +621,14 @@ pub fn play(
     let hooks = WindowedHooks::new(compose, turn, draw, close, pilot);
     let title = format!("Marrow: {name}");
     let run = run_windowed_with_adapter(&title, width, height, adapter, hooks);
-    run.map_err(|error| {
+    let report = run.map_err(|error| {
         let refused = shown.borrow_mut().refused.take();
         refused.unwrap_or_else(|| from_platform(error))
-    })
+    })?;
+    if let Some(error) = shown.borrow_mut().record_error.take() {
+        return Err(error);
+    }
+    Ok(report)
 }
 
 /// Plays every game in a real window at two sizes. It proves that frames reach the
@@ -634,16 +682,141 @@ pub fn a_game_plays_in_a_window() -> Verdict {
     Ok(())
 }
 
+/// `play --record` writes the recording when the window closes, and when the
+/// game fails inside it; either recording replays. Spawns the real binary, so
+/// it runs only inside the suite itself.
+pub fn a_played_game_records_when_the_window_closes_or_the_game_fails() -> Verdict {
+    if !windowed_proof_enabled() {
+        return Ok(());
+    }
+    let suite = std::env::current_exe().map_err(text)?;
+    if suite.file_stem().and_then(|name| name.to_str()) != Some("testing-suite") {
+        return Err(format!("run the suite itself, not {}", suite.display()));
+    }
+    if matches!(adapter_override_from_env(), Ok(AdapterOverride::None)) {
+        return Ok(());
+    }
+    let stamp = std::process::id();
+    let dir = std::env::temp_dir();
+
+    // The window closes: the recording is written, ending in a state.
+    let closed = dir.join(format!("marrow-windowed-closed-{stamp}.jsonl"));
+    let run = std::process::Command::new(&suite)
+        .args([
+            "play",
+            "--game",
+            "walk",
+            "--resize",
+            "500x300",
+            "--record",
+            &closed.display().to_string(),
+        ])
+        .output()
+        .map_err(text)?;
+    if !run.status.success() {
+        return Err(format!(
+            "play --record did not close cleanly: {}",
+            String::from_utf8_lossy(&run.stderr)
+        ));
+    }
+    let report: serde_json::Value = serde_json::from_slice(&run.stdout).map_err(text)?;
+    if report["recording"]["path"] != closed.display().to_string() {
+        return Err(format!("the report does not name the recording: {report}"));
+    }
+    let recorded = std::fs::read_to_string(&closed).map_err(text)?;
+    let first = recorded.lines().next().ok_or("empty recording")?;
+    if !first.contains("\"recording\":1") || !first.contains("\"start\"") {
+        return Err(format!("the first line is not a recording header: {first}"));
+    }
+    let last = recorded.lines().last().ok_or("empty recording")?;
+    let end: serde_json::Value = serde_json::from_str(last).map_err(text)?;
+    if end.get("state").is_none() || end.get("failed").is_some() {
+        return Err(format!(
+            "a clean close ends in a state, not a failure: {last}"
+        ));
+    }
+
+    // The game fails inside the window: the recording is still written,
+    // ending in the failure.
+    let failed = dir.join(format!("marrow-windowed-failed-{stamp}.jsonl"));
+    let run = std::process::Command::new(&suite)
+        .args([
+            "play",
+            "--game",
+            "walk",
+            "--record",
+            &failed.display().to_string(),
+            "--fail-at",
+            "20",
+        ])
+        .output()
+        .map_err(text)?;
+    if run.status.success() {
+        return Err("play --fail-at closed cleanly".into());
+    }
+    let error: serde_json::Value = serde_json::from_slice(&run.stderr).map_err(text)?;
+    if error["code"] != "platform.run_failed" {
+        return Err(format!("the failure is not the game's: {error}"));
+    }
+    let recorded = std::fs::read_to_string(&failed).map_err(text)?;
+    let last = recorded.lines().last().ok_or("empty recording")?;
+    if last != "{\"end\":20,\"failed\":\"runtime.system_failed\"}" {
+        return Err(format!("the failure is not recorded: {last}"));
+    }
+
+    // The clean recording replays the same.
+    let run = std::process::Command::new(&suite)
+        .args([
+            "replay",
+            "--game",
+            "walk",
+            "--file",
+            &closed.display().to_string(),
+        ])
+        .output()
+        .map_err(text)?;
+    if !run.status.success() {
+        return Err(format!(
+            "the windowed recording did not replay: {}",
+            String::from_utf8_lossy(&run.stderr)
+        ));
+    }
+    let result: serde_json::Value = serde_json::from_slice(&run.stdout).map_err(text)?;
+    if result["same_end"] != true {
+        return Err(format!(
+            "the windowed recording ended differently: {result}"
+        ));
+    }
+    Ok(())
+}
+
 /// The window behind a capture. Its size does not matter.
 const BEHIND: Mode = Mode::Offscreen {
     width: 1,
     height: 1,
 };
 
-pub fn open(name: &str, adapter: AdapterOverride) -> Result<(LinkedRuntime, Session), EngineError> {
+pub fn open(name: &str, adapter: AdapterOverride) -> Result<(Recorded, Session), EngineError> {
+    open_with(name, adapter, None)
+}
+
+/// `open`, with the proof's failing brick linked in.
+pub fn open_faulty(
+    name: &str,
+    adapter: AdapterOverride,
+    fail_on_tick: u64,
+) -> Result<(Recorded, Session), EngineError> {
+    open_with(name, adapter, Some(fail_on_tick))
+}
+
+fn open_with(
+    name: &str,
+    adapter: AdapterOverride,
+    fail_on_tick: Option<u64>,
+) -> Result<(Recorded, Session), EngineError> {
     let game = game(name, "capture.invalid_args")?;
     let session = Session::create(&BEHIND, adapter).map_err(to_engine)?;
-    let runtime = start(game, &session.access())?;
+    let runtime = start_with(game, &session.access(), fail_on_tick)?;
     Ok((runtime, session))
 }
 
@@ -651,9 +824,9 @@ pub fn from_platform(error: PlatformError) -> EngineError {
     EngineError::new(ErrorClass::Runtime, error.code, error.message, error.hint)
 }
 
-/// A refused input means that the host and the brick disagree.
-pub(crate) fn to_platform(error: ControlError) -> PlatformError {
-    PlatformError::new(error.code, error.message, error.hint)
+/// A game that stops inside the window loop ends the loop with its own story.
+pub(crate) fn game_failed(error: EngineError) -> PlatformError {
+    PlatformError::new("platform.run_failed", error.message, error.hint)
 }
 
 pub fn to_engine(error: GpuError) -> EngineError {
@@ -685,6 +858,34 @@ pub fn capture_game(
 ) -> Result<serde_json::Value, EngineError> {
     let (mut runtime, session) = open(name, adapter)?;
     capture::capture(&mut runtime, &mut camera(session), frames, out)
+}
+
+/// `testing-suite replay`: a recording played again, without a window. The
+/// arguments are checked before a session is opened, so a wrong call fails
+/// the same way on a host without a GPU.
+pub fn replay_game(
+    name: &str,
+    adapter: AdapterOverride,
+    file: &str,
+    until: Option<u64>,
+    frames: &[u64],
+    out: Option<&str>,
+) -> Result<serde_json::Value, EngineError> {
+    let mut body = serde_json::json!({ "file": file });
+    if let Some(until) = until {
+        body["until"] = serde_json::json!(until);
+    }
+    if !frames.is_empty() {
+        body["frames"] = serde_json::json!(frames);
+    }
+    if let Some(out) = out {
+        body["out"] = serde_json::json!(out);
+    }
+    let order = Order::parse(&body)?;
+    game(name, "replay.invalid_args")?;
+    let (mut runtime, session) = open(name, adapter)?;
+    let mut take = camera(session);
+    replay::replay(&mut runtime, Some(&mut take), &order, || false)
 }
 
 fn pixel(picture: &Picture, x: usize, y: usize) -> u32 {
@@ -752,12 +953,14 @@ fn expect(tick: u64, picture: &Picture) -> Verdict {
 const TICKS: [u64; 5] = [1, 59, 63, 119, 123];
 
 /// Plays a game and returns the picture of each tick in `TICKS`.
-fn pictures(name: &str, lose_device: bool) -> Result<(Vec<Picture>, LinkedRuntime), String> {
+fn pictures(name: &str, lose_device: bool) -> Result<(Vec<Picture>, Recorded), String> {
     let (mut runtime, session) = open(name, AdapterOverride::Auto).map_err(text)?;
     let mut pictures = Vec::new();
     for tick in TICKS {
-        let ahead = tick - runtime.tick().0;
-        runtime.run(FrameCount(ahead)).map_err(text)?;
+        let ahead = tick - runtime.runtime().tick().0;
+        for _ in 0..ahead {
+            runtime.step().map_err(text)?;
+        }
         if lose_device && tick == TICKS[2] {
             session.destroy_device().map_err(text)?;
         }
@@ -791,10 +994,12 @@ fn drawing_changes_nothing(name: &str) -> Verdict {
     let dormant = Session::create(&Mode::Dormant, AdapterOverride::None).map_err(text)?;
     let game = game(name, "capture.invalid_args").map_err(text)?;
     let mut never = start(game, &dormant.access()).map_err(text)?;
-    never.run(FrameCount(TICKS[4])).map_err(text)?;
-    let expected = never.inspect().map_err(text)?;
+    for _ in 0..TICKS[4] {
+        never.step().map_err(text)?;
+    }
+    let expected = never.runtime().inspect().map_err(text)?;
     for (what, runtime) in [("drawing", drawn), ("a lost device", lost)] {
-        if runtime.inspect().map_err(text)? != expected {
+        if runtime.runtime().inspect().map_err(text)? != expected {
             return Err(format!("{what} changed the entities"));
         }
     }

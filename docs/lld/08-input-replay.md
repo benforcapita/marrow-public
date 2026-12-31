@@ -1,6 +1,6 @@
 # LLD 08: Input and record/replay
 
-**Approved by Ben on 2026-12-30 ([D082](../wiki/decisions.md#d082)), with [plan 08](../plans/08-input-replay.md). PRs 1 and 2 are built.** Needs [02](02-brick-system.md), [03](03-control-api.md),
+**Approved by Ben on 2026-12-30 ([D082](../wiki/decisions.md#d082)), with [plan 08](../plans/08-input-replay.md). PRs 1, 2 and 3 are built.** Needs [02](02-brick-system.md), [03](03-control-api.md),
 [06](06-platform.md) and [07](07-render-retro.md). Follows
 [D080](../wiki/decisions.md#d080) and [D081](../wiki/decisions.md#d081).
 
@@ -208,7 +208,8 @@ record { "out": "bug.jsonl" }
 - One JSON object per line. Ticks in a row with the same calls share a line, and ticks without calls have none. A held key costs one line, a moving mouse about 120 bytes per tick.
 - `calls` keep the order in which they reached the game.
 - `start` and `state` are SHA-256 fingerprints of every living entity: its ID, its kind and the values that `inspect` shows. A kind that shows no values adds only its ID and kind.
-- When the game failed, the last line holds the tick and the code instead, such as `{"end":412,"failed":"runtime.entity_failed"}`. That tick is part of the recording.
+- When the game failed, the last line holds the tick and the code instead, such as `{"end":412,"failed":"runtime.entity_failed"}`. That tick is part of the recording. A failure in `draw` belongs to the tick that was drawn, not the next one.
+- A recording written before the first tick holds `{"end":0}` and no other lines, and a replay plays zero ticks.
 - It records keys and not actions, so a replay also tests the bindings and the brick.
 - Version 1 means 60 ticks per second.
 - **There is no seed,** because no brick draws random numbers yet. A seed is an entity's value ([D055](../wiki/decisions.md#d055)): the start state holds it, or a control sets it and is recorded.
@@ -247,7 +248,8 @@ Until step 15 the testing suite runs both with its own games, as D068 accepts fo
 `capture`: `cargo run -p testing-suite -- replay --game walk --file bug.jsonl`, with
 `--until`, `--frames` and `--out`, and `-- play --game walk --record bug.jsonl`, which
 writes the file when the window closes or the game fails. Stock `eng replay` returns
-`replay.no_game`.
+`replay.no_game`. For the proof that a failure is recorded, `--fail-at N` adds a brick
+that fails the run at tick N.
 
 ## What is added
 

@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 
-use eng_brick::{ControlDescriptor, LinkedRuntime};
+use eng_brick::ControlDescriptor;
 use eng_core::Tick;
 use serde_json::{Value, json};
 
@@ -15,6 +15,8 @@ use crate::dispatch::{
 };
 use crate::error::EngineError;
 use crate::graph::{self, LiveSnapshot};
+use crate::recording::Recorded;
+use crate::replay;
 use crate::schema::{self, ControlInfo, field_type_name};
 
 /// Lifecycle state of a live control session.
@@ -42,7 +44,7 @@ struct SessionMsg {
     reply: Sender<Result<Value, EngineError>>,
 }
 
-/// Thread-safe handle to a live [`LinkedRuntime`] worker thread.
+/// Thread-safe handle to a live [`Recorded`] worker thread.
 ///
 /// The worker advances one complete tick at a time and polls commands strictly
 /// between ticks, so `pause`, `ctl`, `inspect`, and `shutdown` can never
@@ -54,19 +56,19 @@ pub struct SessionHandle {
 
 impl SessionHandle {
     /// Starts a live session in the `Paused` state at tick `0`.
-    pub fn start(runtime: LinkedRuntime) -> Self {
-        Self::spawn(runtime, None)
+    pub fn start(recorded: Recorded) -> Self {
+        Self::spawn(recorded, None)
     }
 
     /// Starts a live session that can `capture`: `take` returns the picture of
     /// the latest draw.
-    pub fn start_with_pictures(runtime: LinkedRuntime, take: TakePicture) -> Self {
-        Self::spawn(runtime, Some(take))
+    pub fn start_with_pictures(recorded: Recorded, take: TakePicture) -> Self {
+        Self::spawn(recorded, Some(take))
     }
 
-    fn spawn(runtime: LinkedRuntime, take: Option<TakePicture>) -> Self {
+    fn spawn(recorded: Recorded, take: Option<TakePicture>) -> Self {
         let (tx, rx) = mpsc::channel();
-        thread::spawn(move || run_worker(runtime, take, rx));
+        thread::spawn(move || run_worker(recorded, take, rx));
         Self { tx }
     }
 
@@ -75,7 +77,7 @@ impl SessionHandle {
         let game = eng_brick::GameManifest::parse("game.toml", "[bricks]\n")?;
         let linked = eng_brick::link(&game, &[])?;
         let runtime = linked.initialize()?;
-        Ok(Self::start(runtime))
+        Ok(Self::start(Recorded::new(runtime)))
     }
 
     /// Dispatches a canonical [`Request`] against the live session.
@@ -133,8 +135,8 @@ fn descriptors_to_info(descriptors: &[ControlDescriptor]) -> Vec<ControlInfo> {
 /// cannot monopolize a single-stream transport indefinitely.
 pub const MAX_STEP_FRAMES: u64 = 10_000;
 
-fn run_worker(mut runtime: LinkedRuntime, mut take: Option<TakePicture>, rx: Receiver<SessionMsg>) {
-    let mut state = if runtime.is_failed() {
+fn run_worker(mut recorded: Recorded, mut take: Option<TakePicture>, rx: Receiver<SessionMsg>) {
+    let mut state = if recorded.runtime().is_failed() {
         SessionState::Failed
     } else {
         SessionState::Paused
@@ -153,7 +155,7 @@ fn run_worker(mut runtime: LinkedRuntime, mut take: Option<TakePicture>, rx: Rec
                     match next {
                         Ok(msg) => {
                             let (response, stop) = handle_message(
-                                &mut runtime,
+                                &mut recorded,
                                 &mut take,
                                 &mut state,
                                 &mut last_error,
@@ -174,14 +176,14 @@ fn run_worker(mut runtime: LinkedRuntime, mut take: Option<TakePicture>, rx: Rec
                     }
                 }
                 if state == SessionState::Running {
-                    match runtime.step() {
+                    match recorded.step() {
                         Ok(_) => {
                             // Yield between ticks so concurrent control messages
                             // are observed promptly without ever splitting a tick.
                             thread::yield_now();
                         }
                         Err(err) => {
-                            last_error = Some(EngineError::from(err));
+                            last_error = Some(err);
                             state = SessionState::Failed;
                         }
                     }
@@ -196,7 +198,7 @@ fn run_worker(mut runtime: LinkedRuntime, mut take: Option<TakePicture>, rx: Rec
                     },
                 };
                 let (response, stop) = handle_message(
-                    &mut runtime,
+                    &mut recorded,
                     &mut take,
                     &mut state,
                     &mut last_error,
@@ -214,7 +216,7 @@ fn run_worker(mut runtime: LinkedRuntime, mut take: Option<TakePicture>, rx: Rec
 }
 
 fn handle_message(
-    runtime: &mut LinkedRuntime,
+    runtime: &mut Recorded,
     take: &mut Option<TakePicture>,
     state: &mut SessionState,
     last_error: &mut Option<EngineError>,
@@ -250,6 +252,19 @@ fn handle_message(
             handle_capture(runtime, take, state, last_error, &request.params),
             false,
         ),
+        "record" => (handle_record(runtime, *state, &request.params), false),
+        "replay" => (
+            handle_replay(
+                runtime,
+                take,
+                state,
+                last_error,
+                &request.params,
+                rx,
+                deferred,
+            ),
+            false,
+        ),
         "pause" => (handle_pause(runtime, state, &request.params), false),
         "resume" => (handle_resume(runtime, state, &request.params), false),
         "draw" => (
@@ -278,19 +293,19 @@ fn handle_message(
     }
 }
 
-fn handle_schema(runtime: &LinkedRuntime, params: &Value) -> Result<Value, EngineError> {
+fn handle_schema(runtime: &Recorded, params: &Value) -> Result<Value, EngineError> {
     let hint =
         "Pass { \"target\"?: \"commands\" | \"project\" | \"session\", \"path\"?: \"...\" }.";
     let obj = expect_object(params, "schema.invalid_target", hint)?;
     reject_unknown_keys(obj, &["target", "path"], "schema.invalid_target", hint)?;
     let target = optional_str(obj, "target", "schema.invalid_target", hint)?.unwrap_or("commands");
     let path = optional_str(obj, "path", "schema.invalid_target", hint)?.map(PathBuf::from);
-    let live = descriptors_to_info(&runtime.controls().describe());
+    let live = descriptors_to_info(&runtime.runtime().controls().describe());
     schema::describe(target, path.as_deref(), Some(&live))
 }
 
 fn handle_graph(
-    runtime: &LinkedRuntime,
+    runtime: &Recorded,
     state: SessionState,
     params: &Value,
 ) -> Result<Value, EngineError> {
@@ -302,11 +317,12 @@ fn handle_graph(
     );
     let test_results =
         optional_non_null_str(obj, "test_results", "graph.invalid_args", hint)?.map(PathBuf::from);
+    let live = runtime.runtime();
     let snapshot = LiveSnapshot {
         state: state.as_str().to_owned(),
-        tick: runtime.tick().0,
-        controls: runtime.controls().describe(),
-        entity_kinds: runtime.entity_kinds(),
+        tick: live.tick().0,
+        controls: live.controls().describe(),
+        entity_kinds: live.entity_kinds(),
     };
     let model = graph::build_graph(&root, test_results.as_deref(), Some(&snapshot))?;
     serde_json::to_value(model).map_err(|err| {
@@ -319,7 +335,7 @@ fn handle_graph(
 }
 
 fn handle_status(
-    runtime: &LinkedRuntime,
+    runtime: &Recorded,
     state: SessionState,
     last_error: Option<&EngineError>,
     params: &Value,
@@ -329,14 +345,15 @@ fn handle_status(
     reject_unknown_keys(obj, &[], "status.invalid_args", hint)?;
     let mut payload = serde_json::Map::new();
     payload.insert("state".into(), json!(state.as_str()));
-    payload.insert("tick".into(), json!(runtime.tick().0));
+    let live = runtime.runtime();
+    payload.insert("tick".into(), json!(live.tick().0));
     payload.insert(
         "pending_controls".into(),
-        json!(runtime.controls().pending_count()),
+        json!(live.controls().pending_count()),
     );
     payload.insert(
         "failed".into(),
-        json!(state == SessionState::Failed || runtime.is_failed()),
+        json!(state == SessionState::Failed || live.is_failed()),
     );
     if let Some(err) = last_error {
         payload.insert("error".into(), json!(err));
@@ -365,7 +382,7 @@ fn require_paused(state: SessionState, command: &str) -> Result<(), EngineError>
 }
 
 fn run_bounded_ticks(
-    runtime: &mut LinkedRuntime,
+    runtime: &mut Recorded,
     state: &mut SessionState,
     last_error: &mut Option<EngineError>,
     frames: u64,
@@ -386,20 +403,19 @@ fn run_bounded_ticks(
         match runtime.step() {
             Ok(_) => ran += 1,
             Err(err) => {
-                let engine_err = EngineError::from(err);
-                if runtime.is_failed() {
-                    *last_error = Some(engine_err.clone());
+                if runtime.runtime().is_failed() {
+                    *last_error = Some(err.clone());
                     *state = SessionState::Failed;
                 }
-                return Err(engine_err);
+                return Err(err);
             }
         }
     }
-    Ok((ran, runtime.tick().0))
+    Ok((ran, runtime.runtime().tick().0))
 }
 
 fn handle_step(
-    runtime: &mut LinkedRuntime,
+    runtime: &mut Recorded,
     state: &mut SessionState,
     last_error: &mut Option<EngineError>,
     params: &Value,
@@ -428,7 +444,7 @@ fn handle_step(
 }
 
 fn handle_run(
-    runtime: &mut LinkedRuntime,
+    runtime: &mut Recorded,
     state: &mut SessionState,
     last_error: &mut Option<EngineError>,
     params: &Value,
@@ -461,7 +477,7 @@ fn handle_run(
 
 /// Finishes once started: a `pause` or `shutdown` that arrives waits for it.
 fn handle_capture(
-    runtime: &mut LinkedRuntime,
+    runtime: &mut Recorded,
     take: &mut Option<TakePicture>,
     state: &mut SessionState,
     last_error: &mut Option<EngineError>,
@@ -473,7 +489,7 @@ fn handle_capture(
     let limit = Some(MAX_STEP_FRAMES);
     let shots = capture_within(runtime, take, &order.frames, &order.out, limit);
     if let Err(error) = &shots
-        && runtime.is_failed()
+        && runtime.runtime().is_failed()
     {
         *last_error = Some(error.clone());
         *state = SessionState::Failed;
@@ -481,8 +497,80 @@ fn handle_capture(
     shots
 }
 
+fn handle_record(
+    runtime: &Recorded,
+    state: SessionState,
+    params: &Value,
+) -> Result<Value, EngineError> {
+    match state {
+        SessionState::Paused | SessionState::Failed => {}
+        other => {
+            return Err(EngineError::session_state(
+                "session.invalid_state",
+                format!(
+                    "Cannot record: session is '{}', expected 'paused' or 'failed'.",
+                    other.as_str()
+                ),
+                "Pause the session first; a failed game can be recorded as it ended.",
+            ));
+        }
+    }
+    let hint = "Pass { \"out\": \"path\" } to write the recording.";
+    let obj = expect_object(params, "record.invalid_args", hint)?;
+    reject_unknown_keys(obj, &["out"], "record.invalid_args", hint)?;
+    let out = required_str(obj, "out", "record.invalid_args", hint)?;
+    runtime.record(Path::new(out))
+}
+
+fn handle_replay(
+    runtime: &mut Recorded,
+    take: &mut Option<TakePicture>,
+    state: &mut SessionState,
+    last_error: &mut Option<EngineError>,
+    params: &Value,
+    rx: &Receiver<SessionMsg>,
+    deferred: &mut VecDeque<SessionMsg>,
+) -> Result<Value, EngineError> {
+    require_paused(*state, "replay")?;
+    let order = replay::Order::parse(params)?;
+    let mut stop = || {
+        while let Ok(msg) = rx.try_recv() {
+            deferred.push_back(msg);
+        }
+        deferred
+            .iter()
+            .any(|msg| matches!(msg.request.command.as_str(), "pause" | "shutdown"))
+    };
+    let result = replay::replay(runtime, take.as_mut(), &order, &mut stop);
+    match &result {
+        Ok(value) => {
+            // The recorded failure came back: the runtime is poisoned even
+            // though the replay is a success. `status` names it like every
+            // other failure.
+            if let Some(code) = value.get("failed").and_then(Value::as_str)
+                && runtime.runtime().is_failed()
+            {
+                *state = SessionState::Failed;
+                *last_error = Some(EngineError::new(
+                    crate::ErrorClass::Runtime,
+                    code,
+                    "The recorded failure came back in its own tick.",
+                    "Fix the cause in the game and replay the recording again.",
+                ));
+            }
+        }
+        Err(error) => {
+            if runtime.runtime().is_failed() {
+                *last_error = Some(error.clone());
+                *state = SessionState::Failed;
+            }
+        }
+    }
+    result
+}
+
 fn handle_pause(
-    runtime: &LinkedRuntime,
+    runtime: &Recorded,
     state: &mut SessionState,
     params: &Value,
 ) -> Result<Value, EngineError> {
@@ -492,7 +580,7 @@ fn handle_pause(
     match *state {
         SessionState::Running | SessionState::Paused => {
             *state = SessionState::Paused;
-            Ok(json!({ "state": "paused", "tick": runtime.tick().0 }))
+            Ok(json!({ "state": "paused", "tick": runtime.runtime().tick().0 }))
         }
         SessionState::Failed => Err(EngineError::new(
             crate::ErrorClass::Runtime,
@@ -512,7 +600,7 @@ fn handle_pause(
 }
 
 fn handle_shutdown(
-    runtime: &LinkedRuntime,
+    runtime: &Recorded,
     state: &mut SessionState,
     params: &Value,
 ) -> (Result<Value, EngineError>, bool) {
@@ -524,7 +612,7 @@ fn handle_shutdown(
     if let Err(err) = reject_unknown_keys(obj, &[], "shutdown.invalid_args", hint) {
         return (Err(err), false);
     }
-    let tick = runtime.tick().0;
+    let tick = runtime.runtime().tick().0;
     *state = SessionState::Offline;
     (
         Ok(json!({ "stopped": true, "state": "offline", "tick": tick })),
@@ -533,7 +621,7 @@ fn handle_shutdown(
 }
 
 fn handle_resume(
-    runtime: &LinkedRuntime,
+    runtime: &Recorded,
     state: &mut SessionState,
     params: &Value,
 ) -> Result<Value, EngineError> {
@@ -542,11 +630,11 @@ fn handle_resume(
     reject_unknown_keys(obj, &[], "resume.invalid_args", hint)?;
     require_paused(*state, "resume")?;
     *state = SessionState::Running;
-    Ok(json!({ "state": "running", "tick": runtime.tick().0 }))
+    Ok(json!({ "state": "running", "tick": runtime.runtime().tick().0 }))
 }
 
 fn handle_draw(
-    runtime: &mut LinkedRuntime,
+    runtime: &mut Recorded,
     state: &mut SessionState,
     last_error: &mut Option<EngineError>,
     params: &Value,
@@ -556,24 +644,25 @@ fn handle_draw(
     reject_unknown_keys(obj, &[], "draw.invalid_args", hint)?;
     require_paused(*state, "draw")?;
     match runtime.draw() {
-        Ok(()) => Ok(json!({ "tick": runtime.tick().0 })),
+        Ok(()) => Ok(json!({ "tick": runtime.runtime().tick().0 })),
         Err(err) => {
-            let engine_err = EngineError::from(err);
-            if runtime.is_failed() {
-                *last_error = Some(engine_err.clone());
+            if runtime.runtime().is_failed() {
+                *last_error = Some(err.clone());
                 *state = SessionState::Failed;
             }
-            Err(engine_err)
+            Err(err)
         }
     }
 }
 
 fn handle_ctl(
-    runtime: &mut LinkedRuntime,
+    runtime: &mut Recorded,
     state: SessionState,
     params: &Value,
 ) -> Result<Value, EngineError> {
-    if state == SessionState::Failed || runtime.is_failed() {
+    // Every path that marks the session failed comes with a poisoned runtime,
+    // and `enqueue` itself refuses a poisoned runtime with the same code.
+    if state == SessionState::Failed {
         return Err(EngineError::new(
             crate::ErrorClass::Runtime,
             "runtime.failed",
@@ -597,20 +686,9 @@ fn handle_ctl(
         hint,
     )?;
     let address = required_str(obj, "address", "control.invalid_params", hint)?;
-    let descriptors = runtime.controls().describe();
-    let descriptor = descriptors
-        .iter()
-        .find(|d| d.address == address)
-        .ok_or_else(|| {
-            EngineError::usage(
-                "control.unknown",
-                format!("No linked control at {address:?}."),
-                "Use `schema` with target 'session' to discover valid control addresses.",
-            )
-        })?;
 
     let tick = match obj.get("tick") {
-        None | Some(Value::Null) => runtime.tick().0.checked_add(1).ok_or_else(|| {
+        None | Some(Value::Null) => runtime.runtime().tick().0.checked_add(1).ok_or_else(|| {
             EngineError::usage(
                 "control.invalid_params",
                 "Target tick would overflow u64.",
@@ -628,21 +706,18 @@ fn handle_ctl(
 
     let empty = Value::Object(serde_json::Map::new());
     let raw_params = obj.get("params").unwrap_or(&empty);
-    let args = codec::decode_args(&descriptor.params, raw_params, |bits| {
-        runtime.entity_from_bits(bits)
-    })?;
-    runtime.enqueue(address, Tick(tick), &args)?;
+    runtime.call(address, Tick(tick), raw_params)?;
 
     Ok(json!({
         "queued": true,
         "address": address,
         "tick": tick,
-        "pending_controls": runtime.controls().pending_count(),
+        "pending_controls": runtime.runtime().controls().pending_count(),
     }))
 }
 
 fn handle_inspect(
-    runtime: &LinkedRuntime,
+    runtime: &Recorded,
     state: SessionState,
     params: &Value,
 ) -> Result<Value, EngineError> {
@@ -661,7 +736,8 @@ fn handle_inspect(
             )
         })?),
     };
-    let snapshots = runtime.inspect()?;
-    let kinds = runtime.entity_kinds();
-    codec::encode_snapshots(runtime.tick(), &snapshots, &kinds, kind, entity)
+    let live = runtime.runtime();
+    let snapshots = live.inspect()?;
+    let kinds = live.entity_kinds();
+    codec::encode_snapshots(live.tick(), &snapshots, &kinds, kind, entity)
 }

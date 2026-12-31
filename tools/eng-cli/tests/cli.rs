@@ -631,3 +631,124 @@ fn capture_is_parsed_and_stock_eng_has_no_renderer() -> Result<(), Box<dyn std::
     assert!(!std::path::Path::new("shots").exists());
     Ok(())
 }
+
+#[test]
+fn record_and_replay_are_parsed_and_stock_eng_refuses_them()
+-> Result<(), Box<dyn std::error::Error>> {
+    let code = |args: &[&str]| -> Result<(Option<i32>, String), Box<dyn std::error::Error>> {
+        let output = eng(args)?;
+        assert!(output.stdout.is_empty(), "{args:?}");
+        let error: Value = serde_json::from_slice(&output.stderr)?;
+        Ok((
+            output.status.code(),
+            error["code"].as_str().unwrap_or_default().into(),
+        ))
+    };
+    // Valid flags parse; stock `eng` then refuses because it has no game.
+    let (status, name) = code(&["replay", "--file", "bug.jsonl"])?;
+    assert_eq!((status, name.as_str()), (Some(1), "replay.no_game"));
+    let (status, name) = code(&[
+        "replay",
+        "--file",
+        "bug.jsonl",
+        "--until",
+        "400",
+        "--frames",
+        "2,60",
+        "--out",
+        "shots",
+    ])?;
+    assert_eq!((status, name.as_str()), (Some(1), "replay.no_game"));
+    let (status, name) = code(&["record", "--out", "bug.jsonl"])?;
+    assert_eq!((status, name.as_str()), (Some(1), "session.not_running"));
+    for (args, expected) in [
+        (&["record"][..], "record.invalid_args"),
+        (&["record", "--out"], "record.invalid_args"),
+        (
+            &["record", "--out", "a", "--out", "b"],
+            "record.invalid_args",
+        ),
+        (
+            &["record", "--frames", "2", "--out", "a"],
+            "record.invalid_args",
+        ),
+        (
+            &[
+                "record",
+                "--out",
+                "a",
+                "--connect",
+                "a:1",
+                "--connect",
+                "b:1",
+            ],
+            "record.invalid_args",
+        ),
+        (&["replay"][..], "replay.invalid_args"),
+        (&["replay", "--until", "3"], "replay.invalid_args"),
+        (&["replay", "--file"], "replay.invalid_args"),
+        (
+            &["replay", "--file", "a", "--file", "b"],
+            "replay.invalid_args",
+        ),
+        (
+            &["replay", "--file", "a", "--until", "x"],
+            "replay.invalid_args",
+        ),
+        (
+            &["replay", "--file", "a", "--until", "3", "--until", "4"],
+            "replay.invalid_args",
+        ),
+        (
+            &["replay", "--file", "a", "--frames", "2,", "--out", "s"],
+            "capture.invalid_frames",
+        ),
+        (
+            &[
+                "replay", "--file", "a", "--frames", "2", "--frames", "3", "--out", "s",
+            ],
+            "replay.invalid_args",
+        ),
+        (
+            &[
+                "replay", "--file", "a", "--frames", "2", "--out", "s", "--out", "t",
+            ],
+            "replay.invalid_args",
+        ),
+        (
+            &[
+                "replay",
+                "--file",
+                "a",
+                "--connect",
+                "a:1",
+                "--connect",
+                "b:1",
+            ],
+            "replay.invalid_args",
+        ),
+        (
+            &["replay", "--file", "a", "--frames", "2"],
+            "replay.invalid_args",
+        ),
+        (
+            &["replay", "--file", "a", "--out", "s"],
+            "replay.invalid_args",
+        ),
+        (
+            &["replay", "--file", "a", "--frames", "3,2", "--out", "s"],
+            "replay.invalid_args",
+        ),
+    ] {
+        let (status, name) = code(args)?;
+        assert_eq!((status, name.as_str()), (Some(2), expected), "{args:?}");
+    }
+    for args in [
+        &["record", "--out", "a", "--connect", "127.0.0.1:1"][..],
+        &["replay", "--file", "a", "--connect", "127.0.0.1:1"][..],
+    ] {
+        let (_, name) = code(args)?;
+        assert_eq!(name, "io.failed", "it must ask the server: {args:?}");
+    }
+    Ok(())
+}

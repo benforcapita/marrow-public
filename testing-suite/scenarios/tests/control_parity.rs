@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
 
+use eng_control::recording::Recorded;
 use eng_control::{SessionHandle, jsonrpc, mcp};
 use serde_json::{Value, json};
 use testing_suite::linked_fight;
@@ -73,7 +74,7 @@ struct AdapterOutcome {
 }
 
 fn run_cli_scenario() -> Result<AdapterOutcome, String> {
-    let session = SessionHandle::start(linked_fight()?);
+    let session = SessionHandle::start(Recorded::new(linked_fight()?));
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let addr = listener
         .local_addr()
@@ -163,7 +164,7 @@ fn run_cli_scenario() -> Result<AdapterOutcome, String> {
 }
 
 fn run_jsonrpc_scenario() -> Result<AdapterOutcome, String> {
-    let session = SessionHandle::start(linked_fight()?);
+    let session = SessionHandle::start(Recorded::new(linked_fight()?));
     let schema = call_jsonrpc(&session, "schema", json!({ "target": "session" }))?;
     let discovered: Vec<String> = schema["result"]["controls"]
         .as_array()
@@ -230,7 +231,7 @@ fn run_jsonrpc_scenario() -> Result<AdapterOutcome, String> {
 }
 
 fn run_mcp_scenario() -> Result<AdapterOutcome, String> {
-    let session = SessionHandle::start(linked_fight()?);
+    let session = SessionHandle::start(Recorded::new(linked_fight()?));
     let mut requests = vec![json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": { "name": mcp::mcp_tool_name("schema"), "arguments": { "target": "session" } }

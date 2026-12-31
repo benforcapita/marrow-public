@@ -30,8 +30,9 @@ the deterministic [system graph](lld/04-system-graph.md) (`eng graph`, JSON/HTML
 text [scenes and prefabs](lld/05-scenes.md) (`eng-scene`, checked by `eng check`),
 [platform and GPU](lld/06-platform.md) (`eng-gpu`, `eng-platform`, offscreen and windowed proofs),
 2D and 3D pictures with [`render-retro`](lld/07-render-retro.md) (sprites, tilemaps, meshes, text, `capture` to PNG and windows),
-and keyboard and mouse as named actions with [`input`](lld/08-input-replay.md).
-**Next:** record and replay, the last part of [LLD 08](lld/08-input-replay.md).
+and keyboard and mouse as named actions with [`input`](lld/08-input-replay.md), recorded
+and replayed without a window.
+**Next:** step 09, the Narrow development interpreter, which is not started.
 See [where we left off](TASKS.md#where-we-left-off). The other commands in the design
 documents describe targets, not necessarily installed features.
 

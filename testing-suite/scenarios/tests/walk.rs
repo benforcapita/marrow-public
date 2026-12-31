@@ -1,6 +1,6 @@
 //! `walk`, played by keys and the mouse from the host's report to the pixels.
 
-use eng_brick::{ControlArgs, ControlValue, LinkedRuntime};
+use eng_control::recording::Recorded;
 use eng_core::{InspectValue, Tick};
 use eng_gpu::{AdapterOverride, Picture, Session};
 use eng_platform::input::{
@@ -12,7 +12,7 @@ type Failure = Box<dyn std::error::Error>;
 
 /// The game with a keyboard and a mouse, in a window of 960x540.
 struct Played {
-    game: LinkedRuntime,
+    game: Recorded,
     session: Session,
     devices: InputCapture,
 }
@@ -61,7 +61,11 @@ impl Played {
     }
 
     fn inspect(&self, kind: &str, name: &str) -> Result<Option<InspectValue>, Failure> {
-        let entities = self.game.inspect().map_err(|error| format!("{error:?}"))?;
+        let entities = self
+            .game
+            .runtime()
+            .inspect()
+            .map_err(|error| format!("{error:?}"))?;
         let entity = entities.iter().find(|entity| entity.kind == kind);
         Ok(entity.and_then(|entity| entity.values.get(name).cloned()))
     }
@@ -259,28 +263,17 @@ fn a_click_beside_the_picture_leaves_the_mark_where_it_is() -> Result<(), Failur
     Ok(())
 }
 
-fn pointer(x: f32, y: f32, width: u64, height: u64) -> ControlArgs {
-    ControlArgs::from([
-        ("x".into(), ControlValue::F32(x)),
-        ("y".into(), ControlValue::F32(y)),
-        ("width".into(), ControlValue::U64(width)),
-        ("height".into(), ControlValue::U64(height)),
-    ])
+fn pointer(x: f32, y: f32, width: u64, height: u64) -> serde_json::Value {
+    serde_json::json!({ "x": x, "y": y, "width": width, "height": height })
 }
 
 #[test]
 fn an_agent_moves_the_pointer_one_tick_before_it_acts() -> Result<(), Failure> {
     let mut played = Played::new()?;
-    let act = ControlArgs::from([
-        ("action".into(), ControlValue::String("mark".into())),
-        ("pressed".into(), ControlValue::Bool(true)),
-        ("changed".into(), ControlValue::Bool(true)),
-    ]);
+    let act = serde_json::json!({ "action": "mark", "pressed": true, "changed": true });
     let place = pointer(60.0, 60.0, 960, 540);
-    played.game.enqueue("cap:input/pointer", Tick(5), &place)?;
-    played
-        .game
-        .enqueue("cap:input/press-action", Tick(6), &act)?;
+    played.game.call("cap:input/pointer", Tick(5), &place)?;
+    played.game.call("cap:input/press-action", Tick(6), &act)?;
     played.ticks(6)?;
     assert_eq!(played.inspect("mark", "x")?, Some(InspectValue::I64(20)));
     Ok(())
@@ -296,9 +289,7 @@ fn no_window_and_no_place_is_too_large() -> Result<(), Failure> {
         (5, f32::MAX, 0),
     ] {
         let place = pointer(x, x, side, side);
-        played
-            .game
-            .enqueue("cap:input/pointer", Tick(tick), &place)?;
+        played.game.call("cap:input/pointer", Tick(tick), &place)?;
     }
     played.ticks(8)
 }

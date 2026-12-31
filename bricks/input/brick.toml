@@ -1,6 +1,6 @@
 name = "input"
 version = "0.1.0"
-status = "in-progress"
+status = "implemented"
 provides = ["input"]
 
 [capabilities.input]

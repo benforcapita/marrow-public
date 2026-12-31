@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 
 use crate::capture::{Order, no_renderer};
 use crate::error::EngineError;
-use crate::{graph, graph_render, project, schema};
+use crate::{graph, graph_render, project, replay, schema};
 
 /// Canonical command invocation shared across CLI, JSON-RPC, and MCP adapters.
 #[derive(Clone, Debug, PartialEq)]
@@ -267,7 +267,8 @@ pub fn dispatch_offline(request: &Request) -> Result<Value, EngineError> {
             }))
         }
         "capture" => Order::parse(&request.params).and_then(|_| Err(no_renderer())),
-        "ctl" | "inspect" | "pause" | "step" | "resume" | "draw" | "shutdown" => {
+        "replay" => replay::Order::parse(&request.params).and_then(|_| Err(replay::no_game())),
+        "ctl" | "inspect" | "pause" | "step" | "resume" | "draw" | "shutdown" | "record" => {
             Err(EngineError::session_state(
                 "session.not_running",
                 format!(
@@ -325,6 +326,9 @@ mod tests {
             "status",
             "shutdown",
             "serve",
+            "capture",
+            "record",
+            "replay",
         ] {
             assert!(names.contains(&required), "missing command {required}");
         }
@@ -346,7 +350,7 @@ mod tests {
         );
 
         for cmd in [
-            "ctl", "inspect", "pause", "step", "resume", "draw", "shutdown",
+            "ctl", "inspect", "pause", "step", "resume", "draw", "shutdown", "record",
         ] {
             let err = dispatch_offline(&Request::new(cmd, json!({}))).err();
             assert_eq!(
@@ -356,6 +360,20 @@ mod tests {
             );
             assert_eq!(err.as_ref().map(EngineError::cli_exit_code), Some(1));
         }
+
+        // Stock `eng` has no game to replay in. Bad arguments are reported first.
+        let no_game =
+            dispatch_offline(&Request::new("replay", json!({ "file": "bug.jsonl" }))).err();
+        assert_eq!(
+            no_game.as_ref().map(|e| e.code.as_str()),
+            Some("replay.no_game")
+        );
+        assert_eq!(no_game.as_ref().map(EngineError::cli_exit_code), Some(1));
+        let bad_replay = dispatch_offline(&Request::new("replay", json!({}))).err();
+        assert_eq!(
+            bad_replay.as_ref().map(|e| e.code.as_str()),
+            Some("replay.invalid_args")
+        );
 
         let unknown = dispatch_offline(&Request::new("bogus", json!({}))).err();
         assert_eq!(

@@ -38,6 +38,16 @@ pub fn brick() -> Result<NativeBrick, ManifestError> {
     brick_in("faulty/brick.toml", include_str!("../brick.toml"), false)
 }
 
+/// Fails in a tick phase at `tick` instead of `TICK`, for the record/replay
+/// proof, whose recording must be long enough to hold real input.
+pub fn brick_at(tick: u64) -> Result<NativeBrick, ManifestError> {
+    let make = move |brick: &mut eng_core::Brick| {
+        brick.simulate("fail", move |now: Tick| fail(now, tick));
+        Ok(())
+    };
+    NativeBrick::new("faulty/brick.toml", include_str!("../brick.toml"), make)
+}
+
 /// Fails the first time the tick is drawn.
 pub fn brick_drawing() -> Result<NativeBrick, ManifestError> {
     brick_in(

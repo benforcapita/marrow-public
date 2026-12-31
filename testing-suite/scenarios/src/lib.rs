@@ -2,6 +2,7 @@
 //! tests the kernel through how they interact. Every game starts from a game.toml
 //! through `link`, as a real game does.
 
+pub mod commands;
 pub mod deep;
 mod entities;
 pub mod gpu;
@@ -114,6 +115,11 @@ pub const ALL: &[Scenario] = &[
     Scenario {
         name: "a game plays in a window at two sizes",
         run: retro::a_game_plays_in_a_window,
+        skip_reason: windowed_skip_reason,
+    },
+    Scenario {
+        name: "a played game records when the window closes or the game fails",
+        run: retro::a_played_game_records_when_the_window_closes_or_the_game_fails,
         skip_reason: windowed_skip_reason,
     },
 ];

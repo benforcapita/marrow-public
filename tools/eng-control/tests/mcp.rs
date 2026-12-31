@@ -1,7 +1,7 @@
 use std::io::Cursor;
 
 use eng_control::{SessionHandle, mcp};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[test]
 fn mcp_initialize_lists_tools_dispatches_calls_and_maps_errors()
@@ -43,6 +43,8 @@ fn mcp_initialize_lists_tools_dispatches_calls_and_maps_errors()
         .ok_or("missing tools")?;
     assert!(tools.iter().any(|t| t["name"] == "eng_ctl"));
     assert!(tools.iter().any(|t| t["name"] == "eng_graph"));
+    assert!(tools.iter().any(|t| t["name"] == "eng_record"));
+    assert!(tools.iter().any(|t| t["name"] == "eng_replay"));
     assert!(tools.iter().any(|t| t["name"] == "eng_inspect"));
     assert!(tools.iter().any(|t| t["name"] == "eng_schema"));
     let eng_graph = tools
@@ -63,6 +65,18 @@ fn mcp_initialize_lists_tools_dispatches_calls_and_maps_errors()
         eng_run["inputSchema"]["properties"]["frames"]["maximum"],
         eng_control::session::MAX_STEP_FRAMES
     );
+    // eng_record and eng_replay tell an agent their arguments.
+    let eng_record = tools
+        .iter()
+        .find(|t| t["name"] == "eng_record")
+        .ok_or("missing eng_record tool")?;
+    assert_eq!(eng_record["inputSchema"]["required"], json!(["out"]));
+    let eng_replay = tools
+        .iter()
+        .find(|t| t["name"] == "eng_replay")
+        .ok_or("missing eng_replay tool")?;
+    assert_eq!(eng_replay["inputSchema"]["required"], json!(["file"]));
+    assert!(eng_replay["inputSchema"]["properties"]["until"].is_object());
 
     assert_eq!(lines[4]["result"]["isError"], false);
     assert_eq!(lines[4]["result"]["structuredContent"]["state"], "paused");

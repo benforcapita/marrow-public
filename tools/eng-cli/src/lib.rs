@@ -411,6 +411,125 @@ fn parse_capture(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, 
     })
 }
 
+fn parse_record(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, EngineError> {
+    const CODE: &str = "record.invalid_args";
+    let mut out: Option<String> = None;
+    let mut connect: Option<String> = None;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--out") if out.is_none() => out = Some(next_str(&mut args, CODE, "--out")?),
+            Some("--connect") if connect.is_none() => {
+                connect = Some(next_str(&mut args, CODE, "--connect")?);
+            }
+            _ => {
+                return Err(EngineError::usage(
+                    CODE,
+                    "Invalid arguments for `eng record`.",
+                    "Use `eng record --out <file> [--connect <host:port>]`.",
+                ));
+            }
+        }
+    }
+    let mut out = match out {
+        Some(out) => out,
+        None => {
+            return Err(EngineError::usage(
+                CODE,
+                "Missing --out for `eng record`.",
+                "Use `eng record --out <file> [--connect <host:port>]`.",
+            ));
+        }
+    };
+    // The server writes the file, and its folder may be another one.
+    if connect.is_some()
+        && let Ok(whole) = std::path::absolute(&out)
+        && let Some(whole) = whole.to_str()
+    {
+        out = whole.into();
+    }
+    let req = Request::new("record", json!({ "out": out }));
+    Ok(match connect {
+        Some(addr) => CliAction::Remote { addr, request: req },
+        None => CliAction::Command(req),
+    })
+}
+
+fn parse_replay(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, EngineError> {
+    const CODE: &str = "replay.invalid_args";
+    let mut file: Option<String> = None;
+    let mut until: Option<u64> = None;
+    let mut frames: Option<Vec<u64>> = None;
+    let mut out: Option<String> = None;
+    let mut connect: Option<String> = None;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--file") if file.is_none() => file = Some(next_str(&mut args, CODE, "--file")?),
+            Some("--until") if until.is_none() => {
+                let raw = next_str(&mut args, CODE, "--until")?;
+                until = Some(parse_u64_flag(&raw, CODE, "--until")?);
+            }
+            Some("--frames") if frames.is_none() => {
+                let raw = next_str(&mut args, CODE, "--frames")?;
+                let numbers = raw
+                    .split(',')
+                    .map(|number| parse_u64_flag(number, "capture.invalid_frames", "--frames"));
+                frames = Some(numbers.collect::<Result<_, _>>()?);
+            }
+            Some("--out") if out.is_none() => out = Some(next_str(&mut args, CODE, "--out")?),
+            Some("--connect") if connect.is_none() => {
+                connect = Some(next_str(&mut args, CODE, "--connect")?);
+            }
+            _ => {
+                return Err(EngineError::usage(
+                    CODE,
+                    "Invalid arguments for `eng replay`.",
+                    "Use `eng replay --file <file> [--until N] [--frames N,N,... --out <dir>] [--connect <host:port>]`.",
+                ));
+            }
+        }
+    }
+    let mut file = match file {
+        Some(file) => file,
+        None => {
+            return Err(EngineError::usage(
+                CODE,
+                "Missing --file for `eng replay`.",
+                "Use `eng replay --file <file> [--until N] [--frames N,N,... --out <dir>] [--connect <host:port>]`.",
+            ));
+        }
+    };
+    let mut body = json!({});
+    // The server reads and writes these files, and its folder may be another one.
+    if connect.is_some() {
+        if let Ok(whole) = std::path::absolute(&file)
+            && let Some(whole) = whole.to_str()
+        {
+            file = whole.into();
+        }
+        if let Some(out) = out.as_mut()
+            && let Ok(whole) = std::path::absolute(&out)
+            && let Some(whole) = whole.to_str()
+        {
+            *out = whole.into();
+        }
+    }
+    body["file"] = Value::String(file);
+    if let Some(until) = until {
+        body["until"] = json!(until);
+    }
+    if let Some(frames) = frames {
+        body["frames"] = json!(frames);
+    }
+    if let Some(out) = out {
+        body["out"] = Value::String(out);
+    }
+    let req = Request::new("replay", body);
+    Ok(match connect {
+        Some(addr) => CliAction::Remote { addr, request: req },
+        None => CliAction::Command(req),
+    })
+}
+
 fn parse_connect_only(
     command: &str,
     mut args: impl Iterator<Item = OsString>,
@@ -613,6 +732,8 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, EngineEr
         Some("inspect") => parse_inspect(args),
         Some("step") => parse_step(args),
         Some("capture") => parse_capture(args),
+        Some("record") => parse_record(args),
+        Some("replay") => parse_replay(args),
         Some(cmd @ ("status" | "pause" | "resume" | "draw" | "shutdown")) => {
             parse_connect_only(cmd, args)
         }

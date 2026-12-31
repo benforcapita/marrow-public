@@ -771,7 +771,18 @@ error, and so was a control whose event only `draw` reads. Both are refused now.
 second check found a test game with the same mistake. `walk` stopped on a window of an
 impossible size. D027 and D028 described drawing as it was before D080.
 
-**Next:** record and replay.
+**Built in PR 3:** tasks 6 to 9, record and replay. Each test was written before its
+code. A played `walk` of 120 ticks — walking, a jump, a changed binding and a click —
+replays without a window with equal entities on every tick and equal pictures, and the
+suite, JSON-RPC and MCP return the same JSON and write the same files, byte for byte.
+`walk` with a brick that fails on purpose is recorded as it fails, fails again in its
+replay, and ends differently without the brick. On macOS, keys that a tool sent through
+the system were recorded in a real window (1,689 ticks), the window closed cleanly, and
+the replay ended the same. A click in a real window is still not tried: the tool refuses
+to click there. The commands of the suite moved into its library so the tests exercise
+them in process; the windowed proof spawns the real binary.
+
+**Next:** step 09, the Narrow development interpreter.
 
 ## 23 The aba-b stack runs the builds
 

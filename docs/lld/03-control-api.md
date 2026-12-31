@@ -151,7 +151,7 @@ specified below).
 ## Command set
 
 All commands share canonical names (`new`, `brick.new`, `brick.list`,
-`check`, `graph`, `schema`, `run`, `capture`, `pause`, `step`, `resume`, `draw`, `inspect`,
+`check`, `graph`, `schema`, `run`, `capture`, `record`, `replay`, `pause`, `step`, `resume`, `draw`, `inspect`,
 `ctl`, `status`, `shutdown`, `serve`). In `eng-cli`, dotted names map to
 subcommands (`eng brick new`, `eng brick list`); in JSON-RPC and MCP, they
 use the canonical name directly.
@@ -172,6 +172,8 @@ use the canonical name directly.
 | `inspect` | Session | `Paused` | Read-only snapshot | `{ entity?: u64, kind?: string }` | `{ tick: u64, entities: [{ id, kind, values }] }` | `session.not_running`, `session.invalid_state`, `inspect.unknown_entity`, `inspect.unknown_kind`, `runtime.failed` |
 | `ctl` | Session | `Paused`, `Running` | Queues write event | `{ address: string, params: object, tick?: u64 }` | `{ queued: true, address, tick: u64 }` | `session.not_running`, `control.unknown`, `control.invalid_params`, `runtime.failed` |
 | `capture` | Session / One-shot | `Offline`, `Paused` | Mutates world, writes files | `{ frames: [u64], out: string }` | `{ frames: [{ frame, path, width, height }] }` ([LLD 07](07-render-retro.md#capture)) | `capture.invalid_args`, `capture.invalid_frames`, `capture.no_renderer`, `platform.no_picture`, `io.failed`, `runtime.*` |
+| `record` | Session | `Paused`, `Failed` | Writes file | `{ out: string }` | `{ path: string, ticks: u64 }` ([LLD 08](08-input-replay.md)) | `session.not_running`, `session.invalid_state`, `record.invalid_args`, `record.late_start`, `io.failed` |
+| `replay` | Session / One-shot | `Offline` (only through a host with a game), `Paused` | Mutates world, writes files | `{ file: string, until?: u64, frames?: [u64], out?: string }` | `{ tick: u64, same_end: bool\|null, frames: [...] }` ([LLD 08](08-input-replay.md)) | `replay.invalid_args`, `replay.invalid_file`, `replay.different_start`, `replay.already_started`, `replay.no_game`, `capture.invalid_frames`, `capture.no_renderer`, `io.failed`, `runtime.*` |
 | `status` | Session | Any | Read | `{}` | `{ state, tick: u64, pending_controls: u64, failed: bool }` | (none) |
 | `shutdown` | Session | `Paused`, `Running`, `Failed` | Stops session | `{}` | `{ stopped: true, tick: u64 }` | `session.not_running` |
 | `serve` | Transport | `Offline` (CLI entry) | Hosts session | `{ transport: "jsonrpc" \| "mcp", stdio?: bool, listen?: string }` | Transport stream until shutdown | `serve.invalid_args`, `io.failed` |
@@ -187,6 +189,8 @@ use the canonical name directly.
 | `eng run` | `--headless`, `--frames N` |
 | `eng step` | `--frames N`, `--connect <host:port>` |
 | `eng capture` | `--frames N,N,...`, `--out <dir>`, `--connect <host:port>` |
+| `eng record` | `--out <file>`, `--connect <host:port>` |
+| `eng replay` | `--file <file>`, `--until N`, `--frames N,N,...`, `--out <dir>`, `--connect <host:port>` |
 | `eng ctl <address>` | `--tick N`, `--params <json>`, `--connect <host:port>` |
 | `eng inspect` | `--kind <kind>`, `--entity <id>`, `--connect <host:port>` |
 | `eng pause`, `eng resume`, `eng draw`, `eng status`, `eng shutdown` | `--connect <host:port>` |

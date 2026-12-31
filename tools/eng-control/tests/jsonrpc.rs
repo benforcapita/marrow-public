@@ -4,6 +4,7 @@ use std::net::{TcpListener, TcpStream};
 use std::thread;
 
 use eng_brick::{GameManifest, NativeBrick, link, publish};
+use eng_control::recording::Recorded;
 use eng_control::{SessionHandle, jsonrpc};
 use eng_core::InspectValue;
 use serde_json::{Value, json};
@@ -43,7 +44,7 @@ params = { amount = "i64" }
                 Ok(())
             });
     });
-    Ok(SessionHandle::start(linked.initialize()?))
+    Ok(SessionHandle::start(Recorded::new(linked.initialize()?)))
 }
 
 #[test]

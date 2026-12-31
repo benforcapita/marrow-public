@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use std::sync::mpsc;
 
 use eng_brick::{GameManifest, LinkedGame, LinkedRuntime, NativeBrick, link};
+use eng_control::recording::Recorded;
 use eng_control::{
     SessionHandle, check_project, check_project_with_registry, jsonrpc, mcp,
     project_schema_with_registry,
@@ -590,7 +591,7 @@ fn a_live_world_with_a_non_finite_float_cannot_be_inspected_or_saved() -> Test {
     let error = saved.err().ok_or("saved a non-finite float")?;
     assert_eq!(error.code, "scene.type_mismatch");
 
-    let session = SessionHandle::start(runtime);
+    let session = SessionHandle::start(Recorded::new(runtime));
     let ask = |method: &str, params: Value| {
         let request = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
         Cursor::new(format!("{request}\n"))

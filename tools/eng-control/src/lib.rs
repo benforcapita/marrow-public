@@ -12,6 +12,8 @@ pub mod jsonrpc;
 pub mod mcp;
 pub mod png;
 pub mod project;
+pub mod recording;
+pub mod replay;
 pub mod schema;
 pub mod session;
 pub mod sha256;

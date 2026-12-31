@@ -226,7 +226,7 @@ The phases are suggestions. The default list and order are still [open](../READM
 
 | Brick | Suggested phase | Connects through | Status |
 | --- | --- | --- | --- |
-| [`input`](../lld/08-input-replay.md) | `prepare` | Reads the keys of the host and the bindings of an entity, and sends actions ([D081](decisions.md#d081)) | Works, with keyboard and mouse. Recording follows |
+| [`input`](../lld/08-input-replay.md) | `prepare` | Reads the keys of the host and the bindings of an entity, and sends actions ([D081](decisions.md#d081)) | Works, with keyboard and mouse. What it sends can be recorded and replayed without a window |
 | [`collision`](../lld/11a-collision.md) | `simulate` | Asks entities where they are, tells them what they touched | Planned |
 | [`tween`](../lld/11c-tween.md) | `simulate` | Sends the next value; the entity applies it | Planned |
 | [`render-retro`](../lld/07-render-retro.md) | `draw` | Draws what entities ask it to draw ([D069](decisions.md#d069)) | Works, in 2D, in 3D and in a window |
