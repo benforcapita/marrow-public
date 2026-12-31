@@ -292,7 +292,7 @@ class VisionReview(unittest.TestCase):
         for name in ("the-rule-everything-follows-1", "design-principles-2", "architecture-summary-1", "rules-for-brick-code-1", "D036", "D069"):
             self.assertIn(name, found)
         self.assertNotIn("D023", found)
-        self.assertNotIn("D046", found)
+        self.assertNotIn("D085", found)
         self.assertNotIn("](", "".join(found.values()))
 
     def test_calibration_needs_every_known_answer(self):

@@ -74,19 +74,20 @@ class ProcessSync(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result
 
-    def make_bundle(self):
+    def make_bundle(self, sha=SHA_A, marker="# demo stale\n"):
+        carried = {**CARRIED, "sha": sha}
         bundle = self.project / ".process"
         bundle.mkdir()
         shutil.copy(SYNC, bundle / "sync.sh")
         shutil.copy(PROCESS_MD, bundle / "PROCESS.md")
-        (bundle / "pins.json").write_text(json.dumps({"plugins": [CARRIED]}, indent=2) + "\n")
+        (bundle / "pins.json").write_text(json.dumps({"plugins": [carried]}, indent=2) + "\n")
         # A real copied bundle also carries vendored.json from its last sync.
-        (bundle / "vendored.json").write_text(json.dumps({"plugins": [CARRIED]}, indent=2) + "\n")
-        # A real copied bundle carries the plugin files too. Mark them stale so
-        # a sync that copies nothing cannot pass.
+        (bundle / "vendored.json").write_text(json.dumps({"plugins": [carried]}, indent=2) + "\n")
+        # A real copied bundle carries the plugin files too. The marker shows
+        # whether a sync replaced them.
         skill = bundle / "plugins" / "demo" / "skills" / "demo"
         skill.mkdir(parents=True)
-        (skill / "SKILL.md").write_text("# demo stale\n")
+        (skill / "SKILL.md").write_text(marker)
         return bundle / "sync.sh"
 
     def make_tracked(self):
@@ -381,11 +382,12 @@ class ProcessSync(unittest.TestCase):
         self.assertEqual(fetched.read_text(), "# fetched root\n")
         self.sync_ok(script, "--check")
 
-    def test_failed_partial_sync_fails_check_even_after_config_revert(self):
+    def test_failed_refresh_keeps_the_last_valid_bundle(self):
         # Sync succeeds with demo@SHA_A + other@SHA_A. Then bump both pins,
         # where only demo@SHA_B is cached and other@SHA_B fails to fetch.
-        # Reverting config back to SHA_A must still fail --check because
-        # vendored.json was removed before the first copy.
+        # Fetching happens before any copy, so nothing is replaced and the pin
+        # record still describes the bundle exactly: --check is stale while the
+        # bump stands, and reverting the config passes --check again.
         fill_cache(self.home, "github.com_example_other", SHA_A, "other", f"# other {SHA_A}\n")
         base_pins = [
             override(SHA_A),
@@ -403,11 +405,81 @@ class ProcessSync(unittest.TestCase):
         write_config(self.project, bumped_pins)
         failed = self.run_sync(script)
         self.assertNotEqual(failed.returncode, 0, "sync with missing remote unexpectedly succeeded")
-        self.assertEqual(demo_skill(self.project).read_text(), f"# demo {SHA_B}\n")
+        self.assertEqual(demo_skill(self.project).read_text(), f"# demo {SHA_A}\n",
+                         "a failed fetch still replaced files")
+        self.assertEqual(pins_in(self.project, "vendored.json"), {"demo": SHA_A, "other": SHA_A})
+        stale = self.run_sync(script, "--check")
+        self.assertEqual(stale.returncode, 1, "the unreached pins passed --check")
 
         write_config(self.project, base_pins)
-        check = self.run_sync(script, "--check")
-        self.assertEqual(check.returncode, 1, "--check passed after partial failed sync and config revert")
+        self.sync_ok(script, "--check")
+
+    def test_a_fetch_failure_before_any_copy_leaves_a_carried_bundle_valid(self):
+        # demo@SHA_A is cached, but the failing fetch of the other plugin runs
+        # in the acquisition phase: demo is never even re-copied, and reverting
+        # the config passes --check without any re-copy.
+        script = self.make_bundle(marker="# demo installed\n")
+        write_config(self.project, [
+            override(SHA_A),
+            {"source": "git", "url": str(self.tmp / "missing-remote"), "sha": SHA_B},
+        ])
+        failed = self.run_sync(script)
+        self.assertNotEqual(failed.returncode, 0, "sync with missing remote unexpectedly succeeded")
+        self.assertEqual(demo_skill(self.project).read_text(), "# demo installed\n",
+                         "a failed fetch still replaced files")
+        self.assertEqual(pins_in(self.project, "vendored.json"), {"demo": SHA_A})
+        self.assertEqual(self.run_sync(script, "--check").returncode, 1,
+                         "the unreached pin passed --check")
+        write_config(self.project, [])
+        self.sync_ok(script, "--check")
+
+    def test_an_already_installed_pin_is_reused_without_a_fetch(self):
+        # SHA_C is never cached and github.com/example/demo cannot be fetched
+        # offline: a sync that needed either would fail. The pin is already
+        # installed at exactly that commit, so the copy is left exactly as it is.
+        script = self.make_bundle(sha=SHA_C, marker="# demo uncached\n")
+        write_config(self.project, [])
+        self.sync_ok(script)
+        self.assertEqual(demo_skill(self.project).read_text(), "# demo uncached\n",
+                         "an installed pin was needlessly replaced")
+        self.assertEqual(pins_in(self.project, "vendored.json"), {"demo": SHA_C})
+        self.sync_ok(script, "--check")
+
+    def test_a_newline_named_stray_folder_removes_only_itself(self):
+        # A folder name may contain a newline. The removal queue must keep such
+        # a path exactly one operand: split at the newline, the leading piece
+        # ends at plugins/ itself and the trailing piece names the pinned
+        # plugin.
+        script = self.make_tracked()
+        write_config(self.project, [override(SHA_A)])
+        self.sync_ok(script)
+        stray = self.project / ".process/plugins" / "\ndemo"
+        (stray / "skills" / "x").mkdir(parents=True)
+        (stray / "skills" / "x" / "SKILL.md").write_text("# x\n")
+        self.assertEqual(self.run_sync(script, "--check").returncode, 1,
+                         "a stray folder passed --check")
+        self.sync_ok(script)
+        self.assertFalse(stray.exists(), "sync left the newline-named stray")
+        self.assertTrue((self.project / ".process/plugins/demo/skills").is_dir(),
+                        "removal of the stray hit the pinned plugin")
+        self.assertEqual(demo_skill(self.project).read_text(), f"# demo {SHA_A}\n")
+        self.sync_ok(script, "--check")
+
+    def test_a_corrupt_pin_record_does_not_block_resync(self):
+        # An interrupted write can leave partial JSON. The record is generated
+        # output, so sync treats it as nothing verified-installed and rebuilds
+        # it, while --check stays strict.
+        script = self.make_tracked()
+        write_config(self.project, [override(SHA_A)])
+        self.sync_ok(script)
+        record = self.project / ".process/vendored.json"
+        record.write_text('{"plugins": [')
+        self.assertEqual(self.run_sync(script, "--check").returncode, 1,
+                         "a corrupt pin record passed --check")
+        self.sync_ok(script)
+        self.assertEqual(pins_in(self.project, "vendored.json"), {"demo": SHA_A},
+                         "sync did not regenerate the pin record")
+        self.sync_ok(script, "--check")
 
     def test_duplicate_plugin_name_in_single_config_is_rejected(self):
         fill_cache(self.home, "github.com_example_one_tools_review", SHA_A, "review", "# one\n")
@@ -567,14 +639,18 @@ class ProcessSync(unittest.TestCase):
         )
         self.sync_ok(script, "--check")
 
-    def test_process_md_mirrors_the_stage_table_and_definition_of_done(self):
+    def test_process_md_mirrors_the_phase_table_and_definition_of_done(self):
         agents = (REPO / "AGENTS.md").read_text()
         process = PROCESS_MD.read_text()
-        rows = [line for line in agents.splitlines() if re.match(r"\| [1-6]\. ", line)]
-        self.assertEqual(len(rows), 6, "stage table not where the test expects it")
-        for row in rows:
-            for token in re.findall(r"`([^`]+)`", row.split("|")[2]):
-                self.assertIn(token, process, f"stage-table skill {token} missing from PROCESS.md")
+
+        def stages(text):
+            return [tuple(cell.strip() for cell in line.split("|")[1:3])
+                    for line in text.splitlines() if re.match(r"\| [1-6]\. ", line)]
+
+        rows = stages(agents)
+        self.assertEqual(len(rows), 6, "phase table not where the test expects it")
+        self.assertEqual(rows, stages(process),
+                         "the first two columns of the phase table differ between AGENTS.md and PROCESS.md")
         dod = agents.split("## Definition of done")[1].split("\n## ")[0]
         for line in dod.splitlines():
             if line.startswith("- "):

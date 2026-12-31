@@ -4,7 +4,7 @@
 
 ## Before editing
 
-Follow the [build stages](../../AGENTS.md#how-we-build): design, plan, build, review, finish ([D046](decisions.md#d046)).
+Follow the [build phases](../../AGENTS.md#how-we-build): brainstorming, blueprint, build, break, merge, learn ([D085](decisions.md#d085)).
 
 1. Read the project rules, [Rust guardrails](../rust-guardrails.md) and relevant [low-level design](../TASKS.md). Check the current branch and preserve unrelated changes.
 2. Search the log for earlier decisions. If a proposal conflicts with an accepted decision or an [open question](../README.md#decisions-for-ben), ask Ben before implementing it.

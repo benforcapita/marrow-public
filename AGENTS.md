@@ -105,27 +105,25 @@ We follow Lauren Tan's (@poteto) approach: trust comes from constraints, not fro
 
 ## How we build
 
-[Superpowers](https://github.com/obra/superpowers) runs the stages. [pstack](https://github.com/cursor/plugins/tree/main/pstack) sets the engineering standard inside them ([D046](docs/wiki/decisions.md#d046)). This file wins over both. Ignore the `AGENTS.md` inside the Superpowers plugin: it is for contributors to that repository.
+Ben's aba-b stack runs the work: `aba-b-mode` picks one of six phases and opens the skills that fit ([D085](docs/wiki/decisions.md#d085)). This file wins over the stack.
 
-| Stage | Use | Result |
+| Phase | Use | Result |
 | --- | --- | --- |
-| 1. Design | `using-git-worktrees`, `brainstorming`, pstack `architect` | The LLD in `docs/lld/`, with its [vision check](#vision-check) answered and `checks/vision review` passed. **Ben approves it.** |
-| 2. Plan | `writing-plans` | Small, testable tasks in `docs/plans/`. **Ben approves it.** |
-| 3. Build | `executing-plans`, `test-driven-development`, pstack principles | A failing test before each behavior change, and `bash checks/verify.sh` before each commit |
-| 4. Fix bugs | `systematic-debugging` | The root cause, and a guardrail if one was missing |
-| 5. Review | `requesting-code-review` with one fresh reviewer | Findings backed by evidence, fixed or answered |
-| 6. Finish | `verification-before-completion`, then `bash checks/verify.sh` | A PR with evidence. **Ben approves the merge.** |
+| 1. Brainstorming | `aba-b-mode` playbook 1, `keep-us-honest` | Direction only. The vision is this file and the HLD; there is no VISION.md, story map or roadmap. An idea that conflicts with the mission or principles stops |
+| 2. Blueprint | `aba-b-mode` playbook 2, `blueprint` | The LLD in `docs/lld/`, with its [vision check](#vision-check) answered and `checks/vision review` passed, then small, testable tasks in `docs/plans/`. **Ben approves both together.** |
+| 3. Build | `aba-b-mode` playbook 3, `test-driven-development`, `executing-plans` | A failing test before each behavior change, and `bash checks/verify.sh` before each commit |
+| 4. Break | `aba-b-mode` playbook 4, `break-it`, `blast-radius` | A fresh agent tries to break the work — for risky work, an impact check runs first. Every problem it reports is one it can show, and each one is fixed or answered before the merge |
+| 5. Merge | `aba-b-mode` playbook 5, `merge-page` | One page of evidence in the sections of this repository's PR template. **Ben approves the merge.** |
+| 6. Learn | `aba-b-mode` playbook 6 | The root cause, the same mistake hunted elsewhere, and a guardrail if one was missing. For a bug found before the merge, this happens in the same PR |
 
-- Start each task by reading pstack's `skills/poteto-mode/SKILL.md`. Use its principles, not its playbooks or PR format: the table and this repository's PR template replace them. Most pstack skills are hidden from the skill tool, so read their files in `.process/plugins/pstack/` when it is present and current, otherwise in the installed plugin.
 - A change small enough to show whole in one message needs no LLD or plan. Show it to Ben and get his yes.
 - Create the branch before writing the LLD. The LLD and plan merge with the step's first PR.
-- Do not use `docs/superpowers/`. Designs go in `docs/lld/` and plans in `docs/plans/NN-topic.md`, numbered like the LLD.
+- Designs go in `docs/lld/` and plans in `docs/plans/NN-topic.md`, numbered like the LLD.
 - No skill removes an approval above. If a choice made while building would change the approved LLD, the plan or an open decision, stop and ask Ben. Log other lasting choices in the [decision log](docs/wiki/decisions.md). Never offer or run a local merge into `main`; finish with a PR.
-- Write the failing test first, even where pstack's `tdd` would skip it.
-- Build in the main session. Use subagents only for the review, unless Ben asks for more. For a change that adds `unsafe` or alters the kernel's public API, suggest pstack's `interrogate`, which runs several.
-- Skip steps that need Cursor, such as per-role models, Bugbot and `/deslop`, and say so.
-- `.devin/config.json` pins both plugins for Devin. Upgrade them in their own PR. In another agent, use `.process/` or install the same versions; if you cannot, follow the table by hand and say so.
-- The whole process is portable ([D063](docs/wiki/decisions.md#d063)): `tools/process/` is tracked (the process document and the sync script), and `bash tools/process/sync.sh` generates `.process/` — gitignored copies of both plugins at the pinned SHAs plus the process files, carryable to other projects. Run it in each fresh checkout or worktree. Read skills from `.process/` instead of a plugin cache only when `bash tools/process/sync.sh --check` passes; otherwise re-sync first. `.process/PROCESS.md` mirrors this workflow and this file wins where they differ; a workflow change updates both in the same change.
+- Write the failing test first, even where a skill would skip it.
+- Build in the main session. Break uses a fresh agent; use other subagents only when Ben asks. For a change that adds `unsafe` or alters the kernel's public API, suggest `interrogate`, which runs several.
+- `.devin/config.json` pins the aba-b stack for Devin. Upgrade it in its own PR. In another agent, use `.process/` or install the same version; if you cannot, follow the table by hand and say so.
+- The whole process is portable ([D063](docs/wiki/decisions.md#d063)): `tools/process/` is tracked (the process document and the sync script), and `bash tools/process/sync.sh` generates `.process/` — a gitignored copy of the pinned stack plus the process files, carryable to other projects. Run it in each fresh checkout or worktree. Read skills from `.process/` instead of a plugin cache only when `bash tools/process/sync.sh --check` passes; otherwise re-sync first. `.process/PROCESS.md` mirrors this workflow and this file wins where they differ; a workflow change updates both in the same change.
 
 ## Definition of done
 

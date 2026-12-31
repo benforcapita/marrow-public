@@ -772,3 +772,17 @@ second check found a test game with the same mistake. `walk` stopped on a window
 impossible size. D027 and D028 described drawing as it was before D080.
 
 **Next:** record and replay.
+
+## 23 The aba-b stack runs the builds
+
+**31 December 2026 | branch `process/aba-b-stack` | main at 38a3a0b**
+
+**Question:** what governs a build now that Ben has his own stack of skills?
+
+| Ben asked or directed | Outcome |
+| --- | --- |
+| "lets turn off the agents md mandates and replace them with my own stack, i want us to use aba-b stack so we will use it" | Recorded as [D085](decisions.md#d085). [How we build](../../AGENTS.md#how-we-build) now maps the six aba-b phases onto the LLD, the plan, Break, the merge page and Learn; `.devin/config.json` pins the aba-b stack alone; the header of the one unfinished plan names the phases instead of a Superpowers skill. |
+| Chose "Pin aba-b-stack" for the Devin config and "Keep it" for the portability machinery | Both in the same change. The machinery of [D063](decisions.md#d063) now carries a first-party plugin into `.process/`. |
+| "fix them in the same pr" — the review findings on PR 70 | `docs/wiki/contributing.md` points at the phases, not the replaced stages. The Learn row puts the guardrail back with the fix; Break findings must be fixed or answered before the merge; the merge row names the PR template; the mirror test compares the phase table's first two columns row by row. The private pin's access requirement is written down, and `sync.sh` resolves every copy before mutating, reuses an installed pin without a fetch, and keeps the last valid bundle when a refresh fails. The re-review of that fix found two more defects in it — newline-carrying paths split in the cleanup queue, a corrupt pin record aborting the recovery sync — fixed with arrays and tolerant loading, each with a test. |
+
+**Next:** the record and replay work of step 08 continues, built through the phases.

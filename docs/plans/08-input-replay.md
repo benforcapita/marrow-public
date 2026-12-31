@@ -1,6 +1,6 @@
 # Input and Replay Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task in the main session, with one fresh reviewer at the end of each PR ([D046](../wiki/decisions.md#d046)). Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** Implement this plan task-by-task in the main session, following [How we build](../../AGENTS.md#how-we-build): aba-b phase 3 (Build), test first, with a fresh agent trying to break the work (phase 4) at the end of each PR. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Keys and the mouse move a game through a separate input brick, a picture shows the newest state, and everything sent to a game can be saved and played again exactly.
 

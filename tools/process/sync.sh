@@ -25,8 +25,10 @@
 # explanation. Agents must prefer .process/ over a harness plugin cache only
 # when this check passes; otherwise re-sync first.
 #
-# Requires git and python3; network only when the local Devin plugin cache
-# does not already hold a pin.
+# Requires git and python3; network only when the pinned commit is neither in
+# the local Devin plugin cache nor already installed under .process/plugins/.
+# All fetching happens before any copy or removal, so a refresh that fails
+# leaves the last valid bundle and its pin record intact.
 
 set -euo pipefail
 
@@ -77,7 +79,7 @@ fi
 # empty fields.)
 compute_pins() {
   python3 - "$1" "$CONFIG_FILE" "$PINS_FILE" "${2:--}" <<'PY'
-import json, re, sys
+import json, os, re, sys
 
 mode, config_path, pins_path, out_path = sys.argv[1:5]
 SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
@@ -102,7 +104,7 @@ def entries(path, kind):
             name = base.rstrip("/").split("/")[-1]
         if not name:
             sys.exit(f"empty plugin name derived from {url!r} (path {subdir!r}) in {path}")
-        if name in (".", "..") or "/" in name or "|" in name:
+        if name in (".", "..") or "/" in name or "|" in name or any(ord(c) < 32 for c in name):
             sys.exit(f"invalid plugin name {name!r} derived from {url!r} (path {subdir!r}) in {path}")
         if name in out:
             sys.exit(f"duplicate plugin name {name!r} in {path}")
@@ -130,10 +132,27 @@ for name in sorted(eff):
     print("|".join([e["name"], e["url"], e["path"], e["sha"]]))
 
 if out_path != "-":
-    with open(out_path, "w") as f:
+    # Write to a temporary file and rename, so an interrupted write never
+    # publishes partial JSON.
+    part = out_path + ".part"
+    with open(part, "w") as f:
         json.dump({"plugins": [eff[n] for n in sorted(eff)]}, f, indent=2)
         f.write("\n")
+    os.replace(part, out_path)
 PY
+}
+
+# in_pins NAME, with pin lines on stdin: exact-string membership. grep -xF
+# cannot do this: a newline in NAME would act as a pattern separator and match
+# the wrong plugin.
+in_pins() {
+  local n _rest
+  while IFS='|' read -r n _rest; do
+    if [ "$n" = "$1" ]; then
+      return 0
+    fi
+  done
+  return 1
 }
 
 if [ "${1:-}" = "--check" ]; then
@@ -147,7 +166,6 @@ if [ "${1:-}" = "--check" ]; then
   current=$(compute_pins "$PIN_MODE")
   vendored=$(compute_pins "file:$VENDORED_FILE")
   [ "$current" = "$vendored" ] || fail ".process/ is stale: the effective pins changed"
-  names=$(printf '%s\n' "$current" | cut -d'|' -f1)
   if [ -n "$current" ]; then
     while IFS='|' read -r name _rest; do
       [ -d "$PLUGINS_DIR/$name/skills" ] || fail ".process/plugins/$name has no skills"
@@ -155,7 +173,7 @@ if [ "${1:-}" = "--check" ]; then
   fi
   while IFS= read -r -d '' d; do
     base=$(basename "$d")
-    printf '%s\n' "$names" | grep -qxF -- "$base" || fail ".process/plugins/$base is not in the effective pins"
+    printf '%s\n' "$current" | in_pins "$base" || fail ".process/plugins/$base is not in the effective pins"
   done < <(find "$PLUGINS_DIR" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) -print0)
   if [ "$BUNDLED" = "0" ]; then
     recorded_pins=$(compute_pins "file:$PINS_FILE")
@@ -250,44 +268,102 @@ trap 'rm -rf "$TMP" "$STAGING_DIR" "$LOCK_DIR"' EXIT
 mkdir -p "$PLUGINS_DIR"
 effective=$(compute_pins "$PIN_MODE")
 
-# Invalidate vendored.json and clear any leftover staging directory before the
-# first copy, so a failed or interrupted sync can never pass --check.
-rm -f "$VENDORED_FILE"
 rm -rf "$STAGING_DIR"
 
-if [ -n "$effective" ]; then
-  while IFS='|' read -r name url path sha; do
-    slug=$(printf '%s' "$url" | sed -e 's|^https://||' -e 's|\.git/*$||' -e 's|/$||' | tr '/' '_')
-    if [ -n "$path" ]; then
-      slug="${slug}_$(printf '%s' "$path" | tr '/' '_')"
-    fi
-    cache_dir=$(cache_match "$slug" "$sha")
+# What the last sync installed, as the same pipe-separated lines. An
+# unreadable record means nothing is verified-installed: sync then repairs it
+# through the cache or fetch paths instead of aborting the recovery command.
+installed=""
+if [ -f "$VENDORED_FILE" ]; then
+  installed=$(compute_pins "file:$VENDORED_FILE" 2>/dev/null) || installed=""
+fi
 
-    if [ -n "$cache_dir" ]; then
-      # The Devin cache already holds exactly this pin (subdir contents included).
-      copy_into_place "$cache_dir" "$name"
-      continue
-    fi
+# already_installed NAME URL PATH SHA: the last sync installed exactly this
+# pin and the copy is still in place.
+already_installed() {
+  printf '%s\n' "$installed" | grep -qxF "$1|$2|$3|$4" && [ -d "$PLUGINS_DIR/$1/skills" ]
+}
 
-    echo "fetching $name at $sha from $url"
-    checkout="$TMP/$name"
+# cache_src URL PATH SHA prints the Devin cache directory holding exactly this
+# pin (subdir contents included), or nothing.
+cache_src() {
+  local url="$1" path="$2" sha="$3" slug cache_dir
+  slug=$(printf '%s' "$url" | sed -e 's|^https://||' -e 's|\.git/*$||' -e 's|/$||' | tr '/' '_')
+  if [ -n "$path" ]; then
+    slug="${slug}_$(printf '%s' "$path" | tr '/' '_')"
+  fi
+  cache_dir=$(cache_match "$slug" "$sha")
+  if [ -n "$cache_dir" ]; then
+    printf '%s\n' "$cache_dir"
+  fi
+  return 0
+}
+
+# fetch_src NAME URL PATH SHA prints the fetched checkout. The checkout stays
+# in $TMP, so a second resolution never touches the network. A fetch failure
+# aborts the whole sync.
+fetch_src() {
+  local name="$1" url="$2" path="$3" sha="$4" checkout
+  checkout="$TMP/$name"
+  if [ ! -d "$checkout" ]; then
+    echo "fetching $name at $sha from $url" >&2
     mkdir -p "$checkout"
     fetch_at_sha "$url" "$sha" "$checkout"
     rm -rf "$checkout/.git"
-    if [ -n "$path" ]; then
-      copy_into_place "$checkout/$path" "$name"
-    else
-      copy_into_place "$checkout" "$name"
+  fi
+  if [ -n "$path" ]; then printf '%s\n' "$checkout/$path"; else printf '%s\n' "$checkout"; fi
+}
+
+# Acquisition first, mutation second: every copy source — the Devin cache, a
+# fetch, or the copy already in place — is resolved before anything in
+# plugins/ is replaced or removed, so a failed refresh leaves the last valid
+# bundle intact and reverting the change passes --check again. A pin whose
+# exact commit is already installed is never fetched: a commit is immutable,
+# so fetching it again can only fail, never improve the copy. A cache hit is
+# still copied, so a hand-edited install is repaired.
+need_copy=0
+if [ -n "$effective" ]; then
+  while IFS='|' read -r name url path sha; do
+    src=$(cache_src "$url" "$path" "$sha")
+    if [ -z "$src" ]; then
+      if already_installed "$name" "$url" "$path" "$sha"; then
+        echo "kept $name at $sha: already installed, no fetch needed"
+        continue
+      fi
+      fetch_src "$name" "$url" "$path" "$sha" > /dev/null
     fi
+    need_copy=1
   done <<< "$effective"
 fi
 
-# Plugins that left the effective set leave the folder (including dot-prefixed
-# names and symlinks).
-names=$(printf '%s\n' "$effective" | cut -d'|' -f1)
+# Plugins that left the effective set leave the folder. Exact-string
+# membership, never a pattern match: a folder name may contain a newline.
+remove_count=0
 while IFS= read -r -d '' d; do
   base=$(basename "$d")
-  printf '%s\n' "$names" | grep -qxF -- "$base" || rm -rf "$d"
+  printf '%s\n' "$effective" | in_pins "$base" || remove_count=$((remove_count + 1))
+done < <(find "$PLUGINS_DIR" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) -print0)
+
+# Invalidate vendored.json only now that replacement is certain, so a failed
+# or interrupted sync can never pass --check.
+if [ "$need_copy" = 1 ] || [ "$remove_count" -gt 0 ]; then
+  rm -f "$VENDORED_FILE"
+fi
+if [ "$need_copy" = 1 ]; then
+  while IFS='|' read -r name url path sha; do
+    src=$(cache_src "$url" "$path" "$sha")
+    if [ -z "$src" ]; then
+      if already_installed "$name" "$url" "$path" "$sha"; then
+        continue
+      fi
+      src=$(fetch_src "$name" "$url" "$path" "$sha")
+    fi
+    copy_into_place "$src" "$name"
+  done <<< "$effective"
+fi
+while IFS= read -r -d '' d; do
+  base=$(basename "$d")
+  printf '%s\n' "$effective" | in_pins "$base" || rm -rf "$d"
 done < <(find "$PLUGINS_DIR" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) -print0)
 
 # Record the pin sets. pins.json is the bundle's own record: refreshed from
