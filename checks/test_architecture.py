@@ -1,3 +1,4 @@
+import copy
 import io
 import json
 import subprocess
@@ -8,7 +9,8 @@ from contextlib import chdir, redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
-from architecture import adapter_leaks, loose_pins, main, release_wraps, unshared_pins, violations
+from architecture import (adapter_leaks, loose_pins, main, nested_clippy_configs, release_wraps, slow_ticks, unrun_tests, unshared_pins,
+                          violations)
 
 
 def graph(*edges, members=("eng-cli", "eng-core")):
@@ -46,6 +48,10 @@ wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulk
 winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"] }
 [profile.release]
 overflow-checks = true
+[profile.dev.package.bevy_ecs]
+opt-level = 2
+[profile.dev.package.eng-core]
+opt-level = 2
 """)
 
     def write(self, name, content):
@@ -324,6 +330,145 @@ class Boundaries(unittest.TestCase):
         for workspace in ({}, {"profile": {"release": {"overflow-checks": False}}}):
             with self.subTest(workspace=workspace):
                 self.assertEqual(len(list(release_wraps(workspace))), 1)
+
+    def test_a_test_file_that_one_program_gathers_is_named_there(self):
+        crate = Path(self.enterContext(tempfile.TemporaryDirectory())) / "tools/eng-control"
+        (crate / "tests").mkdir(parents=True)
+        gathered = {"package": {"autotests": False}, "test": [{"name": "all", "path": "tests/all.rs"}]}
+        for name in ("capture", "replay"):
+            (crate / "tests" / f"{name}.rs").write_text("#[test]\nfn it_runs() {}\n")
+        (crate / "tests/all.rs").write_text("// One program for every file here.\nmod capture;\nmod replay;\n")
+        self.assertEqual(list(unrun_tests(crate, gathered)), [])
+        # Cargo finds the files by itself unless it is told not to.
+        self.assertEqual(list(unrun_tests(crate, {"package": {}})), [])
+
+        (crate / "tests/all.rs").write_text("mod capture;\n// mod replay;\n")
+        self.assertEqual(list(unrun_tests(crate, gathered)), [
+            f"{crate}/tests/replay.rs: add `mod replay;` to {crate}/tests/all.rs; Cargo runs no test file of "
+            "this crate that the program does not name"])
+        self.assertEqual(list(unrun_tests(crate, {"package": {"autotests": False}})), [
+            f"{crate}/tests/{name}.rs: name it in a [[test]] of {crate}/Cargo.toml; Cargo runs no test file of "
+            "this crate that the program does not name" for name in ("all", "capture", "replay")])
+        # A key that can switch the program off, a second program, and a folder that Cargo no longer finds.
+        why = "Cargo runs no test file of this crate that the program does not name"
+        (crate / "tests/all.rs").write_text("mod capture;\nmod replay;\n")
+        for key, value in (("test", False), ("harness", True), ("required-features", ["slow"])):
+            with self.subTest(key=key):
+                self.assertEqual(
+                    list(unrun_tests(crate, gathered | {"test": [gathered["test"][0] | {key: value}]})),
+                    [f"{crate}/Cargo.toml: remove `{key}` from [[test]]; keep `name` and `path` only, so that the "
+                     "gathered program always runs"])
+        # In another folder, `mod replay;` would name another file.
+        for path in ("tests/gathered/all.rs", "gathered/all.rs"):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    list(unrun_tests(crate, gathered | {"test": [{"name": "all", "path": path}]}))[:1],
+                    [f"{crate}/Cargo.toml: keep the gathered program at tests/all.rs, where each `mod` line names "
+                     "a file of tests/"])
+        (crate / "tests/other.rs").write_text("mod replay;\n")
+        self.assertEqual(
+            list(unrun_tests(crate, gathered | {"test": [*gathered["test"], {"name": "other", "test": False}]})),
+            [f"{crate}/Cargo.toml: keep one [[test]] where autotests is false; a second program can name a file "
+             "and never run"])
+        (crate / "tests/other.rs").unlink()
+        (crate / "tests/extra").mkdir()
+        (crate / "tests/extra/main.rs").write_text("#[test]\nfn it_runs() {}\n")
+        (crate / "tests/all.rs").write_text("mod capture;\nmod replay;\n")
+        self.assertEqual(list(unrun_tests(crate, gathered)), [
+            f"{crate}/tests/extra/main.rs: move it to {crate}/tests/extra.rs and add `mod extra;` to "
+            f"{crate}/tests/all.rs; {why}"])
+        self.assertEqual(list(unrun_tests(crate, {"package": {}})), [])
+        (crate / "tests/extra/main.rs").unlink()
+        # A line that switches a file off is not a `mod` line.
+        (crate / "tests/all.rs").write_text("mod capture;\n#[cfg(any())]\nmod replay;\n")
+        self.assertEqual(list(unrun_tests(crate, gathered)), [
+            f"{crate}/tests/all.rs:2: keep only `mod name;` lines and comments here, so that every file it "
+            "names runs"])
+
+    def test_a_compiler_flag_does_not_undo_the_optimised_tick_loop(self):
+        fast = {"profile": {"dev": {"package": {"bevy_ecs": {"opt-level": 2}, "eng-core": {"opt-level": 2}}}}}
+        self.assertEqual(list(slow_ticks(fast, [(".cargo/config.toml", {"build": {"rustflags": ["-C", "debuginfo=0"]}})])), [])
+        for config, where in (
+                ({"build": {"rustflags": ["-C", "opt-level=0"]}}, "build.rustflags"),
+                ({"build": {"rustflags": "-Copt-level=1"}}, "build.rustflags"),
+                # rustc reads an underscore as the same flag.
+                ({"build": {"rustflags": ["-C", "opt_level=0"]}}, "build.rustflags"),
+                ({"target": {"aarch64-apple-darwin": {"rustflags": ["--codegen", "opt-level=0"]}}},
+                 "target.aarch64-apple-darwin.rustflags"),
+                ({"profile": {"dev": {"rustflags": ["-C", "opt-level=0"]}}}, "profile.dev.rustflags"),
+                ({"profile": {"test": {"rustflags": ["-C", "opt-level=0"]}}}, "profile.test.rustflags")):
+            with self.subTest(config=config):
+                self.assertEqual(list(slow_ticks(fast, [(".cargo/config.toml", config)])), [
+                    f"remove opt-level from {where} in .cargo/config.toml; tests play up to a million ticks, and "
+                    "checks/mutants.sh plays them again for each mutant"])
+
+    def test_the_tick_loop_is_optimised_where_tests_play_it(self):
+        def workspace(**levels):
+            return {"profile": {"dev": {"package": {name.replace("_core", "-core"): {"opt-level": level}
+                                                    for name, level in levels.items()}}}}
+        for levels in ({"bevy_ecs": 2, "eng_core": 2}, {"bevy_ecs": 3, "eng_core": 2}):
+            with self.subTest(levels=levels):
+                self.assertEqual(list(slow_ticks(workspace(**levels))), [])
+        self.assertEqual(list(slow_ticks({})), [
+            "set opt-level = 2 under [profile.dev.package.bevy_ecs] in Cargo.toml; tests play up to a million "
+            "ticks, and checks/mutants.sh plays them again for each mutant",
+            "set opt-level = 2 under [profile.dev.package.eng-core] in Cargo.toml; tests play up to a million "
+            "ticks, and checks/mutants.sh plays them again for each mutant",
+        ])
+        for levels in ({"bevy_ecs": 2}, {"bevy_ecs": 2, "eng_core": 1}, {"bevy_ecs": 2, "eng_core": 0},
+                       {"bevy_ecs": "s", "eng_core": 2}):
+            with self.subTest(levels=levels):
+                self.assertEqual(len(list(slow_ticks(workspace(**levels)))), 1)
+        # Tests are built with the test profile, and a Cargo config can set either.
+        good = workspace(bevy_ecs=2, eng_core=2)
+        slow = {"package": {"eng-core": {"opt-level": 0}}}
+        self.assertEqual(list(slow_ticks({"profile": {**good["profile"], "test": slow}})), [
+            "remove opt-level = 0 from [profile.test.package.eng-core] in Cargo.toml; tests play up to a million "
+            "ticks, and checks/mutants.sh plays them again for each mutant"])
+        for profile in ("dev", "test"):
+            with self.subTest(profile=profile):
+                self.assertEqual(list(slow_ticks(good, [(".cargo/config.toml", {"profile": {profile: slow}})])), [
+                    f"remove opt-level = 0 from [profile.{profile}.package.eng-core] in .cargo/config.toml; tests "
+                    "play up to a million ticks, and checks/mutants.sh plays them again for each mutant"])
+        fast = {"profile": {"test": {"package": {"eng-core": {"opt-level": 3}, "eng-cli": {"opt-level": 0}}}}}
+        self.assertEqual(list(slow_ticks({"profile": {**good["profile"], **fast["profile"]}},
+                                         [(".cargo/config.toml", fast)])), [])
+
+    def test_a_clippy_configuration_below_the_root_is_an_override(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for path in ("clippy.toml", "tools/eng-cli/clippy.toml", "target/copy/clippy.toml",
+                         # A worktree inside this checkout is another tree, with its own root file.
+                         ".claude/worktrees/other/.git", ".claude/worktrees/other/clippy.toml",
+                         ".claude/worktrees/other/tools/eng-cli/.clippy.toml"):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text("")
+            self.assertEqual(list(nested_clippy_configs(root)), [
+                f"{root.as_posix()}/tools/eng-cli/clippy.toml: use the workspace root clippy.toml; do not override it"])
+
+    def test_the_optimised_tick_loop_keeps_the_checks_of_a_development_build(self):
+        good = {"profile": {"dev": {"package": {"bevy_ecs": {"opt-level": 2}, "eng-core": {"opt-level": 2}}}}}
+
+        def with_setting(profile, package, key, value):
+            manifest = copy.deepcopy(good)
+            table = manifest["profile"].setdefault(profile, {})
+            if package:
+                table = table.setdefault("package", {}).setdefault(package, {})
+            table[key] = value
+            return manifest
+
+        for key in ("debug-assertions", "overflow-checks"):
+            for profile in ("dev", "test"):
+                for package in (None, "eng-core", "*"):
+                    where = f"[profile.{profile}{'.package.' + package if package else ''}]"
+                    with self.subTest(key=key, where=where):
+                        off = with_setting(profile, package, key, False)
+                        for found, source in ((slow_ticks(off), "Cargo.toml"),
+                                              (slow_ticks(good, [(".cargo/config.toml", off)]), ".cargo/config.toml")):
+                            self.assertEqual(list(found), [
+                                f"remove {key} = false from {where} in {source}; the tests rely on the overflow "
+                                "and debug checks of a development build"])
+                        self.assertEqual(list(slow_ticks(with_setting(profile, package, key, True))), [])
 
     def test_release_overrides_cannot_turn_off_overflow_checks(self):
         profile = {

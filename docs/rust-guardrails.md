@@ -54,6 +54,27 @@ The pinned lint toolchain runs Cargo's `-Zpublic-dependency` check with
 wrap it inside `ecs::adapter` and expose only a Marrow type. Stable builds
 do not require this nightly flag.
 
+`checks/mutants.sh` is the mutation gate: it breaks every changed line in a copy
+of the tree, after the unbroken tests pass, and fails when no test notices.
+The words of its command are fixed, and `checks/consistency.py` and
+`checks/test_mutants.py` refuse any other: `--in-place`, `--baseline` and
+`--iterate` would make it faster by making it believe more, and a shard, a list
+or a settings file would let it pass after trying fewer mutants. It writes the
+diff itself, without colours or other personal git settings. It tries four
+mutants at once, each in its own copy, so a test names its temporary files with
+`std::process::id()`. A crate may gather its test files into one program, as
+`eng-control` does in `tests/all.rs`, since each mutant starts every test
+program again; `checks/architecture.py` rejects a file that the program does
+not name. After a run that missed mutants, `bash checks/mutants.sh --missed`
+starts from the same commit and tries only what that run did not catch and what
+was edited since; it believes the last run, so finish with a run without it.
+Before you commit a task, `bash checks/mutants.sh HEAD` tries only what the
+task changed. Tests play the tick loop up to a million times and the gate plays
+them again for each mutant, so development builds compile `bevy_ecs` and
+`eng-core` with `opt-level = 2`, and the architecture check rejects a manifest
+without it, or one that turns off debug assertions or overflow checks
+([D086](wiki/decisions.md#d086)).
+
 ## When a failure happens
 
 1. **Reproduce.** Keep the smallest failing command, relevant target/features,
@@ -107,6 +128,7 @@ Remaining gap, if any:
 | Code works locally but not on a supported target | Add the failing target/feature combination to the relevant CI job | Reproduce with the same lockfile, toolchain and flags. |
 | A missing tool, stale fixture or flaky test blocks the loop | Check prerequisites, isolate inputs and record seed/order; fix the cause | Clean setup works; deliberately missing prerequisites produce a specific remedy. Never retry to green. |
 | A waiting branch silently duplicates a decision number or log entry when main appends its own | Merge main into the branch and rerun `checks/verify.sh` before merging the PR; renumber any decision main took first | `test_wiki.py` rejects duplicate decision IDs on the merged tree. |
+| A gate is so slow that it runs once, at the end of a step | Time one unit of its work before adding jobs. Remove what every unit waits for, and repeat only what failed while fixing | The same units as before, counted, in less time; the full gate still passes at the end. |
 | A PR merges while its checks are still running | Watch `gh pr checks` until every check passes before merging | The merge state is clean, not unstable, at merge time. |
 
 ## Mistakes that reviews kept finding
@@ -116,7 +138,7 @@ Each kind now fails a check, as far as a check can see it ([D067](wiki/decisions
 
 | Kind of mistake | What rejects it now | What no check sees |
 | --- | --- | --- |
-| A test passes on broken code | `marrow_vague_failure`; `compile_fail` codes compared on the pinned nightly; `checks/mutants.sh` covers every product crate | A test that checks the wrong thing exactly, or a vague check spelled another way, such as `if let Err(_)` or `let failed = result.is_err()`. `mutants.sh` runs by hand, and window code needs a display |
+| A test passes on broken code | `marrow_vague_failure`; `compile_fail` codes compared on the pinned nightly; `checks/mutants.sh` covers every product crate, and tries every mutant of the diff | A test that checks the wrong thing exactly, or a vague check spelled another way, such as `if let Err(_)` or `let failed = result.is_err()`. `mutants.sh` runs by hand, and window code needs a display |
 | Documents and code disagree | `checks/consistency.py`: every error code, flag, `ENG_*` variable and command is in an LLD, and the files of ticked plan steps and finished tasks exist | Whether a sentence is true, or a manual step was really done. A plan whose steps were never ticked. A code that the documents list and nothing sends, since a design may come first |
 | An error loses its cause, code or file | `clippy::map_err_ignore`, `marrow_lost_cause`, `marrow_untyped_error` | `let _ = result`, which is legitimate when a client is already gone. `.ok()`, `.or(...)` and a closure that uses the cause without putting it in the new error |
 | A lost GPU device or surface panics inside `wgpu` | `clippy.toml` bans `poll`, `configure`, `get_current_texture` and `request_device` outside one guarded caller each in `eng-gpu`; `checks/consistency.py` lists who may silence the ban | A `wgpu` call that starts to panic in a new version. Read its notes on an upgrade |

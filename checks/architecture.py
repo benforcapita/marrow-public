@@ -104,6 +104,79 @@ def adapter_leaks(source):
             yield f"{path}: use bevy_ecs only in src/ecs/adapter; wrap what you need there"
 
 
+def slow_ticks(workspace, cargo_configs=()):
+    """An unoptimised tick loop made one test take half of the mutation gate."""
+    why = "tests play up to a million ticks, and checks/mutants.sh plays them again for each mutant"
+    packages = workspace.get("profile", {}).get("dev", {}).get("package", {})
+    for name in ("bevy_ecs", "eng-core"):
+        if packages.get(name, {}).get("opt-level") not in (2, 3):
+            yield f"set opt-level = 2 under [profile.dev.package.{name}] in Cargo.toml; {why}"
+        # The test profile and a Cargo config can undo it.
+        for source, data in (("Cargo.toml", {"profile": {"test": workspace.get("profile", {}).get("test", {})}}),
+                             *cargo_configs):
+            for profile in ("dev", "test"):
+                level = data.get("profile", {}).get(profile, {}).get("package", {}).get(name, {}).get("opt-level")
+                if level not in (None, 2, 3):
+                    yield f"remove opt-level = {level} from [profile.{profile}.package.{name}] in {source}; {why}"
+    # Optimised or not, the tests rely on the checks that a development build keeps.
+    for source, data in (("Cargo.toml", workspace), *cargo_configs):
+        for profile in ("dev", "test"):
+            table = data.get("profile", {}).get(profile, {})
+            tables = [(f"[profile.{profile}]", table),
+                      *((f"[profile.{profile}.package.{name}]", package)
+                        for name, package in sorted(table.get("package", {}).items()))]
+            for where, settings in tables:
+                for key in ("debug-assertions", "overflow-checks"):
+                    if settings.get(key) is False:
+                        yield (f"remove {key} = false from {where} in {source}; the tests rely on the overflow and "
+                               "debug checks of a development build")
+    # A compiler flag reaches every crate, whatever the profile says.
+    for source, data in cargo_configs:
+        flags = [("build.rustflags", data.get("build", {}).get("rustflags", "")),
+                 *((f"target.{target}.rustflags", config.get("rustflags", ""))
+                   for target, config in data.get("target", {}).items()),
+                 *((f"profile.{profile}.rustflags", data.get("profile", {}).get(profile, {}).get("rustflags", ""))
+                   for profile in ("dev", "test"))]
+        for where, value in flags:
+            if re.search(r"opt[-_]level", " ".join(value) if isinstance(value, list) else value):
+                yield f"remove opt-level from {where} in {source}; {why}"
+
+
+def unrun_tests(crate, manifest):
+    """A crate may gather its test files into one program, which starts once
+    where each file would start alone. Cargo then runs only what it names."""
+    if manifest.get("package", {}).get("autotests", True):
+        return
+    if len(manifest.get("test", [])) > 1:
+        yield (f"{crate}/Cargo.toml: keep one [[test]] where autotests is false; a second program can name a file "
+               "and never run")
+        return
+    for key in sorted({key for test in manifest.get("test", []) for key in test} - {"name", "path"}):
+        yield (f"{crate}/Cargo.toml: remove `{key}` from [[test]]; keep `name` and `path` only, so that the "
+               "gathered program always runs")
+    programs = [crate / test.get("path", f"tests/{test.get('name')}.rs") for test in manifest.get("test", [])]
+    if any(program.parent != crate / "tests" for program in programs):
+        yield (f"{crate}/Cargo.toml: keep the gathered program at tests/{programs[0].name}, where each `mod` line "
+               "names a file of tests/")
+        return
+    named = set()
+    for program in programs:
+        for number, line in enumerate(program.read_text().splitlines() if program.is_file() else (), 1):
+            if module := re.fullmatch(r"\s*mod\s+(\w+)\s*;\s*", line):
+                named.add(module[1])
+            elif line.strip() and not line.lstrip().startswith("//"):
+                yield (f"{program}:{number}: keep only `mod name;` lines and comments here, so that every file "
+                       "it names runs")
+    where = f"add `mod {{}};` to {programs[0]}" if programs else f"name it in a [[test]] of {crate}/Cargo.toml"
+    why = "Cargo runs no test file of this crate that the program does not name"
+    for path in sorted((crate / "tests").glob("*.rs")):
+        if path not in programs and path.stem not in named:
+            yield f"{path}: {where.format(path.stem)}; {why}"
+    # Cargo finds a folder with a main.rs by itself, but not here.
+    for path in sorted((crate / "tests").glob("*/main.rs")):
+        yield (f"{path}: move it to {path.parent}.rs and {where.format(path.parent.name)}; {why}")
+
+
 def release_wraps(workspace, cargo_configs=()):
     """A wrapped number would give a release different frames from development."""
     release = workspace.get("profile", {}).get("release", {})
@@ -198,6 +271,10 @@ def nested_clippy_configs(root):
         subdirectories[:] = sorted(set(subdirectories) - {".git", "target"})
         if (path := Path(directory)) == root:
             continue
+        if ".git" in files:
+            # A worktree inside this checkout is another tree; its own run of this check reads it.
+            subdirectories.clear()
+            continue
         for name in sorted({".clippy.toml", "clippy.toml"}.intersection(files)):
             yield f"{(path / name).as_posix()}: use the workspace root clippy.toml; do not override it"
 
@@ -260,6 +337,7 @@ def main():
     root = tomllib.loads(Path("Cargo.toml").read_text())
     configs = list(cargo_configs((Path(".cargo/config"), Path(".cargo/config.toml")), errors))
     errors += release_wraps(root, configs)
+    errors += slow_ticks(root, configs)
     errors += nested_clippy_configs(Path("."))
     pins = root["workspace"]["dependencies"]
     errors += loose_pins(pins)
@@ -267,6 +345,7 @@ def main():
         if package["id"] in graph["workspace_members"]:
             manifest = tomllib.loads(Path(package["manifest_path"]).read_text())
             errors += unshared_pins(package["name"], manifest, pins)
+            errors += unrun_tests(Path(os.path.relpath(Path(package["manifest_path"]).parent)), manifest)
             if manifest.get("lints", {}).get("workspace") is not True:
                 errors.append(f"{package['name']}: inherit [lints] workspace = true")
     for error in errors:

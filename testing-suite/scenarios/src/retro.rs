@@ -696,11 +696,12 @@ pub fn a_played_game_records_when_the_window_closes_or_the_game_fails() -> Verdi
     if matches!(adapter_override_from_env(), Ok(AdapterOverride::None)) {
         return Ok(());
     }
-    let stamp = std::process::id();
-    let dir = std::env::temp_dir();
 
     // The window closes: the recording is written, ending in a state.
-    let closed = dir.join(format!("marrow-windowed-closed-{stamp}.jsonl"));
+    let closed = std::env::temp_dir().join(format!(
+        "marrow-windowed-closed-{}.jsonl",
+        std::process::id()
+    ));
     let run = std::process::Command::new(&suite)
         .args([
             "play",
@@ -738,7 +739,10 @@ pub fn a_played_game_records_when_the_window_closes_or_the_game_fails() -> Verdi
 
     // The game fails inside the window: the recording is still written,
     // ending in the failure.
-    let failed = dir.join(format!("marrow-windowed-failed-{stamp}.jsonl"));
+    let failed = std::env::temp_dir().join(format!(
+        "marrow-windowed-failed-{}.jsonl",
+        std::process::id()
+    ));
     let run = std::process::Command::new(&suite)
         .args([
             "play",

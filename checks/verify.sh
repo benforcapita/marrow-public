@@ -21,5 +21,5 @@ cargo +"$nightly" -Zpublic-dependency check --locked --lib -p eng-core
 # one; stable accepts any failure.
 cargo +"$nightly" test --locked --doc -p eng-core -p eng-brick -p eng-gpu
 cargo dylint --workspace --all --fail-on-no-libraries -- --locked --all-targets
-PYTHONPATH=checks python3 -m unittest -v test_architecture test_consistency test_vision_review test_lint test_wiki test_process
+PYTHONPATH=checks python3 -m unittest -v test_architecture test_consistency test_vision_review test_lint test_wiki test_process test_mutants
 cargo test --locked --workspace

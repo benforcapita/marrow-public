@@ -420,6 +420,81 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
                 self.write("checks/mutants.sh", script)
                 self.assertEqual(self.check(consistency.unmutated_crates), expected)
 
+    def test_the_mutation_gate_is_not_made_faster_by_believing_more(self):
+        for script, refused in (
+                ("cargo mutants -p eng-core --timeout-multiplier 3 -- --locked\n", None),
+                ("cargo mutants -p eng-core ${missed:+--iterate}\n", None),
+                ("# cargo mutants --in-place\necho cargo mutants --in-place\ncargo mutants -p eng-core\n", None),
+                ("cargo mutants -p eng-core -- --locked --in-place\n", None),
+                ("cargo mutants --in-place -p eng-core\n", "--in-place"),
+                ("cargo mutants --in-diff \"$diff_file\" \\\n    -p eng-core \\\n    --in-place\n", "--in-place"),
+                ("cargo mutants -p eng-core --baseline skip\n", "--baseline"),
+                ("cargo mutants -p eng-core --baseline=skip\n", "--baseline"),
+                ("cargo mutants -p eng-core --iterate\n", "--iterate"),
+                # The check reads a word as the shell does.
+                ("cargo mutants -p eng-core \"--in-place\"\n", "--in-place"),
+                ("cargo mutants -p eng-core '--in-place'\n", "--in-place"),
+                ("cargo mutants -p eng-core --in-pla\\ce\n", "--in-place"),
+                ("cargo mutants -p eng-core \"--baseline=skip\"\n", "--baseline"),
+                # A word it cannot read may hold any flag.
+                ("fast=--in-place\ncargo mutants -p eng-core $fast\n", "$fast"),
+                ("cargo mutants -p eng-core $missed_only\n", "$missed_only"),
+                (": \"${missed_only:=--in-place}\"\ncargo mutants -p eng-core $missed_only\n", "$missed_only"),
+                ("cargo mutants -p eng-core ${missed:+--in-place}\n", "${missed:+--in-place}"),
+                # With :- the word is passed when nobody asked for --missed.
+                ("cargo mutants -p eng-core ${missed:---iterate}\n", "${missed:---iterate}"),
+                # Other words try fewer mutants, or none.
+                ("cargo mutants -p eng-core --shard 0/8\n", "--shard"),
+                ("cargo mutants -p eng-core --list\n", "--list"),
+                ("cargo mutants -p eng-core --check\n", "--check"),
+                ("cargo mutants -p eng-core -E .\n", "-E"),
+                # What the script really holds.
+                ("if [ \"$(cargo mutants --version 2>/dev/null)\" != \"cargo-mutants 27.1.0\" ]; then exit 1; fi\n"
+                 "missed=\"\"\nmissed=1\n"
+                 "cargo mutants --no-config --in-diff \"$diff_file\" ${missed:+--iterate} --timeout-multiplier 3 "
+                 "--jobs 4 \\\n"
+                 "    -p eng-core --output target/mutants -- --locked || status=$?\n", None)):
+            with self.subTest(script=script):
+                self.write("checks/mutants.sh", script)
+                found = self.check(consistency.trusting_mutation_gate)
+                self.assertEqual(len(found), 0 if refused is None else 1, found)
+                if refused:
+                    self.assertTrue(found[0].startswith(f"checks/mutants.sh: remove {refused}; "), found)
+
+    def test_a_temporary_file_is_named_for_its_process(self):
+        own = 'let out = std::env::temp_dir().join(format!("marrow-lines-{}", std::process::id()));\n'
+        split = ('let missing = std::env::temp_dir()\n    .join(format!("marrow-none-{}", std::process::id()))\n'
+                 '    .join("bug.jsonl");\n')
+        self.write("tools/eng-control/tests/recording.rs", own + split)
+        self.write("kernel/eng-core/src/lib.rs", "// std::env::temp_dir().join(\"in-a-comment\")\n")
+        self.assertEqual(self.check(consistency.shared_temporary_files), [])
+
+        how = ("name the file with std::process::id() where the folder is asked for, as in "
+               "temp_dir().join(format!(\"name-{}\", std::process::id())), and do not hold the folder in a "
+               "variable; checks/mutants.sh runs the tests of several mutants at once, and two would write the "
+               "same file")
+        for line, shared in enumerate((
+                'let out = std::env::temp_dir().join("marrow_session_record_failed.jsonl");',
+                'let out = std::env::temp_dir().join(format!("marrow-{tag}"));',
+                'let out = std::env::temp_dir().join(/* std::process::id() */ "marrow-fresh");',
+                'let out = std::env::temp_dir()\n    .join("shared")\n    .join(format!("{}", std::process::id()));',
+                # A folder held in a variable hides what is joined to it.
+                'let folder = std::env::temp_dir();'), 1):
+            with self.subTest(shared=shared):
+                self.write("tools/eng-control/tests/session.rs", "\n" * (line - 1) + shared + "\n")
+                self.assertEqual(self.check(consistency.shared_temporary_files),
+                                 [f"tools/eng-control/tests/session.rs:{line}: {how}"])
+
+        # Two tests of one crate may run in one process, so the process does not tell their files apart.
+        self.write("tools/eng-control/tests/session.rs", "\n" + own)
+        self.assertEqual(self.check(consistency.shared_temporary_files), [
+            "tools/eng-control/tests/session.rs:2: give this temporary file another name than "
+            "tools/eng-control/tests/recording.rs:1 has; tests of one crate can run in one process"])
+        # Another crate is another process.
+        self.write("tools/eng-control/tests/session.rs")
+        self.write("engine/eng-scene/tests/spawn.rs", own)
+        self.assertEqual(self.check(consistency.shared_temporary_files), [])
+
     def test_the_pages_of_a_downloaded_archive_are_read(self):
         self.write("docs/a.md", "# A\n")
         self.write(".gitignore", "# generated docs\n/.process\n")

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
@@ -7,6 +8,24 @@ use eng_control::recording::Recorded;
 use eng_control::{Request, SessionHandle, codec};
 use eng_core::{Entity, InspectValue, SystemError, Tick, Writer};
 use serde_json::json;
+
+/// A file of its own for each test, gone when the test ends, pass or fail.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(test: &str) -> Self {
+        Self(std::env::temp_dir().join(format!(
+            "marrow_session_{test}_{}.jsonl",
+            std::process::id()
+        )))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
 
 publish!(Push { delta: i64 });
 publish!(Tag for target { target: Entity, label: String });
@@ -516,7 +535,8 @@ fn live_graph_works_in_paused_and_failed_states_and_rejects_out()
 #[test]
 fn a_session_records_after_a_failed_tick_and_returns_the_path_and_tick()
 -> Result<(), Box<dyn std::error::Error>> {
-    let out = std::env::temp_dir().join("marrow_session_record_failed.jsonl");
+    let scratch = Scratch::new("record_failed");
+    let out = &scratch.0;
     let session = SessionHandle::start(Recorded::new(build_fixture_runtime(Some(2), false)?));
     session.dispatch(&Request::new("resume", json!({})))?;
     let mut failed = false;
@@ -534,7 +554,7 @@ fn a_session_records_after_a_failed_tick_and_returns_the_path_and_tick()
         json!({ "out": out.display().to_string() }),
     ))?;
     assert_eq!(result["path"], json!(out.display().to_string()));
-    let text = std::fs::read_to_string(&out)?;
+    let text = std::fs::read_to_string(out)?;
     let last: serde_json::Value = serde_json::from_str(text.lines().last().ok_or("empty file")?)?;
     assert_eq!(last["failed"], json!("runtime.system_failed"));
     assert_eq!(result["ticks"], last["end"]);
@@ -544,7 +564,8 @@ fn a_session_records_after_a_failed_tick_and_returns_the_path_and_tick()
 
 #[test]
 fn a_paused_session_records_and_a_running_one_cannot() -> Result<(), Box<dyn std::error::Error>> {
-    let out = std::env::temp_dir().join("marrow_session_record_paused.jsonl");
+    let scratch = Scratch::new("record_paused");
+    let out = &scratch.0;
     let session = SessionHandle::start(Recorded::new(build_fixture_runtime(None, false)?));
     session.dispatch(&Request::new("step", json!({ "frames": 3 })))?;
     let result = session.dispatch(&Request::new(
@@ -552,7 +573,7 @@ fn a_paused_session_records_and_a_running_one_cannot() -> Result<(), Box<dyn std
         json!({ "out": out.display().to_string() }),
     ))?;
     assert_eq!(result["ticks"], json!(3));
-    let text = std::fs::read_to_string(&out)?;
+    let text = std::fs::read_to_string(out)?;
     let last: serde_json::Value = serde_json::from_str(text.lines().last().ok_or("empty file")?)?;
     assert!(
         last.get("state").is_some(),
@@ -582,8 +603,9 @@ fn a_paused_session_records_and_a_running_one_cannot() -> Result<(), Box<dyn std
 
 #[test]
 fn a_replay_longer_than_ten_thousand_ticks_finishes() -> Result<(), Box<dyn std::error::Error>> {
-    let file = std::env::temp_dir().join("marrow_session_replay_long.jsonl");
-    std::fs::write(&file, "{\"recording\":1}\n{\"end\":10001}\n")?;
+    let scratch = Scratch::new("replay_long");
+    let file = &scratch.0;
+    std::fs::write(file, "{\"recording\":1}\n{\"end\":10001}\n")?;
     let session = SessionHandle::start(Recorded::new(build_fixture_runtime(None, false)?));
     let result = session.dispatch(&Request::new(
         "replay",
@@ -600,8 +622,9 @@ fn a_replay_longer_than_ten_thousand_ticks_finishes() -> Result<(), Box<dyn std:
 #[test]
 fn a_pause_stops_a_long_replay_and_the_session_keeps_the_reached_tick()
 -> Result<(), Box<dyn std::error::Error>> {
-    let file = std::env::temp_dir().join("marrow_session_replay_pause.jsonl");
-    std::fs::write(&file, "{\"recording\":1}\n{\"end\":10000000}\n")?;
+    let scratch = Scratch::new("replay_pause");
+    let file = &scratch.0;
+    std::fs::write(file, "{\"recording\":1}\n{\"end\":10000000}\n")?;
     let session = SessionHandle::start(Recorded::new(build_fixture_runtime(None, false)?));
     let mut paused = None;
     std::thread::scope(|scope| {
@@ -632,9 +655,10 @@ fn a_pause_stops_a_long_replay_and_the_session_keeps_the_reached_tick()
 #[test]
 fn replay_needs_a_paused_fresh_game_and_until_leaves_the_rest_waiting()
 -> Result<(), Box<dyn std::error::Error>> {
-    let file = std::env::temp_dir().join("marrow_session_replay_until.jsonl");
+    let scratch = Scratch::new("replay_until");
+    let file = &scratch.0;
     std::fs::write(
-        &file,
+        file,
         concat!(
             "{\"recording\":1}\n",
             "{\"from\":2,\"to\":2,\"calls\":[{\"control\":\"mover/push\",\"params\":{\"delta\":5}}]}\n",
@@ -673,10 +697,8 @@ fn replay_needs_a_paused_fresh_game_and_until_leaves_the_rest_waiting()
 /// `status` must name it like every other failure does.
 #[test]
 fn a_recurred_failure_is_named_in_status() -> Result<(), Box<dyn std::error::Error>> {
-    let file = std::env::temp_dir().join(format!(
-        "marrow_session_replay_recur-{}.jsonl",
-        std::process::id()
-    ));
+    let scratch = Scratch::new("replay_recur");
+    let file = &scratch.0;
     // Play the failing game to its failure and record it.
     let original = SessionHandle::start(Recorded::new(build_fixture_runtime(Some(2), false)?));
     original.dispatch(&Request::new("step", json!({ "frames": 1 })))?;
@@ -704,6 +726,5 @@ fn a_recurred_failure_is_named_in_status() -> Result<(), Box<dyn std::error::Err
         "status must name the failure: {status}"
     );
     again.shutdown()?;
-    let _ = std::fs::remove_file(&file);
     Ok(())
 }

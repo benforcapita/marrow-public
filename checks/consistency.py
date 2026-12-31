@@ -461,16 +461,19 @@ def shell_text(root):
             yield f"{path.relative_to(root)}:{number}", line
 
 
-def selected(script, command):
-    """The packages that the script really passes to this command."""
-    names = set()
+def calls(script, command):
+    """The words that the script really passes to this command, for each call."""
     for _, line in script_lines(script) if script.is_file() else ():
         for words in commands(line):
             # What follows -- goes to another program.
             own = words[:words.index("--")] if "--" in words else words
             if re.match(command, " ".join(own)):
-                names |= {name for flag, name in zip(own, own[1:]) if flag == "-p"}
-    return names
+                yield own
+
+
+def selected(script, command):
+    """The packages that the script really passes to this command."""
+    return {name for own in calls(script, command) for flag, name in zip(own, own[1:]) if flag == "-p"}
 
 
 def grep_patterns(words):
@@ -544,6 +547,36 @@ def unmutated_crates(root):
                 yield f"checks/mutants.sh: add -p {name}"
 
 
+# What would make the mutation gate faster by making it believe more.
+TRUSTING = {
+    "--in-place": "a run that is stopped leaves its broken line in the source",
+    "--baseline": "when the tests fail before any change, every mutant looks caught",
+    "--iterate": "it skips what an earlier run caught, so only `checks/mutants.sh --missed` may add it",
+}
+
+
+# `${missed:+--iterate}` is --iterate after `--missed` and no word otherwise. It holds no other word, as a
+# variable could.
+GATE_FLAGS = {"--no-config", "--in-diff", "--timeout-multiplier", "--jobs", "--output", "-p", "$diff_file",
+              "${missed:+--iterate}"}
+FEWER = "the gate's words are fixed, since another one can make a run pass that tried fewer mutants"
+
+
+def trusting_mutation_gate(root):
+    """The gate tries every mutant of the diff, in a copy, after the tests pass."""
+    script = root / "checks/mutants.sh"
+
+    def refused(words):
+        # A word as the shell passes it on: "--in-place" is --in-place.
+        flags = [re.sub(r"""["'\\]""", "", word).split("=")[0] for word in words]
+        for flag in sorted({flag for flag in flags if flag[:1] in "-$"} - GATE_FLAGS):
+            yield f"checks/mutants.sh: remove {flag}; {TRUSTING.get(flag, FEWER)}"
+
+    for own in calls(script, r"cargo mutants\b"):
+        if own != ["cargo", "mutants", "--version"]:
+            yield from refused(own[2:])
+
+
 def git(root, *arguments, given=None, fine=(0,)):
     """What git prints. When it refuses the folder, its own message says why."""
     done = subprocess.run(["git", "-C", str(root), *arguments], input=given, capture_output=True, text=True,
@@ -612,10 +645,47 @@ def private_links(root):
             yield f"{where}: {target} is gitignored, so a fresh clone does not have it; name it in plain text"
 
 
-RULES = (undocumented_codes, undocumented_settings, undocumented_commands, missing_plan_files,
+def shared_temporary_files(root):
+    """Two mutants' tests run at once, each in its own process and its own copy
+    of the tree. The temporary folder is the one place they share."""
+    how = ("name the file with std::process::id() where the folder is asked for, as in "
+           "temp_dir().join(format!(\"name-{}\", std::process::id())), and do not hold the folder in a variable; "
+           "checks/mutants.sh runs the tests of several mutants at once, and two would write the same file")
+    names = {}
+    for top in (*PRODUCT, "testing-suite"):
+        for path in sorted((root / top).rglob("*.rs")):
+            where = path.relative_to(root)
+            if "target" in where.parts:
+                continue
+            text = re.sub(r"^[ \t]*//.*$", "", path.read_text(), flags=re.M)
+
+            def place(at):
+                return f"{where}:{text.count(chr(10), 0, at) + 1}"
+
+            for call in re.finditer(r"\btemp_dir\(\)", text):
+                # The first name joined to the folder, up to its closing bracket.
+                joined, depth = re.match(r"\s*\.join\(", text[call.end():]), 1
+                end = call.end() + joined.end() if joined else None
+                while joined and depth and end < len(text):
+                    depth += {"(": 1, ")": -1}.get(text[end], 0)
+                    end += 1
+                # A comment inside the brackets names nothing.
+                argument = re.sub(r"/\*.*?\*/", "", text[call.end():end], flags=re.S) if joined else ""
+                if "process::id()" not in argument:
+                    yield f"{place(call.start())}: {how}"
+                    continue
+                name = re.search(r'"((?:[^"\\]|\\.)*)"', argument)
+                first = names.setdefault((where.parts[:2], name and name[1]), place(call.start()))
+                if name and first != place(call.start()):
+                    yield (f"{place(call.start())}: give this temporary file another name than {first} has; tests "
+                           "of one crate can run in one process")
+
+
+RULES = (shared_temporary_files, undocumented_codes, undocumented_settings, undocumented_commands, missing_plan_files,
          built_before_approval, unfit_designs, unreviewed_designs, asking_renderers, removed_gates,
          loose_compile_failures, unchecked_compile_failures,
-         silenced_bans, unsourced_approvals, shell_traps, unmutated_crates, private_links)
+         silenced_bans, unsourced_approvals, shell_traps, unmutated_crates, trusting_mutation_gate,
+         private_links)
 
 
 def main():
