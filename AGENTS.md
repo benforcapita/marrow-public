@@ -18,7 +18,7 @@ Marrow is an agent-first game engine written in Rust. The name is "marrow" as in
 
 ## Sister project
 
-`narrow-lang` is the Narrow language: a light, hot-reloaded guardrail language for writing Marrow bricks. It runs in an interpreter while developing and compiles to Rust for release. Until Narrow exists, bricks are written in plain Rust, held to the rules below.
+`narrow-lang` is the Narrow language: a light, hot-reloaded guardrail language for writing Marrow bricks. It runs in an interpreter while developing and compiles to Rust for release. It is optional and comes last in the build order, built only if what the engine teaches us shows the need ([D087](docs/wiki/decisions.md#d087)). Bricks are written in plain Rust, held to the rules below.
 
 ## The rule everything follows
 
@@ -161,7 +161,11 @@ checks pass locally and in CI:
 
 ## Build order (LLDs)
 
-1. Kernel runtime (with 1a. ECS adapter layer)  2. Brick system  3. Control API and CLI  4. System graph view  5. Scenes, prefabs and reflection  6. Platform and GPU  7. `render-retro` brick  8. Input and record/replay  9. Narrow language and dev interpreter (in `narrow-lang`)  10. Assets and hot reload  11. Gameplay bricks (`collision`, `audio`, `tween`, `hud`, `debug`)  12. Testing harness  13. Narrow to Rust code generator (in `narrow-lang`)  14. Brick packaging and library  15. Build and export
+An LLD number is assigned once and stays fixed, like a decision ID; when the order changes, the numbers do not move ([D087](docs/wiki/decisions.md#d087)).
+
+Build in this order: kernel runtime (01, with 01a, the ECS adapter layer), brick system (02), control API and CLI (03), system graph view (04), scenes, prefabs and reflection (05), platform and GPU (06), the `render-retro` brick (07), input and record/replay (08), assets and hot reload (10), gameplay bricks (11: `collision`, `audio`, `tween`, `hud`, `debug`), testing harness (12), brick packaging and library (14), build and export (15).
+
+Last and entirely optional, both in `narrow-lang`: the Narrow language and dev interpreter (09), then the Narrow to Rust code generator (13). Nothing else in the engine needs them. After step 15 is done, decide from what the project taught us — mistakes that lints cannot stop, compile waits — whether Narrow is worth building at all.
 
 ## Open decisions (ask Ben)
 

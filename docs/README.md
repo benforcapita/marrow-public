@@ -32,7 +32,7 @@ text [scenes and prefabs](lld/05-scenes.md) (`eng-scene`, checked by `eng check`
 2D and 3D pictures with [`render-retro`](lld/07-render-retro.md) (sprites, tilemaps, meshes, text, `capture` to PNG and windows),
 and keyboard and mouse as named actions with [`input`](lld/08-input-replay.md), recorded
 and replayed without a window.
-**Next:** step 09, the Narrow development interpreter, which is not started.
+**Next:** assets and hot reload (step 10), which is not started. The Narrow language (steps 09 and 13) is optional and comes last ([D087](wiki/decisions.md#d087)).
 See [where we left off](TASKS.md#where-we-left-off). The other commands in the design
 documents describe targets, not necessarily installed features.
 
@@ -42,7 +42,7 @@ documents describe targets, not necessarily installed features.
 - [LLD 00: Architecture](lld/00-architecture.md): review kernel, toolchain and brick boundaries before implementation.
 - [LLD 01: Kernel runtime](lld/01-kernel-runtime.md): deterministic headless runner and tests.
 - [LLD 01a: ECS adapter layer](lld/01a-ecs-adapter.md): Marrow-owned interfaces over a private `bevy_ecs` backend.
-- Build pipeline: [Narrow front end](lld/09-narrow-interpreter.md), [asset compilation](lld/10a-asset-compilation.md), [Rust generation](lld/13-narrow-rust.md) and [build orchestration](lld/15a-build-orchestration.md).
+- Build pipeline: [asset compilation](lld/10a-asset-compilation.md) and [build orchestration](lld/15a-build-orchestration.md); optional and last, the [Narrow front end](lld/09-narrow-interpreter.md) and [Rust generation](lld/13-narrow-rust.md).
 - [LLD 02: Brick system](lld/02-brick-system.md): manifests, resolution, native linking and the host control bus are implemented.
 - [LLD 03: Control API and CLI](lld/03-control-api.md): `eng-control`, `eng` CLI, host-only `inspect`, JSON-RPC `eng serve` and MCP are implemented ([D056](wiki/decisions.md#d056)).
 - [LLD 04: System graph](lld/04-system-graph.md): `BrickStatus`, seven planned MVP manifests, `GraphModel`, JSON/HTML/Mermaid renderers, and `eng graph` across CLI, JSON-RPC and MCP are implemented ([D057](wiki/decisions.md#d057)).
@@ -59,7 +59,7 @@ failure cases, tests and a runnable exit check. Record Ben's approval of it and 
 
 - The HLD lists eight kernel crates and puts the RNG in `eng-core`. [D017](wiki/decisions.md#d017) reduces the kernel to five parts and [D018](wiki/decisions.md#d018) keeps the RNG outside it.
 - The module list names **seven** MVP bricks, despite the diagram caption saying eight. `eng-cli` is the shell, not a brick.
-- The HLD both includes and defers Rust generation. The repository build order explicitly includes Narrow-to-Rust in step 13. Steps 09 and 13 belong in `narrow-lang`; Marrow owns the `eng-script` host and integration tests. Start with native Rust bricks.
+- The HLD both includes and defers Rust generation. The build order now defers it too: steps 09 and 13 are optional and last, built only if the finished engine shows the need ([D087](wiki/decisions.md#d087)). They belong in `narrow-lang`; Marrow owns the `eng-script` host and integration tests. Bricks are native Rust.
 - The project rules settle the name (Marrow) and agent transports (JSON-RPC and MCP over one command set). There is no editor. The graph is read-only.
 - The HLD mentions both a 2D proof and a side-scroller. The first sample is a 2.5D side-scroller ([D058](wiki/decisions.md#d058)); keep using neutral fixtures until sample gameplay arrives in step 11. No sample mechanics belong in the kernel.
 

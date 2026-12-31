@@ -1,6 +1,6 @@
 # LLD 09: Narrow development interpreter
 
-**Outline.** Needs 02, 03, 05. `narrow-lang` owns the language and interpreter. `eng-script` binds them to Marrow.
+**Outline.** Optional and last in the build order ([D087](../wiki/decisions.md#d087)): build only if the finished engine shows the need. Needs 02, 03, 05. `narrow-lang` owns the language and interpreter. `eng-script` binds them to Marrow.
 
 ## Contract and flow
 

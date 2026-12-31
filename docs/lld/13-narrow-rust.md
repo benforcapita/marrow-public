@@ -1,6 +1,6 @@
 # LLD 13: Narrow to Rust
 
-**Outline.** Needs 09, 12. `narrow-lang` owns generation. Marrow supplies host bindings and equivalence fixtures.
+**Outline.** Optional and last in the build order ([D087](../wiki/decisions.md#d087)): build only if the finished engine shows the need, after 09. Needs 09, 12. `narrow-lang` owns generation. Marrow supplies host bindings and equivalence fixtures.
 
 ## Contract and flow
 

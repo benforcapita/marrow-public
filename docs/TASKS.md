@@ -1,7 +1,8 @@
 # Marrow MVP build checklist
 
-Follow the [HLD](hld/marrow-mvp.md) in numbered order. "Needs" lists its direct
-dependencies, not every earlier step. Approve each LLD and plan before coding. Use a
+Follow the [HLD](hld/marrow-mvp.md) in the [build order](../AGENTS.md#build-order-llds);
+LLD numbers are stable identifiers, not positions ([D087](wiki/decisions.md#d087)).
+"Needs" lists its direct dependencies, not every earlier step. Approve each LLD and plan before coding. Use a
 branch and a focused PR per change. Update the [decision log](wiki/decisions.md)
 and affected wiki pages as part of each step. See [open decisions](README.md#decisions-for-ben) and the
 [definition of done](../AGENTS.md#definition-of-done). Commands here are targets,
@@ -24,11 +25,12 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#19-pla
 | Platform & GPU (step 06) | Built ([PR #48](https://github.com/benforcapita/marrow-public/commit/d895257fb3d95737857f718789265a72e30acea4) for `eng-gpu`, `testing-keys`, `testing-renderer`, and offscreen proofs; [PR #49](https://github.com/benforcapita/marrow-public/commit/e5fc71fd9e5721fddf4dad58e3cd67483487613b) for `eng-platform` and windowed lifecycle proof; [PR #52](https://github.com/benforcapita/marrow-public/commit/26b14abd366447560bca195f45ba1580e9874daa) for Issues #51 and #50 hardening, [D066](wiki/decisions.md#d066)). Manual macOS keyboard pass done 2026-12-29 (`cargo run -p testing-suite -- --manual-keyboard`): arrow-key events injected at the macOS level by the agent's computer-control tool, not typed by hand, moved the marker exactly: right, right, down, from (1,1) to (3,2). Left and up were not tried. Clean close, exit 0. |
 | Renderer (step 07) | Built ([D073](wiki/decisions.md#d073)): `every_tick`, `eng-assets`, the picture target, 2D, 3D, text, `capture`, and whole-number enlarging in a window |
 | Input and replay (step 08) | Built ([D082](wiki/decisions.md#d082)): `draw` shows what the latest tick sent ([D080](wiki/decisions.md#d080)); the `input` brick, held keys on every tick, and the game `walk` ([D081](wiki/decisions.md#d081)); `record` and `replay` in the CLI, JSON-RPC and MCP, with the same answer in all three |
-| Steps 09 to 15 | Not started. |
+| Steps 10, 11, 12, 14 and 15 | Not started; build in that order |
+| Steps 09 and 13 (the Narrow language) | Optional and last; built only if the finished engine shows the need ([D087](wiki/decisions.md#d087)) |
 
 **Pick up here:**
 
-**Step 08 is built.** Next is step 09, the Narrow development interpreter, which is not started.
+**Step 08 is built.** Next is assets and hot reload (step 10), which is not started.
 The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
 
 ## Before implementation
@@ -129,13 +131,6 @@ Needs: 02, 03, 06, 07.
 
 ## Third proof: edit and test a playable sample
 
-### 09. [Narrow development interpreter](lld/09-narrow-interpreter.md)
-
-Needs: 02, 03, 05.
-
-- [ ] In `narrow-lang`, parse and type-check against brick schemas, produce typed IR and interpret bytecode with memory and instruction limits.
-- [ ] Bind `eng-script` to the interpreter. Reload a valid system without losing entity state; report a bad edit at its source line.
-
 ### 10. [Assets and hot reload](lld/10-assets.md)
 
 Needs: 01, 05.
@@ -146,7 +141,7 @@ Needs: 01, 05.
 
 ### 11. [Gameplay bricks](lld/11-gameplay.md)
 
-Needs: 02, 07, 09.
+Needs: 02, 07.
 
 - [ ] Let an entity receive the commands of `hud` and `debug` ([D083](wiki/decisions.md#d083)).
 - [ ] Confirm collision scope. Build `collision` and its kinematic controller; test contact, separation and movement.
@@ -155,12 +150,41 @@ Needs: 02, 07, 09.
 
 ### 12. [Testing harness](lld/12-testing.md)
 
-Needs: 03, 07, 08, 09.
+Needs: 03, 07, 08.
 
 - [ ] Implement headless `eng test` assertions and golden-frame comparisons with explicit tolerances and JSON results.
 - [ ] Exercise a failing assertion and a changed frame. Verify actionable diffs and nonzero exits, then run every sample in CI.
 
 ## Final proof: reuse and export
+
+### 14. [Brick packaging and library](lld/14-brick-library.md)
+
+Needs: 02, 12.
+
+- [ ] Confirm library storage. Implement isolated `eng brick export`, version checks, `search` and `add` by name and version.
+- [ ] Reject undeclared dependencies and incompatible schema changes. Import a tested brick into a clean second project without the original game.
+
+### 15. [Build and export](lld/15-build-export.md)
+
+Needs: 02, 10. Generated Rust from Narrow bricks (13) joins the build only if Narrow is ever built.
+
+- [ ] Follow [LLD 15a](lld/15a-build-orchestration.md) to coordinate native builds, and Narrow builds if Narrow exists, and verify failure handling.
+- [ ] Generate a runner from `game.toml` with only selected bricks. Pack scenes and assets and produce ready-to-zip output.
+- [ ] Exercise `eng build --target` for Windows, macOS, Linux and web in CI. Smoke-test each output outside the source tree.
+- [ ] Repeat the full CLI workflow from an empty folder: create, add, inspect, run, capture, fix, replay, test and build. Stop at local or CI artifacts; publication requires Ben's written approval.
+
+## Optional and last: the Narrow language
+
+Steps 09 and 13 live in `narrow-lang`. Build them only if the finished engine
+shows the need — mistakes that lints cannot stop, or compile waits that slow
+agents down ([D087](wiki/decisions.md#d087)).
+
+### 09. [Narrow development interpreter](lld/09-narrow-interpreter.md)
+
+Needs: 02, 03, 05.
+
+- [ ] In `narrow-lang`, parse and type-check against brick schemas, produce typed IR and interpret bytecode with memory and instruction limits.
+- [ ] Bind `eng-script` to the interpreter. Reload a valid system without losing entity state; report a bad edit at its source line.
 
 ### 13. [Narrow to Rust](lld/13-narrow-rust.md)
 
@@ -168,19 +192,3 @@ Needs: 09, 12.
 
 - [ ] Generate Rust from the same typed IR in `narrow-lang`. Map diagnostics to source and flag invalid generated Rust as a compiler bug.
 - [ ] Run identical brick tests in interpreted and generated modes. Compare world state and captures; verify the release runner excludes the interpreter.
-
-### 14. [Brick packaging and library](lld/14-brick-library.md)
-
-Needs: 02, 09, 12.
-
-- [ ] Confirm library storage. Implement isolated `eng brick export`, version checks, `search` and `add` by name and version.
-- [ ] Reject undeclared dependencies and incompatible schema changes. Import a tested brick into a clean second project without the original game.
-
-### 15. [Build and export](lld/15-build-export.md)
-
-Needs: 02, 10, 13.
-
-- [ ] Follow [LLD 15a](lld/15a-build-orchestration.md) to coordinate native and Narrow builds and verify failure handling.
-- [ ] Generate a runner from `game.toml` with only selected bricks. Pack scenes and assets and produce ready-to-zip output.
-- [ ] Exercise `eng build --target` for Windows, macOS, Linux and web in CI. Smoke-test each output outside the source tree.
-- [ ] Repeat the full CLI workflow from an empty folder: create, add, inspect, run, capture, fix, replay, test and build. Stop at local or CI artifacts; publication requires Ben's written approval.

@@ -797,3 +797,16 @@ them in process; the windowed proof spawns the real binary.
 | "fix them in the same pr" — the review findings on PR 70 | `docs/wiki/contributing.md` points at the phases, not the replaced stages. The Learn row puts the guardrail back with the fix; Break findings must be fixed or answered before the merge; the merge row names the PR template; the mirror test compares the phase table's first two columns row by row. The private pin's access requirement is written down, and `sync.sh` resolves every copy before mutating, reuses an installed pin without a fetch, and keeps the last valid bundle when a refresh fails. The re-review of that fix found two more defects in it — newline-carrying paths split in the cleanup queue, a corrupt pin record aborting the recovery sync — fixed with arrays and tolerant loading, each with a test. |
 
 **Next:** the record and replay work of step 08 continues, built through the phases.
+
+## 24 Narrow leaves the critical path
+
+**31 December 2026 | branch `docs/defer-narrow` | main at dd1b225**
+
+**Question:** when does the Narrow language get built?
+
+| Ben asked or directed | Outcome |
+| --- | --- |
+| "we leave the language interpetor to the end, this is a side project that we will use if we gain enough information and gurdrails based on what we learned on this project, so move it to the last step which is entiery optional" | Recorded as [D087](decisions.md#d087). Steps 09 and 13 are now optional and last; nothing else in the engine needs them. The `Needs` lines of LLDs 11, 12, 14 and 15 lose 09 and 13, and TASKS.md builds in the order 10, 11, 12, 14, 15. |
+| "lets keep the numbers stable, and move the orders" | LLD numbers are stable identifiers, like decision IDs: the order changed, the numbers did not. Every reference to a step in this trace and in the decision log still points at the right step. The alternative — renumbering — would have falsified about ten recorded reasons, such as "before step 12 lands" in [D057](decisions.md#d057). |
+
+**Next:** step 10, assets and hot reload.

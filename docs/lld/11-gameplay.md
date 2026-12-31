@@ -1,6 +1,6 @@
 # LLD 11: Gameplay brick integration
 
-**Outline.** Needs 02, 07, 09. Each brick has its own feature design and tests.
+**Outline.** Needs 02, 07. Each brick has its own feature design and tests.
 
 | Feature | Main design question |
 | --- | --- |

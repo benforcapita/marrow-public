@@ -1,10 +1,10 @@
 # LLD 15: Build and export
 
-**Outline.** Needs 02, 10, 13. `eng build` produces artifacts, not a deployment.
+**Outline.** Needs 02, 10. Generated Rust from Narrow bricks (13) joins as an input only if Narrow is ever built. `eng build` produces artifacts, not a deployment.
 
 ## Contract and flow
 
-- Validate `game.toml`, resolve the exact brick set, generate the runner, include generated Rust and pack referenced scenes and assets.
+- Validate `game.toml`, resolve the exact brick set, generate the runner, include generated Rust for any Narrow bricks and pack referenced scenes and assets.
 - Define target-specific toolchains, output layouts and diagnostics. Use native Windows, macOS and Linux CI runners; specify the web Wasm loader and WebGPU/WebGL2 support.
 - Separate staging from finished output so a failed build cannot look successful. Keep signing, publication and store packaging out of scope.
 

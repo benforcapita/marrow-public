@@ -1,6 +1,6 @@
 # LLD 12: Testing harness
 
-**Outline.** Needs 03, 07, 08, 09. `eng test` runs isolated, repeatable sample and brick tests.
+**Outline.** Needs 03, 07, 08. `eng test` runs isolated, repeatable sample and brick tests.
 
 ## Contract and flow
 
