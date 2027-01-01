@@ -1,12 +1,10 @@
 //! Tilemaps in the world, and text on the screen.
 
-mod stage;
-
+use crate::stage::*;
 use eng_assets::{Font, Library, Map, Sprite};
 use eng_core::Me;
 use eng_gpu::Mode;
 use render_retro::{DrawMap, DrawSprite, DrawText, View2d};
-use stage::*;
 
 /// Tiles of 2x2 in one color each: 1 red, 2 green, 3 blue, 4 white.
 fn tiles() -> Library {

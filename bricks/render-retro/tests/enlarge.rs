@@ -1,11 +1,9 @@
 //! What a window shows: the picture, enlarged by a whole number and centered.
 //! An offscreen target stands in for the window.
 
-mod stage;
-
+use crate::stage::*;
 use eng_gpu::{Mode, Picture};
 use render_retro::View2d;
-use stage::*;
 
 /// A picture of 320x180 with a dot in each corner and one in the middle, as the
 /// window of this size shows it. The picture itself comes second.

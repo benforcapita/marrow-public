@@ -1,11 +1,9 @@
 //! What a 2D game shows, pixel by pixel.
 
-mod stage;
-
+use crate::stage::*;
 use eng_assets::Sprite;
 use eng_gpu::Mode;
 use render_retro::{DrawSprite, Focus, View2d};
-use stage::*;
 
 #[test]
 fn the_world_point_of_the_view_is_in_the_middle_and_y_points_up() -> Result<(), Failure> {

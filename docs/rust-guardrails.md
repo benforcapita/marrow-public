@@ -62,10 +62,13 @@ The words of its command are fixed, and `checks/consistency.py` and
 or a settings file would let it pass after trying fewer mutants. It writes the
 diff itself, without colours or other personal git settings. It tries four
 mutants at once, each in its own copy, so a test names its temporary files with
-`std::process::id()`. A crate may gather its test files into one program, as
-`eng-control` does in `tests/all.rs`, since each mutant starts every test
-program again; `checks/architecture.py` rejects a file that the program does
-not name. After a run that missed mutants, `bash checks/mutants.sh --missed`
+`std::process::id()`. A crate may gather its test files into one program,
+`tests/all.rs`, as `eng-control`, `eng-brick`, `eng-gpu`, `eng-platform` and
+`render-retro` do, since each mutant starts every test program again;
+`checks/architecture.py` rejects a file that the program does not name. What
+several test files share is a folder that the program names once, as
+`render-retro` does with `mod stage;` ([D089](wiki/decisions.md#d089)). After a
+run that missed mutants, `bash checks/mutants.sh --missed`
 starts from the same commit and tries only what that run did not catch and what
 was edited since; it believes the last run, so finish with a run without it.
 Before you commit a task, `bash checks/mutants.sh HEAD` tries only what the

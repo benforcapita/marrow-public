@@ -1,6 +1,5 @@
 //! A stage for the tests: one entity that asks for whatever a test wants, and
-//! the picture that comes out. Included by the other test files.
-#![allow(dead_code, reason = "Each test file uses its own part.")]
+//! the picture that comes out. Shared by the other test files.
 
 use eng_assets::{Content, Image, Library, Sprite};
 use eng_brick::{GameManifest, LinkedRuntime, link};
@@ -17,8 +16,8 @@ pub const GRAY: u64 = 0x8080_80FF;
 
 pub type Failure = Box<dyn std::error::Error>;
 
-/// The entity on the stage. It may hold a number that a test moves.
-pub struct Actor(pub f32);
+/// The entity on the stage.
+pub struct Actor;
 
 pub fn image(width: u32, colors: &[u64]) -> Image {
     Image {
@@ -114,7 +113,7 @@ impl Stage {
         let mut game = link(&game, &[renderer::brick(&session.access(), &content)?])?;
         game.entity("actor", |kind| {
             kind.uses(renderer::NAME)
-                .at_start(Actor(0.0))
+                .at_start(Actor)
                 .every_tick(move |actor: &Actor, me| {
                     ask(actor, me);
                     Ok(())

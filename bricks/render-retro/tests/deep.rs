@@ -2,13 +2,11 @@
 //! degrees and 32x32 pixels, so one unit at z = 0 is one pixel and the world's
 //! (0, 0, 0) lies at the corner of pixel (16, 16).
 
-mod stage;
-
+use crate::stage::*;
 use eng_assets::{Font, Library, Map, Mesh, Sprite, Vertex};
 use eng_core::Me;
 use eng_gpu::{Mode, Picture};
 use render_retro::{DrawMap, DrawMesh, DrawSprite, DrawText, Focus, Fog, Light, View2d, View3d};
-use stage::*;
 
 fn deep() -> View3d {
     View3d {
@@ -861,7 +859,7 @@ fn an_empty_world_is_its_background() -> Result<(), Failure> {
             units_per_pixel: 1.0,
         },
     );
-    let bare = stage::picture(library, |_, me| {
+    let bare = crate::stage::picture(library, |_, me| {
         me.send(deep());
         me.send(DrawMap {
             map: "bare".into(),
