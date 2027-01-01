@@ -6,7 +6,7 @@ Marrow works like an operating system: a small kernel that knows no game feature
 
 [Development wiki](docs/README.md) | [Decision log](docs/wiki/decisions.md) | [MVP build checklist](docs/TASKS.md)
 
-Sister project: narrow-lang, the guardrail language for writing Marrow systems.
+Sister project: narrow-lang, the home of Narrow: an optional Rust framework with Marrow's guidelines and guardrails built in.
 
 ## The rule everything follows
 

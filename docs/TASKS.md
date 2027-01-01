@@ -26,7 +26,7 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#19-pla
 | Renderer (step 07) | Built ([D073](wiki/decisions.md#d073)): `every_tick`, `eng-assets`, the picture target, 2D, 3D, text, `capture`, and whole-number enlarging in a window |
 | Input and replay (step 08) | Built ([D082](wiki/decisions.md#d082)): `draw` shows what the latest tick sent ([D080](wiki/decisions.md#d080)); the `input` brick, held keys on every tick, and the game `walk` ([D081](wiki/decisions.md#d081)); `record` and `replay` in the CLI, JSON-RPC and MCP, with the same answer in all three |
 | Steps 10, 11, 12, 14 and 15 | Not started; build in that order |
-| Steps 09 and 13 (the Narrow language) | Optional and last; built only if the finished engine shows the need ([D087](wiki/decisions.md#d087)) |
+| Steps 09 and 13 (the Narrow framework) | Optional and last; built only if the finished engine shows the need ([D087](wiki/decisions.md#d087), [D088](wiki/decisions.md#d088)) |
 
 **Pick up here:**
 
@@ -166,29 +166,32 @@ Needs: 02, 12.
 
 ### 15. [Build and export](lld/15-build-export.md)
 
-Needs: 02, 10. Generated Rust from Narrow bricks (13) joins the build only if Narrow is ever built.
+Needs: 02, 10.
 
-- [ ] Follow [LLD 15a](lld/15a-build-orchestration.md) to coordinate native builds, and Narrow builds if Narrow exists, and verify failure handling.
+- [ ] Follow [LLD 15a](lld/15a-build-orchestration.md) to coordinate native builds and verify failure handling.
 - [ ] Generate a runner from `game.toml` with only selected bricks. Pack scenes and assets and produce ready-to-zip output.
 - [ ] Exercise `eng build --target` for Windows, macOS, Linux and web in CI. Smoke-test each output outside the source tree.
 - [ ] Repeat the full CLI workflow from an empty folder: create, add, inspect, run, capture, fix, replay, test and build. Stop at local or CI artifacts; publication requires Ben's written approval.
 
-## Optional and last: the Narrow language
+## Optional and last: the Narrow framework
 
-Steps 09 and 13 live in `narrow-lang`. Build them only if the finished engine
-shows the need — mistakes that lints cannot stop, or compile waits that slow
-agents down ([D087](wiki/decisions.md#d087)).
+Steps 09 and 13 live in `narrow-lang`. Narrow is a framework: plain Rust with
+the guidelines and guardrails of this project built in as code, not a language
+([D088](wiki/decisions.md#d088)). Build it only if the finished engine shows
+the need: mistakes that lints cannot stop, or lints that keep firing
+([D087](wiki/decisions.md#d087)).
 
-### 09. [Narrow development interpreter](lld/09-narrow-interpreter.md)
+### 09. [Narrow framework](lld/09-narrow-framework.md)
 
 Needs: 02, 03, 05.
 
-- [ ] In `narrow-lang`, parse and type-check against brick schemas, produce typed IR and interpret bytecode with memory and instruction limits.
-- [ ] Bind `eng-script` to the interpreter. Reload a valid system without losing entity state; report a bad edit at its source line.
+- [ ] List every guideline and guardrail in this repository. Give each its strongest form: an API that makes the mistake impossible, then a type, then a lint.
+- [ ] In `narrow-lang`, build the supported way to write a brick, an entity, an event, a control and a scene kind on the engine's public API. A call that the engine cannot close is allowed only inside the framework, and a lint rejects it elsewhere.
+- [ ] Prove each rule with a rejected and an accepted example. Each message names the correct replacement.
 
-### 13. [Narrow to Rust](lld/13-narrow-rust.md)
+### 13. [Narrow verification](lld/13-narrow-verification.md)
 
 Needs: 09, 12.
 
-- [ ] Generate Rust from the same typed IR in `narrow-lang`. Map diagnostics to source and flag invalid generated Rust as a compiler bug.
-- [ ] Run identical brick tests in interpreted and generated modes. Compare world state and captures; verify the release runner excludes the interpreter.
+- [ ] Run every Narrow check with one command in a project outside this repository, locally and in CI. A missing or silenced check fails.
+- [ ] Write one existing brick again with Narrow and replay one recording with both. Compare world state and captures; verify the release runner contains no lint or check tool.

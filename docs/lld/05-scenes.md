@@ -70,8 +70,8 @@ to deterministic text without leaking ephemeral runtime entity IDs.
 
 **Out of scope for step 05:** asset loading, packing, and hot-reload watching
 ([step 10](10-assets.md)), GPU or renderer presentation of scene data
-([steps 06–07](07-render-retro.md)), Narrow script reflection or interpreter
-binding ([step 09](09-narrow-interpreter.md)), sample gameplay mechanics
+([steps 06–07](07-render-retro.md)), anything for Narrow
+([step 09](09-narrow-framework.md)), sample gameplay mechanics
 ([step 11](11-gameplay.md) — step 05 uses neutral fixtures even after Q2 is
 settled), and adding live scene-mutation commands to `eng serve` (deferred
 until asset/scene hot reload in step 10).
@@ -120,7 +120,7 @@ Schemas.
 
 | Option | How it works | Trade-offs |
 | --- | --- | --- |
-| **A. Explicit Marrow `TypeRegistry` in `eng-scene` (Recommended)** | Games register each entity kind in a `TypeRegistry` with a `KindSchema` (name, `BTreeMap<String, FieldSpec>`, and pure `construct` / `inspect` callbacks) using Marrow's six canonical field types. | Zero `bevy_reflect` dependency, preserves strict Option B ECS isolation ([LLD 01a](01a-ecs-adapter.md)), deterministic `BTreeMap` ordering, and guarantees one source of truth for validation, JSON Schema generation, and inspection. **Cost:** small explicit registration block per entity kind (until Narrow generates it in step 13). |
+| **A. Explicit Marrow `TypeRegistry` in `eng-scene` (Recommended)** | Games register each entity kind in a `TypeRegistry` with a `KindSchema` (name, `BTreeMap<String, FieldSpec>`, and pure `construct` / `inspect` callbacks) using Marrow's six canonical field types. | Zero `bevy_reflect` dependency, preserves strict Option B ECS isolation ([LLD 01a](01a-ecs-adapter.md)), deterministic `BTreeMap` ordering, and guarantees one source of truth for validation, JSON Schema generation, and inspection. **Cost:** small explicit registration block per entity kind (until Narrow generates it in step 13; since [D088](../wiki/decisions.md#d088) nothing generates it). |
 | **B. Wrap `bevy_reflect` inside `eng-core`** | Derive `Reflect` on entity structs and translate Bevy type info into JSON Schema. | Less manual field listing in Rust. **Cost:** leaks Bevy derive macros and trait bounds past `eng-core::ecs::adapter`, violating [LLD 01a](01a-ecs-adapter.md) and increasing compile time and binary size. |
 
 **Recommendation:** **Option A** — explicit Marrow `TypeRegistry` in

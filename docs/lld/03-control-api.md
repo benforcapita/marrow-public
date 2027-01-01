@@ -34,7 +34,7 @@ gains a path to an entity ([D041](../wiki/decisions.md#d041)).
 **Out of scope for step 03:** system graph generation ([step 04](04-system-graph.md)),
 scenes, prefabs and reflection ([step 05](05-scenes.md)), windows, GPU and
 rendering ([steps 06–07](06-platform.md)), device input and replay
-([step 08](08-input-replay.md)), Narrow ([step 09](09-narrow-interpreter.md)),
+([step 08](08-input-replay.md)), Narrow ([step 09](09-narrow-framework.md)),
 brick library downloads ([step 14](14-brick-library.md)) and runner codegen
 ([step 15](15-build-export.md)). Later steps register their own commands into
 `eng-control` rather than adding parallel CLI or RPC paths.

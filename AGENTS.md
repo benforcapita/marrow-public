@@ -18,7 +18,7 @@ Marrow is an agent-first game engine written in Rust. The name is "marrow" as in
 
 ## Sister project
 
-`narrow-lang` is the Narrow language: a light, hot-reloaded guardrail language for writing Marrow bricks. It runs in an interpreter while developing and compiles to Rust for release. It is optional and comes last in the build order, built only if what the engine teaches us shows the need ([D087](docs/wiki/decisions.md#d087)). Bricks are written in plain Rust, held to the rules below.
+`narrow-lang` is the home of Narrow: a framework, not a language ([D088](docs/wiki/decisions.md#d088)). It is plain Rust with the guidelines and guardrails of this project built in as code: APIs, types, lints and checks. It has no syntax, interpreter or compiler of its own. It is optional and comes last in the build order, built only if what the engine teaches us shows the need ([D087](docs/wiki/decisions.md#d087)). Bricks are written in plain Rust, held to the rules below.
 
 ## The rule everything follows
 
@@ -72,7 +72,7 @@ When Ben corrects a design, add or sharpen a rule here, a question and a case wi
 ## Architecture summary
 
 - **Kernel crates:** `eng-core` (runtime, ECS, scheduler, events, errors) and `eng-brick` (the runtime's brick import: contract, manifests, registry, dependency and capability resolution, control bus).
-- **Outside the kernel:** `eng-scene` (text scenes and prefabs, JSON schemas), `eng-assets` (loading, watching, hot reload, packing), `eng-script` (Narrow host, later), `eng-control` (command set, JSON-RPC, MCP), `eng-gpu` (`wgpu` session custody, `GpuAccess` handoff, frame bookkeeping), `eng-platform` (`winit`, input, audio device). `eng-cli` is the shell (`eng`).
+- **Outside the kernel:** `eng-scene` (text scenes and prefabs, JSON schemas), `eng-assets` (loading, watching, hot reload, packing), `eng-control` (command set, JSON-RPC, MCP), `eng-gpu` (`wgpu` session custody, `GpuAccess` handoff, frame bookkeeping), `eng-platform` (`winit`, input, audio device). `eng-cli` is the shell (`eng`).
 - **ECS:** use standalone `bevy_ecs` in `eng-core`. Do not depend on full Bevy.
 - **ECS adapter layer (Option B):** Bevy stores entities and runs schedules behind Marrow-owned types. Never expose Bevy types, queries or the world. A system can ask only for `Tick`, `Reader` and `Writer`. Only `eng-core::ecs::adapter` imports `bevy_ecs`. Pin it exactly and isolate upgrades to the pin, adapter and its tests. See [LLD 01a](docs/lld/01a-ecs-adapter.md).
 - **Brick contract:** each brick has a `brick.toml` declaring name, version, `provides` (capabilities), its systems and their order, events, and controls. It never names another brick; only the game orders bricks against each other. A host write control validates typed parameters and queues the brick's declared event for its assigned tick. Bricks cannot call controls ([D043](docs/wiki/decisions.md#d043)).
@@ -80,14 +80,14 @@ When Ben corrects a design, add or sharpen a rule here, a question and a case wi
 - **System graph:** `eng graph` writes `graph.json`, a read-only HTML page and Mermaid text showing the kernel, the bricks a game uses, how they connect and each brick's status (planned, LLD written, in progress, implemented, tests passing or failing). Planned bricks get manifests with status `planned`, so the graph is also the development tracker.
 - **Export:** `eng build --target windows|macos|linux|web` generates a runner that links exactly the bricks a game lists, packs assets, and builds per platform on native CI runners.
 
-## Rules for brick code (so Narrow can compile to it later)
+## Rules for brick code
 
 - Work only through the brick's own systems and events. Never call a control or name or depend on another brick ([D036](docs/wiki/decisions.md#d036), [D043](docs/wiki/decisions.md#d043)).
 - Never handle an entity or its values. Announce what happened and let the entity react. An entity's ID may appear in an event only to say who it is for.
 - Events are immutable. An entity subscribes to events and changes only its own values, one step per tick ([D039](docs/wiki/decisions.md#d039), [D040](docs/wiki/decisions.md#d040)).
 - A brick has no memory: no counters, lists, caches or statics. What must be remembered goes in an entity's values. A system may hold only fixed `Copy` constants.
 - No global mutable state, no wall-clock time, no unseeded randomness.
-- One brick, one crate (native) or one folder (Narrow, later). No imports from another brick's internals.
+- One brick, one crate. No imports from another brick's internals.
 
 ## Guardrails, not reviews
 
@@ -100,7 +100,7 @@ We follow Lauren Tan's (@poteto) approach: trust comes from constraints, not fro
 - Custom lints live in this repo and run with Dylint. Every lint message names the correct replacement and where it lives, so the agent can fix the code in the same turn.
 - Design wrong options out: if something should never happen, make it unrepresentable in the types or unreachable through the API.
 - Do not leave workaround comments or dead code; agents copy patterns they see. Delete instead.
-- Lints that keep firing are candidates for rules in the Narrow language.
+- Lints that keep firing are candidates for the Narrow framework, where the API can make the mistake impossible.
 - When a workflow changes, update the instructions and verification entry point in the same change. Keep this file authoritative; agent-specific instructions must not weaken it.
 
 ## How we build
@@ -165,7 +165,7 @@ An LLD number is assigned once and stays fixed, like a decision ID; when the ord
 
 Build in this order: kernel runtime (01, with 01a, the ECS adapter layer), brick system (02), control API and CLI (03), system graph view (04), scenes, prefabs and reflection (05), platform and GPU (06), the `render-retro` brick (07), input and record/replay (08), assets and hot reload (10), gameplay bricks (11: `collision`, `audio`, `tween`, `hud`, `debug`), testing harness (12), brick packaging and library (14), build and export (15).
 
-Last and entirely optional, both in `narrow-lang`: the Narrow language and dev interpreter (09), then the Narrow to Rust code generator (13). Nothing else in the engine needs them. After step 15 is done, decide from what the project taught us — mistakes that lints cannot stop, compile waits — whether Narrow is worth building at all.
+Last and entirely optional, both in `narrow-lang`: the Narrow framework (09), then Narrow verification (13), which runs its checks in any game project. Nothing else in the engine needs them. After step 15 is done, decide from what the project taught us — mistakes that lints cannot stop, lints that keep firing — whether Narrow is worth building at all.
 
 ## Open decisions (ask Ben)
 
@@ -180,7 +180,7 @@ Last and entirely optional, both in `narrow-lang`: the Narrow language and dev i
 - **Event:** a fact that a brick or an entity announces. It never changes and arrives on the next tick. Only `draw`, which is outside every tick, reads what the latest tick sent.
 - **Capability:** a named slot a brick provides (`renderer`, `physics`); one provider per game.
 - **Control:** a named, typed command the host can call to send a brick's event.
-- **Narrow:** the guardrail language from `narrow-lang`.
+- **Narrow:** the framework from `narrow-lang`: plain Rust with this project's guidelines and guardrails built in. Optional and last.
 - **Graph:** the read-only system graph from `eng graph`.
 
 ## References

@@ -831,3 +831,28 @@ them in process; the windowed proof spawns the real binary.
 **Refused, with the reason:** `--in-place`, `--baseline skip`, trying only a sample of the mutants, and a second test runner that would stop at the first failing test. `checks/consistency.py` refuses every word that is not on the gate's list.
 
 **Not done:** one test program for the other crates; the gate in CI; a way to count a mutant as caught when it fails one test and hangs another; and a check that times a single test. Running the gate after each task needs no change: `bash checks/mutants.sh HEAD` tries what the task changed.
+
+## 26 Narrow becomes a framework
+
+**31 December 2026 | branch `docs/narrow-framework` | main at 63d8f01**
+
+**Question:** does Narrow have to be a language?
+
+Ben's words are from a call, as speech recognition wrote them down.
+
+| Ben asked or directed | Outcome |
+| --- | --- |
+| "what I would like to do is to understand what are the steps that are left in the original plan" | Steps 10, 11, 12, 14 and 15, in that order. Steps 09 and 13, both Narrow, are optional and come after them ([D087](decisions.md#d087)). |
+| "My idea in there is not like it have to be a language. I think it's about more like a framework." and "If I can just do the verification and the guardrails inside the framework, that would be preferable." His example was the Dune framework of Lauren Tan's team | Checked in a transcript of her talk before it was written down: Dune holds constraints and lint rules, and bans `useEffect` in product code. |
+| "we are refactoring for it from being a language to being a framework. That have all of those built-in guidelines and guardrails that we already used and already committed to be inside of it" | Recorded as [D088](decisions.md#d088), which replaces [D003](decisions.md#d003). Steps [09](../lld/09-narrow-framework.md) and [13](../lld/13-narrow-verification.md) are rewritten under their old numbers. |
+| "right now, we push all of those narrow steps, the steps for narrow. We will push it to be on the end of the development" | No change to the order of [D087](decisions.md#d087): both steps stay after step 15. |
+| "Open a pull request to rewrite the steps in order for us to still have those steps in order" | One PR with documents only. No step moves: 10 is next, and 09 and 13 stay last. |
+
+**Open, not approved in words:**
+
+- How the work divides between steps 09 and 13. The two outlines propose the framework first, then its checks in any game project.
+- Dropping the planned crate `eng-script`, which only existed to host the interpreter.
+- Compile waits no longer count as a reason to build Narrow, because a framework does not shorten them.
+- Whether "scripts" leaves the second design principle and [D017](decisions.md#d017), since nothing in the plan is a script any more. Not changed here.
+
+**Next:** step 10, assets and hot reload.

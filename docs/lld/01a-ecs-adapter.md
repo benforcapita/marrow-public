@@ -10,10 +10,10 @@ step 02 ([Brick system](02-brick-system.md)). Follows
 
 ## Outcome
 
-Bricks, generated Narrow code, `eng-control` and tests compile against
-Marrow's own ECS API in `eng-core` and nothing else. Exactly one private
-module inside `eng-core` imports `bevy_ecs`. Upgrading `bevy_ecs` changes that
-module and its tests, and no brick.
+Bricks, `eng-control` and tests compile against Marrow's own ECS API in
+`eng-core` and nothing else. Exactly one private module inside `eng-core`
+imports `bevy_ecs`. Upgrading `bevy_ecs` changes that module and its tests,
+and no brick.
 
 ## Why
 
@@ -29,7 +29,7 @@ steady Marrow API.
 | `eng-core::ecs` (Marrow ECS API) | Public | No. No Bevy type appears in any public signature. |
 | `eng-core::ecs::adapter` | `pub(crate)` | Yes. The only module that does. |
 | `eng-core` runtime (`runtime.rs`, `schedule.rs`) | Private | Only through the adapter. |
-| Every other crate, native bricks and generated code | n/a | No. Depending on `bevy_ecs` directly is a forbidden edge. |
+| Every other crate and every brick | n/a | No. Depending on `bevy_ecs` directly is a forbidden edge. |
 
 ## Public surface
 
@@ -58,7 +58,7 @@ The kernel offers bricks no resource store. All state is in entities
 ([D042](../wiki/decisions.md#d042)), and nothing beyond them is a kernel concern
 ([D017](../wiki/decisions.md#d017)).
 
-Native bricks and generated Narrow systems get events and the tick, never an
+Bricks, written with Narrow or without it, get events and the tick, never an
 entity, a raw world or an escape hatch through a public alias. A reaction gets
 only its own entity's values.
 

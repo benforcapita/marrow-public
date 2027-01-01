@@ -124,7 +124,7 @@ Remaining gap, if any:
 | A brick reaches into an entity | Bricks get a `Brick` with no way to an entity; systems accept only `Tick`, `Reader` and `Writer` | Asking for an entity's values or defining one from a brick fails to compile; sending an event passes. |
 | A brick remembers something between ticks | Systems and reactions must be `Copy`, and a lint rejects statics that hold state | A captured counter fails to compile and a static one fails the lint; fixed `Copy` constants pass. |
 | A brick imports another brick's internals | Remove that edge; check resolved Cargo package identities and declared interfaces | Renaming the forbidden dependency still fails; a shared contract passes. |
-| Release includes the interpreter | Inspect target normal dependencies and packaged artifacts | Development may include it; a release fixture must not. |
+| Release includes a lint, check or build tool | Inspect target normal dependencies and packaged artifacts | Development may include it; a release fixture must not. |
 | Code works locally but not on a supported target | Add the failing target/feature combination to the relevant CI job | Reproduce with the same lockfile, toolchain and flags. |
 | A missing tool, stale fixture or flaky test blocks the loop | Check prerequisites, isolate inputs and record seed/order; fix the cause | Clean setup works; deliberately missing prerequisites produce a specific remedy. Never retry to green. |
 | A waiting branch silently duplicates a decision number or log entry when main appends its own | Merge main into the branch and rerun `checks/verify.sh` before merging the PR; renumber any decision main took first | `test_wiki.py` rejects duplicate decision IDs on the merged tree. |
@@ -187,7 +187,7 @@ have different consumers; do not wrap rustc errors as engine bugs.
 - Run positive and negative fixtures separately from production builds. Assert
   the expected rule ID and span, not just a nonzero exit. A missing plugin,
   unrelated syntax error or no discovered fixtures must fail the harness.
-- If a rule fires repeatedly, reconsider the API or a Narrow language restriction.
+- If a rule fires repeatedly, reconsider the API, or note it for the [Narrow framework](lld/09-narrow-framework.md).
   Retire a redundant lint only after equivalent coverage passes.
 
 ## Development loop
