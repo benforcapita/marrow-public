@@ -137,13 +137,13 @@ session states accept it:
 
 | State | Meaning | Allowed operations |
 | --- | --- | --- |
-| `Offline` | No runtime attached; operates on project files on disk | `new`, `brick new`, `brick list`, `check`, `schema` (static/project), `run` (bounded one-shot), `serve` |
-| `Paused` | Linked runtime initialized and halted cleanly between ticks at tick `T` (`T >= 0`) | `step`, `resume`, `run`, `ctl` (for tick `> T`), `inspect`, `draw`, `schema` (live), `status`, `shutdown` |
-| `Running` | Linked runtime actively advancing ticks in a hosted session | `pause`, `ctl` (for future tick `> opened`), `schema` (live), `status`, `shutdown` |
-| `Failed` | A system or entity returned an error ([D011](../wiki/decisions.md#d011)); `runtime.is_failed()` is true | `schema`, `status`, `shutdown` (all mutating/stepping/draw calls return `runtime.failed`) |
+| `Offline` | No runtime attached; operates on project files on disk | `new`, `brick new`, `brick list`, `asset list`, `asset pack`, `check`, `schema` (static/project), `run` (bounded one-shot), `serve` |
+| `Paused` | Linked runtime initialized and halted cleanly between ticks at tick `T` (`T >= 0`) | `reload`, `step`, `resume`, `run`, `ctl` (for tick `> T`), `inspect`, `draw`, `schema` (live), `status`, `shutdown` |
+| `Running` | Linked runtime actively advancing ticks in a hosted session | `reload` without restart, `pause`, `ctl` (for future tick `> opened`), `schema` (live), `status`, `shutdown` |
+| `Failed` | A system or entity failed ([D011](../wiki/decisions.md#d011)), or the host failed to clear uploads at publication | `reload`, `schema`, `status`, `shutdown`. Use `reload --restart` to start a fresh hosted game |
 
-Calling a session-only command while `Offline` returns
-`session.not_running`. Calling `step`, `resume` or `inspect` while
+While `Offline`, `reload` returns `reload.no_game`. Other session-only
+commands return `session.not_running`. Calling `step`, `resume` or `inspect` while
 `Running` (before pausing) returns `session.invalid_state` with a hint to
 `pause` first (or waits for the next tick boundary only where explicitly
 specified below).
@@ -151,9 +151,10 @@ specified below).
 ## Command set
 
 All commands share canonical names (`new`, `brick.new`, `brick.list`,
-`check`, `graph`, `schema`, `run`, `capture`, `record`, `replay`, `pause`, `step`, `resume`, `draw`, `inspect`,
+`asset.list`, `asset.pack`, `check`, `graph`, `schema`, `run`, `capture`, `record`, `reload`, `replay`, `pause`, `step`, `resume`, `draw`, `inspect`,
 `ctl`, `status`, `shutdown`, `serve`). In `eng-cli`, dotted names map to
-subcommands (`eng brick new`, `eng brick list`); in JSON-RPC and MCP, they
+subcommands (`eng brick new`, `eng brick list`, `eng asset list`,
+`eng asset pack`); in JSON-RPC and MCP, they
 use the canonical name directly.
 
 | Command | Scope | Valid states | Effect | Input schema (key fields) | Result (JSON) | Primary errors |
@@ -161,7 +162,9 @@ use the canonical name directly.
 | `new` | Project | `Offline` | Write | `{ path, name }` | `{ path, name, files: [...] }` | `project.invalid_args`, `project.already_exists`, `io.failed` |
 | `brick.new` | Project | `Offline` | Write | `{ path?, name, provides?: [string] }` | `{ name, path, files: [...] }` | `project.invalid_args`, `brick.invalid_manifest`, `project.already_exists`, `io.failed` |
 | `brick.list` | Project | `Offline`, `Paused`, `Running`, `Failed` | Read | `{ path? }` | `{ bricks: [{ name, version, provides, events, controls, path }] }` | `project.not_found`, `brick.invalid_manifest`, `io.failed` |
-| `check` | Project | `Offline`, `Paused`, `Running`, `Failed` | Read | `{ path? }` | `{ ok: true, bricks: [...], systems: [{ slot, brick, system }] }` | `project.not_found`, `brick.invalid_manifest`, `brick.registration_mismatch`, `brick.competing_providers`, `schedule.*` |
+| `check` | Project | `Offline`, `Paused`, `Running`, `Failed` | Read | `{ path? }` | `{ ok: true, bricks: [...], systems: [{ slot, brick, system }] }` | `project.not_found`, `brick.invalid_manifest`, `brick.registration_mismatch`, `brick.competing_providers`, `schedule.*`, `asset.*`, `scene.*`, `io.failed` |
+| `asset.list` | Project | `Offline`, `Paused`, `Running`, `Failed` | Read | `{ path?, pack? }`, not both | `{ digest, items: [...], files: [...] }` ([LLD 10](10-assets.md#commands)) | `asset.*`, `project.not_found`, `brick.invalid_manifest`, `scene.*`, `io.failed` |
+| `asset.pack` | Project | `Offline`, `Paused`, `Running`, `Failed` | Writes file | `{ out: string, path? }` | `{ path, digest, files: u64, bytes: u64 }` ([LLD 10](10-assets.md#commands)) | `asset.*`, `project.not_found`, `brick.invalid_manifest`, `scene.*`, `io.failed` |
 | `graph` | Hybrid | `Offline`, `Paused`, `Running`, `Failed` | Read | `{ path?, test_results? }` | Canonical `GraphModel` JSON (`schema_version`, `mode`, `project_root`, `nodes`, `edges`, `schedule`, `diagnostics`, `session?`) | `graph.invalid_args`, `graph.invalid_test_results`, `brick.invalid_manifest`, `io.failed` |
 | `schema` | Project / Session | Any | Read | `{ target?: "commands" \| "project" \| "session", path? }` | `{ commands: [...], field_types: [...], controls?: [...] }` | `project.not_found`, `brick.invalid_manifest`, `session.not_running` |
 | `run` | Session / One-shot | `Offline`, `Paused` | Mutates world | `{ headless: bool, frames: u64 }` | `{ frames: u64 }` | `run.invalid_args`, `run.invalid_frames`, `runtime.tick_overflow`, `runtime.system_failed`, `runtime.entity_failed`, `runtime.failed` |
@@ -173,8 +176,9 @@ use the canonical name directly.
 | `ctl` | Session | `Paused`, `Running` | Queues write event | `{ address: string, params: object, tick?: u64 }` | `{ queued: true, address, tick: u64 }` | `session.not_running`, `control.unknown`, `control.invalid_params`, `runtime.failed` |
 | `capture` | Session / One-shot | `Offline`, `Paused` | Mutates world, writes files | `{ frames: [u64], out: string }` | `{ frames: [{ frame, path, width, height }] }` ([LLD 07](07-render-retro.md#capture)) | `capture.invalid_args`, `capture.invalid_frames`, `capture.no_renderer`, `platform.no_picture`, `io.failed`, `runtime.*` |
 | `record` | Session | `Paused`, `Failed` | Writes file | `{ out: string }` | `{ path: string, ticks: u64 }` ([LLD 08](08-input-replay.md)) | `session.not_running`, `session.invalid_state`, `record.invalid_args`, `record.late_start`, `io.failed` |
+| `reload` | Session | `Paused`, `Failed`, `Running` without restart | Stages content or replaces the world | `{ restart?: bool }` | `{ state, digest, changed, from_tick?, reasons? }` ([LLD 10](10-assets.md#commands)) | `reload.invalid_args`, `reload.no_game`, `reload.rebuild_needed`, `session.invalid_state`, `asset.*`, `scene.*`, `brick.*`, `io.failed` |
 | `replay` | Session / One-shot | `Offline` (only through a host with a game), `Paused` | Mutates world, writes files | `{ file: string, until?: u64, frames?: [u64], out?: string }` | `{ tick: u64, same_end: bool\|null, frames: [...] }` ([LLD 08](08-input-replay.md)) | `replay.invalid_args`, `replay.invalid_file`, `replay.different_start`, `replay.already_started`, `replay.no_game`, `capture.invalid_frames`, `capture.no_renderer`, `io.failed`, `runtime.*` |
-| `status` | Session | Any | Read | `{}` | `{ state, tick: u64, pending_controls: u64, failed: bool }` | (none) |
+| `status` | Session | Any | Read | `{}` | `{ state, tick: u64, pending_controls: u64, failed: bool, assets?: { published, staged, rejected } }` | (none) |
 | `shutdown` | Session | `Paused`, `Running`, `Failed` | Stops session | `{}` | `{ stopped: true, tick: u64 }` | `session.not_running` |
 | `serve` | Transport | `Offline` (CLI entry) | Hosts session | `{ transport: "jsonrpc" \| "mcp", stdio?: bool, listen?: string }` | Transport stream until shutdown | `serve.invalid_args`, `io.failed` |
 
@@ -185,11 +189,14 @@ use the canonical name directly.
 | `eng new <path>` | `--name <kebab-name>`; the folder name otherwise |
 | `eng brick new <name>` | `--path <dir>`, `--provides <capability>` (repeatable) |
 | `eng brick list`, `eng check` | `--path <dir>` |
+| `eng asset list` | `--path <dir>` or `--pack <file>`, `--connect <host:port>` |
+| `eng asset pack` | `--out <file>`, `--path <dir>` |
 | `eng schema` | `--target commands\|project\|session`, `--path <dir>`, `--connect <host:port>` |
 | `eng run` | `--headless`, `--frames N` |
 | `eng step` | `--frames N`, `--connect <host:port>` |
 | `eng capture` | `--frames N,N,...`, `--out <dir>`, `--connect <host:port>` |
 | `eng record` | `--out <file>`, `--connect <host:port>` |
+| `eng reload` | `--restart`, `--connect <host:port>` |
 | `eng replay` | `--file <file>`, `--until N`, `--frames N,N,...`, `--out <dir>`, `--connect <host:port>` |
 | `eng ctl <address>` | `--tick N`, `--params <json>`, `--connect <host:port>` |
 | `eng inspect` | `--kind <kind>`, `--entity <id>`, `--connect <host:port>` |
@@ -214,7 +221,22 @@ The flags of `eng graph` are in [LLD 04](04-system-graph.md).
 - **`check`:** parses `game.toml` and discovered `brick.toml` files, runs
   `eng_brick::resolve`, and returns the ordered system plan (`slot`,
   `brick`, `system`). Surfaces the exact `ManifestError` code, message,
-  hint, `file` and `line` on any failure.
+  hint, `file` and `line` on any failure. It also loads every asset and
+  expands every scene and prefab ([LLD 10](10-assets.md#loading)), all from
+  one copy of the files, and reports the first mistake.
+- **`asset.list`, `asset.pack`:** make the same copy, without the bricks.
+  `asset.pack` replaces the file in `out` only when the whole pack is
+  written, so a pack that fails keeps the old one. With no arguments in a
+  hosted session, `asset.list` reads the published revision.
+- **`reload`** checks a new revision. A compatible edit takes effect when the
+  next tick opens, before its calls. An unchanged revision or one that needs
+  a restart clears the staged edit. A rejected edit leaves both revisions
+  intact. `status.assets` reports the published digest, the staged digest and
+  tick, and the last rejection. Stock and offline commands return
+  `reload.no_game` for a valid reload request.
+- **`reload --restart`** replaces the world and its recording only after
+  startup succeeds. The new game starts paused at tick 0. Pause a running
+  game first. See [LLD 10](10-assets.md#a-changed-scene).
 - **`schema`:** returns self-describing JSON schemas for all registered
   `eng-control` commands, the six `FieldType` variants (`bool`, `i64`,
   `u64`, `f32`, `string`, `entity`), and — when invoked against a project
@@ -354,8 +376,9 @@ omitted when `None`, matching [LLD 01](01-kernel-runtime.md#cli-and-failure-cont
 
 The kernel's codes are in [LLD 01](01-kernel-runtime.md#cli-and-failure-contract)
 and [LLD 02](02-brick-system.md), scene codes in
-[LLD 05](05-scenes.md#diagnostic-codes) and platform codes in
-[LLD 06](06-platform.md#failure-cases-and-diagnostic-codes). The rest are
+[LLD 05](05-scenes.md#diagnostic-codes), platform codes in
+[LLD 06](06-platform.md#failure-cases-and-diagnostic-codes) and asset codes in
+[LLD 10](10-assets.md#failures). The rest are
 here, with the class that sets their exit code and JSON-RPC code above.
 `checks/consistency.py` fails when the code gains one that no LLD names.
 

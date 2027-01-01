@@ -1,7 +1,7 @@
 //! A library is checked once, when it is finished, so nothing that reads it
 //! later can meet broken content.
 
-use eng_assets::{AssetError, Font, Image, Library, Map, Mesh, Sprite, Vertex};
+use eng_assets::{AssetError, Font, Image, Items, Library, Map, Mesh, Sprite, Vertex, share};
 
 type Checked = Result<(), AssetError>;
 type Change = Box<dyn FnOnce(&mut Library)>;
@@ -70,7 +70,7 @@ fn font() -> Font {
 }
 
 /// A complete library after `change`, which may break one thing.
-fn library(change: impl FnOnce(&mut Library)) -> Result<eng_assets::Content, AssetError> {
+fn library(change: impl FnOnce(&mut Library)) -> Result<Items, AssetError> {
     let mut library = Library::new();
     library.image("sheet", image(64, 64));
     change(&mut library);
@@ -85,15 +85,15 @@ fn rejected(change: impl FnOnce(&mut Library)) -> Option<(&'static str, String)>
 
 #[test]
 fn a_complete_library_returns_each_item_and_can_be_shared() -> Checked {
-    let content = library(|library| {
+    let (content, _) = share(library(|library| {
         library
             .sprite("hero/run", sprite())
             .map("level1", map())
             .mesh("crate", mesh())
             .font("small", font());
-    })?;
-    let copy = content;
-    assert_eq!(content.image("sheet").map(|image| image.width), Some(64));
+    })?);
+    let copy = content.read();
+    assert_eq!(copy.image("sheet").map(|image| image.width), Some(64));
     assert_eq!(copy.sprite("hero/run"), Some(&sprite()));
     assert_eq!(copy.map("level1"), Some(&map()));
     assert_eq!(copy.mesh("crate"), Some(&mesh()));

@@ -1,9 +1,10 @@
 use std::io::{BufRead, BufReader, BufWriter, ErrorKind, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::ops::Deref;
+use std::sync::{Arc, Weak};
 use std::thread;
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde_json::{Value, json};
 
 use crate::dispatch::{Request, dispatch_offline};
@@ -183,6 +184,61 @@ pub fn serve_reader_writer(
     }
 }
 
+/// A client's connection to [`serve_listener`]. Dropping it disconnects at once.
+///
+/// Closing a plain [`TcpStream`] disconnects only when the last copy of its
+/// file descriptor closes. A process that is being spawned holds a copy until
+/// it starts its program, and the server cannot tell that from an idle client.
+pub struct Connection(TcpStream);
+
+impl Connection {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one caller, whose drop shuts the connection down"
+    )]
+    pub fn open(addr: impl ToSocketAddrs) -> std::io::Result<Self> {
+        TcpStream::connect(addr).map(Self)
+    }
+}
+
+impl Deref for Connection {
+    type Target = TcpStream;
+
+    fn deref(&self) -> &TcpStream {
+        &self.0
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(Shutdown::Both);
+    }
+}
+
+struct ActiveClient {
+    socket: Weak<TcpStream>,
+    worker: thread::JoinHandle<bool>,
+}
+
+impl ActiveClient {
+    fn connected(&self) -> bool {
+        let Some(socket) = self.socket.upgrade() else {
+            return false;
+        };
+        let events = PollFlags::RDNORM;
+        let closed = PollFlags::HUP | PollFlags::ERR;
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "freebsd",
+            target_os = "illumos"
+        ))]
+        let (events, closed) = (events | PollFlags::RDHUP, closed | PollFlags::RDHUP);
+        let mut fds = [PollFd::new(socket.as_ref(), events)];
+        poll(&mut fds, Some(&Timespec::default())).is_err() || !fds[0].revents().intersects(closed)
+    }
+}
+
 /// Serves line-delimited JSON-RPC 2.0 over an already-bound TCP listener.
 ///
 /// Disconnecting a client drops only that socket; the session and any
@@ -193,15 +249,10 @@ pub fn serve_listener(
     session: Option<&SessionHandle>,
     listener: &TcpListener,
 ) -> Result<(), EngineError> {
-    let busy = Arc::new(AtomicBool::new(false));
-    let shutdown = Arc::new(AtomicBool::new(false));
     let local_addr = listener.local_addr().ok();
-    let mut active_thread: Option<thread::JoinHandle<()>> = None;
+    let mut active: Option<ActiveClient> = None;
 
     for incoming in listener.incoming() {
-        if shutdown.load(Ordering::Acquire) {
-            break;
-        }
         let stream = match incoming {
             Ok(stream) => stream,
             Err(err)
@@ -215,8 +266,8 @@ pub fn serve_listener(
                 continue;
             }
             Err(err) => {
-                if let Some(handle) = active_thread.take() {
-                    let _ = handle.join();
+                if let Some(client) = active {
+                    let _ = client.worker.join();
                 }
                 return Err(EngineError::io(
                     "io.failed",
@@ -225,13 +276,7 @@ pub fn serve_listener(
                 ));
             }
         };
-        if shutdown.load(Ordering::Acquire) {
-            break;
-        }
-        if busy
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        if active.as_ref().is_some_and(ActiveClient::connected) {
             let mut writer = BufWriter::new(stream);
             let err = EngineError::session_state(
                 "session.busy",
@@ -244,41 +289,28 @@ pub fn serve_listener(
             );
             continue;
         }
-        if shutdown.load(Ordering::Acquire) {
-            busy.store(false, Ordering::Release);
+        if let Some(client) = active.take()
+            && matches!(client.worker.join(), Ok(true))
+        {
             break;
         }
-        if let Some(handle) = active_thread.take() {
-            let _ = handle.join();
-        }
-        let Ok(write_stream) = stream.try_clone() else {
-            busy.store(false, Ordering::Release);
-            continue;
-        };
+        let stream = Arc::new(stream);
+        let socket = Arc::downgrade(&stream);
         let client_session = session.cloned();
-        let busy_flag = Arc::clone(&busy);
-        let shutdown_flag = Arc::clone(&shutdown);
-        let wake_addr = local_addr;
-        active_thread = Some(thread::spawn(move || {
-            let reader = BufReader::new(stream);
-            let writer = BufWriter::new(write_stream);
-            // Treat per-client socket errors (such as ECONNRESET) as a disconnect
-            // so the live session and queued controls stay intact for the next client.
+        let worker = thread::spawn(move || {
+            let reader = BufReader::new(stream.as_ref());
+            let writer = BufWriter::new(stream.as_ref());
             let stopped = matches!(
                 serve_reader_writer(client_session.as_ref(), reader, writer, false),
                 Ok(true)
             );
-            if stopped {
-                shutdown_flag.store(true, Ordering::Release);
+            drop(stream);
+            if stopped && let Some(addr) = local_addr {
+                let _ = Connection::open(addr);
             }
-            busy_flag.store(false, Ordering::Release);
-            if stopped && let Some(addr) = wake_addr {
-                let _ = TcpStream::connect(addr);
-            }
-        }));
-    }
-    if let Some(handle) = active_thread.take() {
-        let _ = handle.join();
+            stopped
+        });
+        active = Some(ActiveClient { socket, worker });
     }
     Ok(())
 }

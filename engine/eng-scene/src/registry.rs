@@ -77,6 +77,7 @@ pub struct FieldSpec {
     pub optional: bool,
     pub default: Option<SceneValue>,
     pub target_kind: Option<String>,
+    pub asset: Option<String>,
 }
 
 /// The declared shape of one entity kind: its name and its fields.
@@ -186,6 +187,21 @@ impl TypeRegistry {
                         spec.name
                     ),
                     "Set target_kind only on entity fields.",
+                ));
+            }
+            if let Some(kind) = &spec.asset
+                && (spec.field_type != SceneFieldType::String
+                    || !matches!(
+                        kind.as_str(),
+                        "image" | "sprite" | "map" | "mesh" | "font" | "clip"
+                    ))
+            {
+                return Err(invalid(
+                    format!(
+                        "Field {:?} cannot reference asset kind {kind:?}.",
+                        spec.name
+                    ),
+                    "Set asset only on a string field, using image, sprite, map, mesh, font or clip.",
                 ));
             }
             if let Some(default) = &spec.default {

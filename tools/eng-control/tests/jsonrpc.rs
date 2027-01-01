@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Cursor, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::thread;
+use std::time::Duration;
 
 use eng_brick::{GameManifest, NativeBrick, link, publish};
+use eng_control::jsonrpc::Connection;
 use eng_control::recording::Recorded;
 use eng_control::{SessionHandle, jsonrpc};
 use eng_core::InspectValue;
@@ -95,6 +97,64 @@ fn jsonrpc_stdio_handles_errors_controls_inspect_and_eof_shutdown()
 }
 
 #[test]
+fn tcp_serves_back_to_back_single_request_clients() -> Result<(), Box<dyn std::error::Error>> {
+    let session = SessionHandle::start_empty()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let server = thread::spawn(move || jsonrpc::serve_listener(Some(&session), &listener));
+
+    let methods = std::iter::repeat_n("status", 256).chain(["shutdown"]);
+    for (id, method) in methods.enumerate() {
+        let client = Connection::open(addr)?;
+        client.set_read_timeout(Some(Duration::from_secs(5)))?;
+        writeln!(
+            &*client,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": id, "method": method})
+        )?;
+        let mut reader = BufReader::new(&*client);
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        let reply: Value = serde_json::from_str(&line)?;
+        assert_eq!(reply["id"], id, "{reply}");
+        assert_eq!(reply["result"]["tick"], 0, "{reply}");
+        if method == "shutdown" {
+            assert_eq!(reply["result"]["stopped"], true);
+            assert_eq!(reader.read_line(&mut line)?, 0);
+        }
+    }
+    server.join().map_err(|_panic| "server panicked")??;
+    Ok(())
+}
+
+#[test]
+fn a_copy_of_a_disconnected_clients_socket_does_not_keep_the_session_busy()
+-> Result<(), Box<dyn std::error::Error>> {
+    let session = SessionHandle::start_empty()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let server = thread::spawn(move || jsonrpc::serve_listener(Some(&session), &listener));
+
+    let mut copies_in_spawned_processes = Vec::new();
+    for method in ["status", "status", "shutdown"] {
+        let client = Connection::open(addr)?;
+        client.set_read_timeout(Some(Duration::from_secs(5)))?;
+        copies_in_spawned_processes.push(client.try_clone()?);
+        writeln!(
+            &*client,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": 1, "method": method})
+        )?;
+        let mut line = String::new();
+        BufReader::new(&*client).read_line(&mut line)?;
+        let reply: Value = serde_json::from_str(&line)?;
+        assert_eq!(reply["result"]["tick"], 0, "{reply}");
+    }
+    server.join().map_err(|_panic| "server panicked")??;
+    Ok(())
+}
+
+#[test]
 fn tcp_client_disconnect_preserves_session_and_queued_controls()
 -> Result<(), Box<dyn std::error::Error>> {
     let session = counter_session()?;
@@ -106,9 +166,9 @@ fn tcp_client_disconnect_preserves_session_and_queued_controls()
 
     // Client 1 queues a control for tick 1, receives ack, then disconnects.
     {
-        let mut client1 = TcpStream::connect(addr)?;
+        let client1 = Connection::open(addr)?;
         writeln!(
-            client1,
+            &*client1,
             "{}",
             json!({
                 "jsonrpc": "2.0",
@@ -117,28 +177,27 @@ fn tcp_client_disconnect_preserves_session_and_queued_controls()
                 "params": { "address": "counter/bump", "tick": 1, "params": { "amount": 11 } }
             })
         )?;
-        client1.flush()?;
-        let mut reader = BufReader::new(client1);
+        let mut reader = BufReader::new(&*client1);
         let mut line = String::new();
         reader.read_line(&mut line)?;
         let resp: Value = serde_json::from_str(&line)?;
         assert_eq!(resp["result"]["queued"], true);
 
         // While client1 is still connected, a second client is refused immediately with session.busy.
-        let rival = TcpStream::connect(addr)?;
-        let mut rival_reader = BufReader::new(rival);
+        let rival = Connection::open(addr)?;
+        rival.set_read_timeout(Some(Duration::from_secs(5)))?;
+        let mut rival_reader = BufReader::new(&*rival);
         let mut rival_line = String::new();
         rival_reader.read_line(&mut rival_line)?;
         let rival_resp: Value = serde_json::from_str(&rival_line)?;
         assert_eq!(rival_resp["error"]["data"]["code"], "session.busy");
     }
-    thread::sleep(std::time::Duration::from_millis(15));
 
     // Client 2 steps, inspects the queued control's effect, and shuts down.
     {
-        let client2 = TcpStream::connect(addr)?;
-        let mut writer = client2.try_clone()?;
-        let mut reader = BufReader::new(client2);
+        let client2 = Connection::open(addr)?;
+        let mut writer = &*client2;
+        let mut reader = BufReader::new(&*client2);
 
         for req in [
             json!({"jsonrpc": "2.0", "id": 2, "method": "step", "params": {"frames": 1}}),

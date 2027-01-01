@@ -51,6 +51,20 @@ const LIVE_STATES: &[&str] = &["paused", "running", "failed"];
 
 const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
+        name: "asset.list",
+        scope: "project",
+        valid_states: ALL_STATES,
+        effect: "read",
+        description: "List the items, scenes and prefabs of a project folder or a pack, with who uses whom.",
+    },
+    CommandSpec {
+        name: "asset.pack",
+        scope: "project",
+        valid_states: ALL_STATES,
+        effect: "write_fs",
+        description: "Check a project and write its files as one pack into `out`, replacing one that is there.",
+    },
+    CommandSpec {
         name: "brick.list",
         scope: "project",
         valid_states: ALL_STATES,
@@ -76,7 +90,7 @@ const COMMANDS: &[CommandSpec] = &[
         scope: "project",
         valid_states: ALL_STATES,
         effect: "read",
-        description: "Validate game.toml, brick manifests and scene files and resolve the system plan.",
+        description: "Validate game.toml, brick manifests, assets and scene files and resolve the system plan.",
     },
     CommandSpec {
         name: "ctl",
@@ -126,6 +140,13 @@ const COMMANDS: &[CommandSpec] = &[
         valid_states: &["paused", "failed"],
         effect: "write_fs",
         description: "Write the control calls the game received since tick 0 as one recording file.",
+    },
+    CommandSpec {
+        name: "reload",
+        scope: "session",
+        valid_states: LIVE_STATES,
+        effect: "session_state",
+        description: "Stage content for the next tick, or restart a paused or failed game at tick 0.",
     },
     CommandSpec {
         name: "replay",
@@ -221,6 +242,23 @@ pub fn command_input_schema_for_mode(name: &str, live: bool) -> Value {
                 "path": { "type": "string" }
             }
         }),
+        "asset.list" => json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "path": { "type": "string", "minLength": 1, "description": "A project folder. Not together with `pack`." },
+                "pack": { "type": "string", "minLength": 1, "description": "A pack file. Not together with `path`." }
+            }
+        }),
+        "asset.pack" => json!({
+            "type": "object",
+            "required": ["out"],
+            "additionalProperties": false,
+            "properties": {
+                "out": { "type": "string", "minLength": 1 },
+                "path": { "type": "string", "minLength": 1 }
+            }
+        }),
         "graph" => {
             if live {
                 json!({
@@ -308,6 +346,11 @@ pub fn command_input_schema_for_mode(name: &str, live: bool) -> Value {
             "properties": {
                 "out": { "type": "string", "minLength": 1 }
             }
+        }),
+        "reload" => json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "restart": { "type": "boolean" } }
         }),
         "replay" => json!({
             "type": "object",

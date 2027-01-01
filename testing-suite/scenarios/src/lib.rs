@@ -5,6 +5,7 @@
 pub mod commands;
 pub mod deep;
 mod entities;
+pub mod gallery;
 pub mod gpu;
 pub mod retro;
 mod walk;

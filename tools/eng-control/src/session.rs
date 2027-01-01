@@ -136,7 +136,7 @@ fn descriptors_to_info(descriptors: &[ControlDescriptor]) -> Vec<ControlInfo> {
 pub const MAX_STEP_FRAMES: u64 = 10_000;
 
 fn run_worker(mut recorded: Recorded, mut take: Option<TakePicture>, rx: Receiver<SessionMsg>) {
-    let mut state = if recorded.runtime().is_failed() {
+    let mut state = if recorded.is_failed() {
         SessionState::Failed
     } else {
         SessionState::Paused
@@ -225,7 +225,13 @@ fn handle_message(
     deferred: &mut VecDeque<SessionMsg>,
 ) -> (Result<Value, EngineError>, bool) {
     match request.command.as_str() {
-        "brick.list" | "check" => (dispatch_offline(request), false),
+        "asset.list"
+            if request.params == json!({})
+                && let Some(hosted) = &runtime.hosted =>
+        {
+            (Ok(hosted.published.listing()), false)
+        }
+        "brick.list" | "check" | "asset.list" | "asset.pack" => (dispatch_offline(request), false),
         "new" | "brick.new" => (
             Err(EngineError::session_state(
                 "session.invalid_state",
@@ -236,6 +242,10 @@ fn handle_message(
         ),
         "schema" => (handle_schema(runtime, &request.params), false),
         "graph" => (handle_graph(runtime, *state, &request.params), false),
+        "reload" => (
+            handle_reload(runtime, state, last_error, &request.params),
+            false,
+        ),
         "status" => (
             handle_status(runtime, *state, last_error.as_ref(), &request.params),
             false,
@@ -334,6 +344,24 @@ fn handle_graph(
     })
 }
 
+fn handle_reload(
+    runtime: &mut Recorded,
+    state: &mut SessionState,
+    last_error: &mut Option<EngineError>,
+    params: &Value,
+) -> Result<Value, EngineError> {
+    let restart = crate::reload::restart_flag(params)?;
+    if restart && *state == SessionState::Running {
+        require_paused(*state, "reload --restart")?;
+    }
+    let answer = runtime.reload(restart)?;
+    if restart {
+        *state = SessionState::Paused;
+        *last_error = None;
+    }
+    Ok(answer)
+}
+
 fn handle_status(
     runtime: &Recorded,
     state: SessionState,
@@ -355,6 +383,9 @@ fn handle_status(
         "failed".into(),
         json!(state == SessionState::Failed || live.is_failed()),
     );
+    if let Some(hosted) = &runtime.hosted {
+        payload.insert("assets".into(), hosted.status());
+    }
     if let Some(err) = last_error {
         payload.insert("error".into(), json!(err));
     }
@@ -403,7 +434,7 @@ fn run_bounded_ticks(
         match runtime.step() {
             Ok(_) => ran += 1,
             Err(err) => {
-                if runtime.runtime().is_failed() {
+                if runtime.is_failed() {
                     *last_error = Some(err.clone());
                     *state = SessionState::Failed;
                 }
@@ -489,7 +520,7 @@ fn handle_capture(
     let limit = Some(MAX_STEP_FRAMES);
     let shots = capture_within(runtime, take, &order.frames, &order.out, limit);
     if let Err(error) = &shots
-        && runtime.runtime().is_failed()
+        && runtime.is_failed()
     {
         *last_error = Some(error.clone());
         *state = SessionState::Failed;
@@ -548,7 +579,7 @@ fn handle_replay(
             // though the replay is a success. `status` names it like every
             // other failure.
             if let Some(code) = value.get("failed").and_then(Value::as_str)
-                && runtime.runtime().is_failed()
+                && runtime.is_failed()
             {
                 *state = SessionState::Failed;
                 *last_error = Some(EngineError::new(
@@ -560,7 +591,7 @@ fn handle_replay(
             }
         }
         Err(error) => {
-            if runtime.runtime().is_failed() {
+            if runtime.is_failed() {
                 *last_error = Some(error.clone());
                 *state = SessionState::Failed;
             }
@@ -646,7 +677,7 @@ fn handle_draw(
     match runtime.draw() {
         Ok(()) => Ok(json!({ "tick": runtime.runtime().tick().0 })),
         Err(err) => {
-            if runtime.runtime().is_failed() {
+            if runtime.is_failed() {
                 *last_error = Some(err.clone());
                 *state = SessionState::Failed;
             }
@@ -660,8 +691,6 @@ fn handle_ctl(
     state: SessionState,
     params: &Value,
 ) -> Result<Value, EngineError> {
-    // Every path that marks the session failed comes with a poisoned runtime,
-    // and `enqueue` itself refuses a poisoned runtime with the same code.
     if state == SessionState::Failed {
         return Err(EngineError::new(
             crate::ErrorClass::Runtime,

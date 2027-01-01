@@ -37,15 +37,15 @@ pub struct Corner {
 }
 
 pub enum Shape<'a> {
-    Mesh(&'a str, &'static Mesh),
-    Map(&'a str, &'static Map, &'static Image),
+    Mesh(&'a str, &'a Mesh),
+    Map(&'a str, &'a Map, &'a Image),
     /// Some of [`World::faces`].
     Faces(Range<u32>),
 }
 
 pub struct Thing<'a> {
     pub shape: Shape<'a>,
-    pub image: Option<(&'static str, &'static Image)>,
+    pub image: Option<(&'a str, &'a Image)>,
     /// From the shape to the camera: four columns.
     pub place: [[f32; 4]; 4],
     /// From the shape's normals to the world, for a thing that takes light.
@@ -137,8 +137,8 @@ fn placed(turn: &Matrix, size: f64, at: Vector) -> Option<[[f32; 4]; 4]> {
 
 /// A sprite or a map, which the 2D order puts in front of others in its plane.
 enum Upright<'s, 'a> {
-    Sprite(&'s (&'a crate::DrawSprite, Found<eng_assets::Sprite>)),
-    Map(&'s (&'a crate::DrawMap, Found<Map>)),
+    Sprite(&'s (&'a crate::DrawSprite, Found<'a, eng_assets::Sprite>)),
+    Map(&'s (&'a crate::DrawMap, Found<'a, Map>)),
 }
 
 impl Upright<'_, '_> {

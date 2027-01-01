@@ -8,9 +8,9 @@ use crate::requests::{Found, Scene};
 use crate::text;
 
 /// A part of an image and the place on the screen that it fills, pixel by pixel.
-pub struct Quad {
-    pub image: &'static str,
-    pub pixels: &'static eng_assets::Image,
+pub struct Quad<'a> {
+    pub image: &'a str,
+    pub pixels: &'a eng_assets::Image,
     /// The top left of the part in the image.
     pub from: (u32, u32),
     pub size: (u32, u32),
@@ -72,7 +72,7 @@ pub fn compare(a: &Depth, b: &Depth) -> Ordering {
 }
 
 /// The text of a scene, which lies on the screen in 2D and in 3D.
-pub fn text(scene: &Scene, width: u64, height: u64) -> Vec<Quad> {
+pub fn text<'a>(scene: &Scene<'a>, width: u64, height: u64) -> Vec<Quad<'a>> {
     let window = Window {
         width: width as i64,
         height: height as i64,
@@ -84,7 +84,7 @@ pub fn text(scene: &Scene, width: u64, height: u64) -> Vec<Quad> {
 }
 
 /// The whole picture, back to front.
-pub fn arrange(scene: &Scene, view: &View2d) -> Vec<Quad> {
+pub fn arrange<'a>(scene: &Scene<'a>, view: &View2d) -> Vec<Quad<'a>> {
     let focus = scene
         .focus
         .map_or((0, 0), |focus| (pixel(focus.x), pixel(focus.y)));
@@ -169,10 +169,9 @@ mod tests {
             height: 6,
             center: (0, 0),
         };
-        let pixels: &'static eng_assets::Image = Box::leak(Box::new(IMAGE));
         window.shows(&Quad {
             image: "",
-            pixels,
+            pixels: &IMAGE,
             from: (0, 0),
             size: (2, 3),
             to,

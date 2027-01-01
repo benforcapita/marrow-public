@@ -109,6 +109,81 @@ fn the_store_creates_a_resource_once() -> Result<(), GpuError> {
 }
 
 #[test]
+fn forgotten_textures_are_made_again() -> Result<(), GpuError> {
+    let session = Session::create(&OFFSCREEN, AdapterOverride::Auto)?;
+    let access = session.access();
+    let mut filled = 0u32;
+    let mut draw = || {
+        access.frame(|frame| {
+            frame.texture("image/hero", |device, _| {
+                filled += 1;
+                device.create_texture(&wgpu::TextureDescriptor {
+                    label: None,
+                    size: wgpu::Extent3d::default(),
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+            });
+        })
+    };
+    draw()?;
+    access.forget_uploads()?;
+    draw()?;
+    assert_eq!(filled, 2, "the old texture stayed on the device");
+    Ok(())
+}
+
+#[test]
+fn forgetting_uploads_remakes_buffers_and_keeps_pipelines() -> Result<(), GpuError> {
+    let session = Session::create(&OFFSCREEN, AdapterOverride::Auto)?;
+    let access = session.access();
+    let (mut buffers, mut pipelines) = (0u32, 0u32);
+    let mut draw = || {
+        access.frame(|frame| {
+            frame.buffer("mesh/hero", |device, _| {
+                buffers += 1;
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: None,
+                    size: 4,
+                    usage: wgpu::BufferUsages::VERTEX,
+                    mapped_at_creation: false,
+                })
+            });
+            frame.pipeline("solid-red", |device| {
+                pipelines += 1;
+                solid_red(device)
+            });
+        })
+    };
+    draw()?;
+    access.forget_uploads()?;
+    draw()?;
+    assert_eq!((buffers, pipelines), (2, 1));
+    Ok(())
+}
+
+#[test]
+fn forgetting_uploads_inside_a_frame_is_refused() -> Result<(), GpuError> {
+    let session = Session::create(&OFFSCREEN, AdapterOverride::Auto)?;
+    let access = session.access();
+    let mut nested = None;
+    access.frame(|_| nested = access.forget_uploads().err().map(|e| e.code))?;
+    assert_eq!(nested, Some("platform.reentrant_frame"));
+    Ok(())
+}
+
+#[test]
+fn a_dormant_session_has_no_uploads_to_forget() -> Result<(), GpuError> {
+    let session = Session::create(&Mode::Dormant, AdapterOverride::None)?;
+    session.access().forget_uploads()
+}
+
+#[test]
 fn recreation_rebuilds_pipelines_after_device_destroy() -> Result<(), GpuError> {
     let session = Session::create(&OFFSCREEN, AdapterOverride::Auto)?;
     let access = session.access();

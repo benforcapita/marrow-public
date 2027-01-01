@@ -12,9 +12,9 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 | Product | [Kernel and bricks](#d001), [Five-part kernel](#d017), [Default bricks and order](#d020), [Responsiveness first](#d024), [Agent interface](#d002), [LLD 03 approved](#d056), [LLD 04 approved](#d057), [LLD 05 approved](#d058), [Schema, loader and prefab grammar agree](#d060), [Renderer](#d004), [MIT license](#d054), [Narrow optional and last](#d087), [Narrow is a framework](#d088) (replaces [D003](#d003)) |
 | ECS | [Backend](#d005), [Option B](#d006), [System parameters](#d019) |
 | Bricks | [Independent systems](#d036), [Entity creation](#d037), [Entities change themselves](#d039), [One step per tick](#d040), [Built into the API](#d041), [No memory in bricks](#d042), [LLD 02 approved](#d043), [Linking](#d044), [Host controls](#d045), [Resolver](#d038), [Same-phase order](#d030), [Manifest and resolution](#d031), [Typed control bus](#d032), [Shared infrastructure only](#d033), [Manifest parsing](#d034), [No self-send](#d049), [Known targets, no brick names](#d050), [Settings are entities](#d055) |
-| Runtime | [Host errors](#d059), [World restore](#d062), [Kinds spawn by name](#d079), [Time](#d007), [Randomness](#d018) (replaces [D008](#d008)), [Phases](#d021), [Separate ticks](#d027) (replaces [D022](#d022), [D023](#d023), [D025](#d025)), [Events](#d009), [Event timing](#d028) (replaces [D026](#d026)), [Scheduling](#d010), [Failures](#d011), [CLI](#d012), [Plain-value events](#d048), [Newest-event drawing](#d080) (replaces [D051](#d051)) |
+| Runtime | [Host errors](#d059), [World restore](#d062), [Kinds spawn by name](#d079), [Time](#d007), [Randomness](#d018) (replaces [D008](#d008)), [Phases](#d021), [Separate ticks](#d027) (replaces [D022](#d022), [D023](#d023), [D025](#d025)), [Events](#d009), [Event timing](#d028) (replaces [D026](#d026)), [Scheduling](#d010), [Failures](#d011), [CLI](#d012), [Plain-value events](#d048), [Newest-event drawing](#d080) (replaces [D051](#d051)), [Changed scenes need a new world](#d091), [Recordings keep their packs](#d098) |
 | Development | [Testing suite](#d029), [Guardrails](#d013), [Toolchains](#d014), [Dependency checks](#d015), [Wiki](#d016), [Conversation record](#d035), [Build workflow](#d046), [Tight gates](#d047), [Real test bricks](#d052), [Lint overrides and aliases](#d053), [Non-UTF-8 directory escaping](#d061), [Vendored dev process](#d063), [Review mistakes as checks](#d067), [Designs answer the vision](#d070), [Independent design review](#d072), [Tool-sent keys count](#d074), [Links that outsiders can open](#d078), [The aba-b stack](#d085), [A faster mutation gate](#d086), [One test program for four more crates](#d089) |
-| Platform | [GPU handoff](#d064), [LLD 06 approved](#d065), [Repeated device loss limit](#d066), [Renderer content and capture](#d068), [Entities tell the renderer](#d069), [LLD 07 approved, then restarted](#d071), [Restarted LLD 07 approved](#d073), [Maps and sizes in 3D](#d075), [2D and 3D stay one brick](#d076), [Number limits and leaning sprites](#d077), [A brick maps keys](#d081), [LLD 08 approved](#d082), [Entities receive drawing commands](#d083), [A click keeps its place](#d084) |
+| Platform | [GPU handoff](#d064), [LLD 06 approved](#d065), [Repeated device loss limit](#d066), [Renderer content and capture](#d068), [Entities tell the renderer](#d069), [LLD 07 approved, then restarted](#d071), [Restarted LLD 07 approved](#d073), [Maps and sizes in 3D](#d075), [2D and 3D stay one brick](#d076), [Number limits and leaning sprites](#d077), [A brick maps keys](#d081), [LLD 08 approved](#d082), [Entities receive drawing commands](#d083), [A click keeps its place](#d084), [Published content revisions](#d090), [Items named by manifest ID](#d092), [Own pack format](#d093), [PNG reader crate](#d094), [glTF reader crate](#d095), [WAV sound files](#d096), [Polling file watcher](#d097), [LLD 10 approved](#d099) |
 
 ## D001
 
@@ -904,3 +904,103 @@ the code without implying separate approval. See [tasks](../TASKS.md) for progre
 - **Decision:** `eng-brick`, `eng-gpu`, `eng-platform` and `render-retro` each build their test files as one program, `tests/all.rs`, written as the one of `eng-control` is: `autotests = false`, one `[[test]]` with `name` and `path`, and a file of `mod name;` lines and comments. The four test files of `render-retro` each named the folder `tests/stage/` that they share; the program now names it once, and the files say `use crate::stage::*`. No test, no line of source, no check and no script changes.
 - **Why:** The mutation gate builds and starts every test program of a crate again for each mutant, and macOS holds each newly built program for about a second on its first run ([D086](#d086)). These crates built four or five programs each. Each was read first for what one process changes, and nothing stood in the way. No test in them writes a temporary file, sets an environment variable or keeps a static; the logs in `eng-brick` are leaked anew by each test. No file starts with `#![cfg]`. The helper macros of `eng-brick` stay inside the file that defines them. The windowed proof and the tests that set `ENG_GPU_ADAPTER` are in the testing suite, which is not touched; `tests/windowed.rs` of `eng-platform` only parses the setting's values. The GPU tests of one file already ran at once in one process, each with its own session, and a run starts as many tests at once as before: one for each core. A rule that every crate with two test files must gather them was not added: `eng-core`, `eng-scene`, `eng-cli` and the testing suite still have two to ten, and gathering them was not asked for.
 - **Impact:** The same tests run. `cargo test --locked -p <crate> -- --list`, with the file name put before each name, gives the same list before and after: 49 names for `eng-brick`, 37 for `eng-gpu`, 40 for `eng-platform` and 63 for `render-retro`, unit tests and doctests included. The gathered GPU programs of `eng-gpu` and `render-retro` then ran 60 times each, eight at once, and passed every time. Measured on one Mac that was also playing music, with the gate's own command run by hand in two copies of the tree, on the mutants of these four crates only. A sample of 124 mutants, every sixth of the 741 in the lines changed since 24 December, alternating: 328 and 311 seconds before, 264 and 278 after, about 15 percent less. All four runs gave the same lists: 84 caught, 23 missed, 17 unviable and no timeout. All 877 mutants of the four crates, one run each: 24 minutes 19 seconds before and 17 minutes 45 seconds after, 27 percent less. Both runs gave the same lists: 601 caught, 143 missed, 133 unviable and no timeout. **No mutant changed from caught to timeout**, or in any other way. In the whole runs the tests of one mutant took 2.3 seconds before and 1.0 after in `eng-brick`, 5.5 and 2.8 in `eng-gpu`, 2.2 and 1.2 in `eng-platform`, and 4.9 and 4.4 in `render-retro`, whose tests draw for about four seconds whatever starts them. Half of the sample was `render-retro`, which is why it gained less than the whole. So the gain is real and smaller than the one in `eng-control`, where nine programs became one and the tests themselves took a second. `checks/architecture.py` already rejected each of the 17 files while its crate had `autotests = false` and no program named it, and accepts them now. The `dead_code` exemption on `tests/stage/` said that each test file uses its own part; in one program the compiler showed the one part that no file used, a number in the stage's entity, and both are gone. Costs: one file's tests now run as `cargo test -p eng-brick --test all resolve::`, so the commands that name `--test manifests`, `--test control`, `--test resolve` and `--test input` in the plans of steps 02, 03 and 08 and in [D038](#d038) no longer run as written. The gate sets a mutant's time limit from the time of the unbroken tests, which fell from about 19 seconds to about 11 for these crates, so the limit fell from about a minute to about half a minute. A mutant that fails one test and makes another never end is a timeout in one program, as [D086](#d086) found. Not changed: `eng-core` and `eng-scene` with three test files each, `eng-cli` with two and the testing suite's scenarios with ten.
+
+## D090
+
+- **Title:** Content may change between ticks
+- **Recorded:** 2027-01-01
+- **Status:** Accepted
+- **Source:** Ben on a voice call on 2027-01-01 at about 09:50 Asia/Jerusalem, asked about the nine design questions: "I already told the tech architect about my decision and I confirmed it". The answer to Q1 is the design's recommended option A in [LLD 10](../lld/10-assets.md#open-decisions-for-ben). This confirms that answer, not the rest of the LLD or its plan.
+- **Decision:** (Q1, option A) Content may change while a game runs. The host publishes whole revisions between ticks, and bricks stay read-only.
+- **Why:** Restarting for every change (B) adds nothing but loses the running world. Entities holding the revision number (C) makes it visible but changes every request and entity.
+- **Impact:** Changes a reason of [D068](#d068), which says that the library never changes while a game runs. Content may now change while a game runs, but only as whole revisions that the host publishes between ticks, and bricks stay read-only. D068 is otherwise kept as written. Verify with the reload proofs of [LLD 10](../lld/10-assets.md#proof).
+
+## D091
+
+- **Title:** A changed scene applies only to a new world
+- **Recorded:** 2027-01-01
+- **Status:** Accepted
+- **Source:** Ben on a voice call on 2027-01-01 at about 09:50 Asia/Jerusalem, asked about the nine design questions: "I already told the tech architect about my decision and I confirmed it". The answer to Q2 is the design's recommended option A in [LLD 10](../lld/10-assets.md#open-decisions-for-ben). This confirms that answer, not the rest of the LLD or its plan.
+- **Decision:** (Q2, option A) Only a new world uses a changed scene, from tick 0, on `--restart`.
+- **Why:** Replaying the recorded calls up to the old tick (B) keeps your place, but a call that names an entity by number can hit another one. Writing into live entities (C) breaks the entity rule.
+- **Impact:** A changed scene gives up your place in the running game. Verify that a changed prefab leaves the world until `--restart`.
+
+## D092
+
+- **Title:** Items are named by an ID in `assets.json`
+- **Recorded:** 2027-01-01
+- **Status:** Accepted
+- **Source:** Ben on a voice call on 2027-01-01 at about 09:50 Asia/Jerusalem, asked about the nine design questions: "I already told the tech architect about my decision and I confirmed it". The answer to Q3 is the design's recommended option A in [LLD 10](../lld/10-assets.md#open-decisions-for-ben). This confirms that answer, not the rest of the LLD or its plan.
+- **Decision:** (Q3, option A) An item is named by its ID in `assets.json`.
+- **Why:** Naming by path (B) needs no manifest for images, but sprites, maps and fonts have no file of their own. Naming in Rust code (C) allows no reload.
+- **Impact:** Moving a file changes no scene. The manifest must list each item.
+
+## D093
+
+- **Title:** The packed form is our own format
+- **Recorded:** 2027-01-01
+- **Status:** Accepted
+- **Source:** Ben on a voice call on 2027-01-01 at about 09:50 Asia/Jerusalem, asked about the nine design questions: "I already told the tech architect about my decision and I confirmed it". The answer to Q4 is the design's recommended option A in [LLD 10](../lld/10-assets.md#open-decisions-for-ben). This confirms that answer, not the rest of the LLD or its plan.
+- **Decision:** (Q4, option A) A pack is our own format: a header, a sorted index and the files.
+- **Why:** Zip (B) opens with standard tools but needs a new crate and blanked timestamps. Tar (C) has the same costs and no index.
+- **Impact:** About 100 lines of our own code and no new crate. Standard tools cannot open a pack. Verify that one project packed from two folders gives the same bytes.
+
+## D094
+
+- **Title:** The `png` crate reads PNG
+- **Recorded:** 2027-01-01
+- **Status:** Accepted
+- **Source:** Ben on a voice call on 2027-01-01 at about 09:50 Asia/Jerusalem, asked about the nine design questions: "I already told the tech architect about my decision and I confirmed it". The answer to Q5 is the design's recommended option A in [LLD 10](../lld/10-assets.md#open-decisions-for-ben). This confirms that answer, not the rest of the LLD or its plan.
+- **Decision:** (Q5, option A) PNG files are read with the `png` crate.
+- **Why:** The `image` crate (B) reads many formats but weighs much more. Our own inflate (C) needs no crate but is new code on untrusted bytes.
+- **Impact:** Adds one small, widely used dependency. Only PNG is read.
+
+## D095
+
+- **Title:** The `gltf` crate reads glTF
+- **Recorded:** 2027-01-01
+- **Status:** Accepted
+- **Source:** Ben on a voice call on 2027-01-01 at about 09:50 Asia/Jerusalem, asked about the nine design questions: "I already told the tech architect about my decision and I confirmed it". The answer to Q6 is the design's recommended option A in [LLD 10](../lld/10-assets.md#open-decisions-for-ben). This confirms that answer, not the rest of the LLD or its plan.
+- **Decision:** (Q6, option A) glTF is read with the `gltf` crate without its extras. We check bounds and features.
+- **Why:** Our own reader on `serde_json` (B) needs no crate but is about 300 lines of offset arithmetic to get right.
+- **Impact:** Adds one dependency, which parses and validates. Verify the refusals of [LLD 10](../lld/10-assets.md#proof), such as an accessor past its end and a node cycle.
+
+## D096
+
+- **Title:** Sounds are 16-bit WAV, read by our own code
+- **Recorded:** 2027-01-01
+- **Status:** Accepted
+- **Source:** Ben on a voice call on 2027-01-01 at about 09:50 Asia/Jerusalem, asked about the nine design questions: "I already told the tech architect about my decision and I confirmed it". The answer to Q7 is the design's recommended option A in [LLD 10](../lld/10-assets.md#open-decisions-for-ben). This confirms that answer, not the rest of the LLD or its plan.
+- **Decision:** (Q7, option A) Sound files are 16-bit WAV, read by our own reader and decoded to samples in `eng-assets`. Step 11 plays them.
+- **Why:** The `hound` crate (B) means less code of ours. OGG Vorbis (C) gives smaller files but needs a larger decoder.
+- **Impact:** No new dependency. Sound files are larger than compressed ones, and the reader is ours to test.
+
+## D097
+
+- **Title:** Files are watched by polling, only in `play --watch`
+- **Recorded:** 2027-01-01
+- **Status:** Accepted
+- **Source:** Ben on a voice call on 2027-01-01 at about 09:50 Asia/Jerusalem, asked about the nine design questions: "I already told the tech architect about my decision and I confirmed it". The answer to Q8 is the design's recommended option A in [LLD 10](../lld/10-assets.md#open-decisions-for-ben). This confirms that answer, not the rest of the LLD or its plan.
+- **Decision:** (Q8, option A) Files are watched by polling with `std`, only in `play --watch`.
+- **Why:** The `notify` crate (B) is faster but brings code per operating system. Watching in live sessions too (C) means less to call, but content changes that the agent did not ask for.
+- **Impact:** No new dependency. A live session changes content only when asked. Verify that a delete-and-rename save is taken once and a half-written file is not.
+
+## D098
+
+- **Title:** `record` writes the packs beside the recording
+- **Recorded:** 2027-01-01
+- **Status:** Accepted
+- **Source:** Ben on a voice call on 2027-01-01 at about 09:50 Asia/Jerusalem, asked about the nine design questions: "I already told the tech architect about my decision and I confirmed it". The answer to Q9 is the design's recommended option A in [LLD 10](../lld/10-assets.md#open-decisions-for-ben). This confirms that answer, not the rest of the LLD or its plan.
+- **Decision:** (Q9, option A) `record` writes the packs beside the recording, so a replay uses the recorded content.
+- **Why:** Recording only the digest and refusing on a difference (B) is small, but the recording dies with the edit. Using today's files (C) can change pictures silently.
+- **Impact:** Replays are exact. Costs disk in proportion to content times changes, and up to 1 GiB of memory in a session. Verify that a recording replays with equal pictures after its files are changed and deleted.
+
+## D099
+
+- **Title:** Approve LLD 10 and plan 10
+- **Recorded:** 2027-01-01
+- **Status:** Accepted
+- **Source:** The build brief for this work, about [LLD 10](../lld/10-assets.md) and [plan 10](../plans/10-assets.md), from the parent of the run: "Tech Architect's approved design for marrow-engine step 10 assets and the six-PR, seventeen-task build plan on branch design/10-assets is approved by Ben. Start the implementation now". Ben on a voice call on 2027-01-01 at about 09:50 Asia/Jerusalem confirmed the answers to the nine design questions and told the team to proceed with the build. Ben's quoted words, about those questions: "I already told the tech architect about my decision and I confirmed it".
+- **Decision:** Build step 10 as [LLD 10](../lld/10-assets.md) and [LLD 10a](../lld/10a-asset-compilation.md) describe, in the six PRs of [plan 10](../plans/10-assets.md), with Q1 to Q9 as [D090](#d090) to [D098](#d098).
+- **Why:** The plan creates no file before the design and the plan are approved, and the answers to Q1 to Q9 alone did not approve them.
+- **Impact:** The build of step 10 starts. Each PR still stops for Ben's approval before it is merged.

@@ -132,6 +132,7 @@ fn field(name: &str, field_type: SceneFieldType, optional: bool) -> (String, Fie
         optional,
         default: None,
         target_kind: (field_type == SceneFieldType::Entity).then(|| "unit".into()),
+        asset: None,
     };
     (name.into(), spec)
 }

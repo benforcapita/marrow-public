@@ -3,11 +3,12 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::SceneError;
 use crate::format::{
-    Document, entity_ref, local_id, parse_document, resolve_project_path,
-    resolve_with_missing_code, slash_id,
+    Document, canonical_root, entity_ref, local_id, normalize_relative, parse_document,
+    resolve_normalized, resolve_project_path, slash_id,
 };
 use crate::registry::{SceneFieldType, SceneValue, TypeRegistry};
 
@@ -83,8 +84,57 @@ fn written_kind(value: &SceneValue) -> &'static str {
     }
 }
 
-struct Expander {
-    root: PathBuf,
+pub struct SceneFile {
+    pub identity: PathBuf,
+    pub bytes: Arc<[u8]>,
+}
+
+pub trait SceneFiles {
+    fn read(&mut self, path: &str, referenced_by: Option<&str>) -> Result<SceneFile, SceneError>;
+    fn list(&mut self, directory: &str, suffix: &str) -> Result<Vec<String>, SceneError>;
+
+    fn resolve_start_scene(&self, path: &str) -> Result<String, SceneError> {
+        normalize_relative(path)
+    }
+}
+
+struct DiskFiles(PathBuf);
+
+impl SceneFiles for DiskFiles {
+    fn read(&mut self, path: &str, referenced_by: Option<&str>) -> Result<SceneFile, SceneError> {
+        let missing_code = match referenced_by {
+            Some(_) => "scene.prefab_not_found",
+            None => "scene.invalid_format",
+        };
+        let identity = resolve_normalized(&self.0, path, missing_code)?;
+        let bytes = std::fs::read(self.0.join(&identity)).map_err(|cause| {
+            error(
+                "scene.invalid_format",
+                format!("File {path:?} cannot be read: {cause}."),
+                Some(path.into()),
+                None,
+                "Check the file's permissions.",
+            )
+        })?;
+        Ok(SceneFile {
+            identity,
+            bytes: bytes.into(),
+        })
+    }
+
+    fn list(&mut self, directory: &str, suffix: &str) -> Result<Vec<String>, SceneError> {
+        discover(&self.0, directory, suffix)
+    }
+
+    fn resolve_start_scene(&self, path: &str) -> Result<String, SceneError> {
+        resolve_project_path(&self.0, path).map(|(_, display)| display)
+    }
+}
+
+const MAX_PREFAB_DEPTH: usize = 128;
+
+struct Expander<'a> {
+    files: &'a mut dyn SceneFiles,
     stack: Vec<(PathBuf, String)>,
     out: BTreeMap<String, PendingEntity>,
     /// Open expansion frames, innermost last. Each collects the exact
@@ -93,25 +143,16 @@ struct Expander {
     frames: Vec<Vec<String>>,
 }
 
-impl Expander {
+impl Expander<'_> {
     /// Expands one prefab file under `prefix`, returning the expanded IDs the
     /// instance produced.
     fn expand_file(
         &mut self,
-        canonical: PathBuf,
+        bytes: &[u8],
         display: &str,
         prefix: &str,
     ) -> Result<Vec<String>, SceneError> {
-        let bytes = std::fs::read(&canonical).map_err(|cause| {
-            error(
-                "scene.invalid_format",
-                format!("File {display:?} cannot be read: {cause}."),
-                Some(display.into()),
-                None,
-                "Check the file's permissions.",
-            )
-        })?;
-        let document = parse_document(&bytes, display, false)?;
+        let document = parse_document(bytes, display, false)?;
         self.frames.push(Vec::new());
         let result = self.expand_document(&document, display, prefix, false);
         let produced = self.frames.pop().unwrap_or_default();
@@ -208,9 +249,13 @@ impl Expander {
                 ));
             }
             instance_ids.push(&instance.id);
-            let (child_canonical, child_display) =
-                resolve_with_missing_code(&self.root, &instance.prefab, "scene.prefab_not_found")
-                    .map_err(|mut failure| {
+            let (child_display, child) = normalize_relative(&instance.prefab)
+                .and_then(|path| {
+                    self.files
+                        .read(&path, Some(display))
+                        .map(|file| (path, file))
+                })
+                .map_err(|mut failure| {
                     if failure.file.is_none() {
                         failure.file = Some(display.into());
                     }
@@ -219,19 +264,13 @@ impl Expander {
             if let Some(position) = self
                 .stack
                 .iter()
-                .position(|(canonical, _)| *canonical == child_canonical)
+                .position(|(canonical, _)| *canonical == child.identity)
             {
                 let mut chain: Vec<String> = self.stack[position..]
                     .iter()
                     .map(|(_, display)| display.clone())
                     .collect();
-                let real = child_canonical
-                    .strip_prefix(&self.root)
-                    .unwrap_or(&child_canonical)
-                    .display()
-                    .to_string()
-                    .replace('\\', "/");
-                // A symlink can close the cycle under another name.
+                let real = child.identity.display().to_string().replace('\\', "/");
                 chain.push(if child_display == real {
                     child_display
                 } else {
@@ -245,10 +284,20 @@ impl Expander {
                     "Break the cycle; prefabs may not instantiate themselves directly or indirectly.",
                 ));
             }
-            self.stack
-                .push((child_canonical.clone(), child_display.clone()));
+            if self.frames.len() == MAX_PREFAB_DEPTH {
+                return Err(error(
+                    "scene.invalid_format",
+                    format!(
+                        "Prefab nesting exceeds {MAX_PREFAB_DEPTH} levels at {child_display:?}."
+                    ),
+                    Some(display.into()),
+                    Some(instance.id.clone()),
+                    "Flatten the nested prefab chain.",
+                ));
+            }
+            self.stack.push((child.identity, child_display.clone()));
             let instance_prefix = join(prefix, &instance.id);
-            let result = self.expand_file(child_canonical, &child_display, &instance_prefix);
+            let result = self.expand_file(&child.bytes, &child_display, &instance_prefix);
             self.stack.pop();
             let produced = result?;
             self.apply_overrides(instance, display, prefix, &instance_prefix, &produced)?;
@@ -465,13 +514,12 @@ fn check_value(
 }
 
 fn typed_validate(
-    name: Option<String>,
-    restores_world: bool,
     entities: &mut BTreeMap<String, PendingEntity>,
     source_file: &str,
     registry: &TypeRegistry,
     mode: &Mode,
-) -> Result<ExpandedScene, SceneError> {
+    has_asset: &mut dyn FnMut(&str, &str) -> bool,
+) -> Result<(), SceneError> {
     registry.validate()?;
     // Pass 1: kinds, unknown fields, strict types, defaults and required fields.
     for (id, entity) in entities.iter_mut() {
@@ -569,6 +617,17 @@ fn typed_validate(
                 Some(spec) => spec,
                 None => continue,
             };
+            if let (Some(kind), SceneValue::String(item)) = (&spec.asset, &pending.value)
+                && !has_asset(kind, item)
+            {
+                return Err(error(
+                    "asset.missing_reference",
+                    format!("Field {id}.{field} names missing {kind} {item:?}."),
+                    Some(pending.file.clone()),
+                    Some(format!("{id}.{field}")),
+                    "Use an existing ID of this kind or add the item to assets.json.",
+                ));
+            }
             if spec.field_type != SceneFieldType::Entity {
                 continue;
             }
@@ -642,28 +701,7 @@ fn typed_validate(
             pending.value = SceneValue::Entity(resolved);
         }
     }
-    let mut expanded = BTreeMap::new();
-    for (id, entity) in entities.iter() {
-        let mut values = BTreeMap::new();
-        for (field, pending) in &entity.values {
-            values.insert(field.clone(), pending.value.clone());
-        }
-        expanded.insert(
-            id.clone(),
-            ExpandedEntity {
-                id: id.clone(),
-                kind: entity.kind.clone(),
-                values,
-                source_file: entity.source_file.clone(),
-            },
-        );
-    }
-    Ok(ExpandedScene {
-        name,
-        restores_world,
-        entities: expanded,
-        source_file: source_file.to_string(),
-    })
+    Ok(())
 }
 
 struct RootExpansion {
@@ -674,40 +712,28 @@ struct RootExpansion {
 }
 
 fn expand_root(
-    project_root: &Path,
+    files: &mut dyn SceneFiles,
     rel: &str,
-    is_scene: bool,
+    mode: Mode,
+    registry: Option<&TypeRegistry>,
+    has_asset: &mut dyn FnMut(&str, &str) -> bool,
 ) -> Result<RootExpansion, SceneError> {
-    let (canonical, display) = resolve_project_path(project_root, rel)?;
-    let root = std::fs::canonicalize(project_root).map_err(|cause| {
-        error(
-            "scene.invalid_format",
-            format!("The project root cannot be read: {cause}."),
-            None,
-            None,
-            "Pass an existing project directory.",
-        )
-    })?;
-    let bytes = std::fs::read(&canonical).map_err(|cause| {
-        error(
-            "scene.invalid_format",
-            format!("File {display:?} cannot be read: {cause}."),
-            Some(display.clone()),
-            None,
-            "Check the file's permissions.",
-        )
-    })?;
-    let document = parse_document(&bytes, &display, is_scene)?;
-    let name = document.name.clone();
+    let is_scene = matches!(mode, Mode::Scene);
+    let display = normalize_relative(rel)?;
+    let file = files.read(&display, None)?;
+    let document = parse_document(&file.bytes, &display, is_scene)?;
     let mut expander = Expander {
-        root,
-        stack: vec![(canonical, display.clone())],
+        files,
+        stack: vec![(file.identity, display.clone())],
         out: BTreeMap::new(),
         frames: Vec::new(),
     };
     expander.expand_document(&document, &display, "", is_scene)?;
+    if let Some(registry) = registry {
+        typed_validate(&mut expander.out, &display, registry, &mode, has_asset)?;
+    }
     Ok(RootExpansion {
-        name,
+        name: document.name,
         restores_world: document.restores_world,
         entities: expander.out,
         display,
@@ -734,13 +760,13 @@ fn strip_pending(entities: BTreeMap<String, PendingEntity>) -> BTreeMap<String, 
     expanded
 }
 
-/// Parses and expands a scene structurally: paths, grammar, cycles, duplicate
-/// IDs and override targets, without a type registry.
-pub fn expand_scene_structural(
-    project_root: &Path,
-    scene_rel: &str,
+pub fn expand_scene_from(
+    files: &mut dyn SceneFiles,
+    path: &str,
+    registry: Option<&TypeRegistry>,
+    mut has_asset: impl FnMut(&str, &str) -> bool,
 ) -> Result<ExpandedScene, SceneError> {
-    let root = expand_root(project_root, scene_rel, true)?;
+    let root = expand_root(files, path, Mode::Scene, registry, &mut has_asset)?;
     Ok(ExpandedScene {
         name: root.name,
         restores_world: root.restores_world,
@@ -749,48 +775,53 @@ pub fn expand_scene_structural(
     })
 }
 
-/// Expands a scene and validates it against the registry: kinds, fields,
-/// types, required fields, references and `target_kind`.
+pub fn expand_scene_structural(
+    project_root: &Path,
+    scene_rel: &str,
+) -> Result<ExpandedScene, SceneError> {
+    expand_scene_from(
+        &mut DiskFiles(canonical_root(project_root)?),
+        scene_rel,
+        None,
+        |_, _| false,
+    )
+}
+
 pub fn expand_and_validate_scene(
     project_root: &Path,
     scene_rel: &str,
     registry: &TypeRegistry,
 ) -> Result<ExpandedScene, SceneError> {
-    let mut root = expand_root(project_root, scene_rel, true)?;
-    let display = root.display.clone();
-    typed_validate(
-        root.name,
-        root.restores_world,
-        &mut root.entities,
-        &display,
-        registry,
-        &Mode::Scene,
+    expand_scene_from(
+        &mut DiskFiles(canonical_root(project_root)?),
+        scene_rel,
+        Some(registry),
+        |_, _| false,
     )
 }
 
-/// Structurally validates one standalone prefab file.
 pub fn validate_prefab_structural(project_root: &Path, prefab_rel: &str) -> Result<(), SceneError> {
-    expand_root(project_root, prefab_rel, false)?;
+    expand_root(
+        &mut DiskFiles(canonical_root(project_root)?),
+        prefab_rel,
+        Mode::StandalonePrefab,
+        None,
+        &mut |_, _| false,
+    )?;
     Ok(())
 }
 
-/// Typed standalone prefab validation: kinds, fields, types and finite floats
-/// are enforced; required fields and unresolved references are deferred until
-/// a scene instantiates the prefab.
 pub fn validate_prefab_typed(
     project_root: &Path,
     prefab_rel: &str,
     registry: &TypeRegistry,
 ) -> Result<(), SceneError> {
-    let mut root = expand_root(project_root, prefab_rel, false)?;
-    let display = root.display.clone();
-    typed_validate(
-        root.name,
-        false,
-        &mut root.entities,
-        &display,
-        registry,
-        &Mode::StandalonePrefab,
+    expand_root(
+        &mut DiskFiles(canonical_root(project_root)?),
+        prefab_rel,
+        Mode::StandalonePrefab,
+        Some(registry),
+        &mut |_, _| false,
     )?;
     Ok(())
 }
@@ -915,69 +946,70 @@ fn discover(root: &Path, directory: &str, suffix: &str) -> Result<Vec<String>, S
             }
         }
     }
-    found.sort();
-    found.dedup();
     Ok(found)
 }
 
-fn collect_project_files(
-    project_root: &Path,
+pub fn validate_project_from(
+    files: &mut dyn SceneFiles,
     start_scene: Option<&str>,
-) -> Result<(Vec<String>, Vec<String>), SceneError> {
-    let root = std::fs::canonicalize(project_root).map_err(|cause| {
-        error(
-            "scene.invalid_format",
-            format!("The project root cannot be read: {cause}."),
-            None,
-            None,
-            "Pass an existing project directory.",
-        )
-    })?;
-    let mut scenes = discover(&root, "scenes", ".scene.json")?;
+    registry: Option<&TypeRegistry>,
+    mut has_asset: impl FnMut(&str, &str) -> bool,
+) -> Result<ProjectCheckSummary, SceneError> {
+    if let Some(registry) = registry {
+        registry.validate()?;
+    }
+    let mut scenes = files.list("scenes", ".scene.json")?;
     if let Some(start) = start_scene {
-        let (_, display) =
-            resolve_project_path(project_root, start).map_err(|error| SceneError {
-                file: error.file.or_else(|| Some("game.toml".into())),
-                ..error
-            })?;
-        if !scenes.contains(&display) {
-            scenes.push(display);
-        }
+        scenes.push(
+            files
+                .resolve_start_scene(start)
+                .map_err(|error| SceneError {
+                    file: error.file.or_else(|| Some("game.toml".into())),
+                    ..error
+                })?,
+        );
     }
     scenes.sort();
-    let prefabs = discover(&root, "prefabs", ".prefab.json")?;
-    Ok((scenes, prefabs))
-}
-
-/// Offline structural pass over every scene and prefab in a project.
-pub fn validate_project_structural(
-    project_root: &Path,
-    start_scene: Option<&str>,
-) -> Result<ProjectCheckSummary, SceneError> {
-    let (scenes, prefabs) = collect_project_files(project_root, start_scene)?;
+    scenes.dedup();
+    let mut prefabs = files.list("prefabs", ".prefab.json")?;
+    prefabs.sort();
+    prefabs.dedup();
     for scene in &scenes {
-        expand_scene_structural(project_root, scene)?;
+        expand_root(files, scene, Mode::Scene, registry, &mut has_asset)?;
     }
     for prefab in &prefabs {
-        validate_prefab_structural(project_root, prefab)?;
+        expand_root(
+            files,
+            prefab,
+            Mode::StandalonePrefab,
+            registry,
+            &mut has_asset,
+        )?;
     }
     Ok(ProjectCheckSummary { scenes, prefabs })
 }
 
-/// Typed pass over every scene and prefab in a project, using the game's
-/// registry.
+pub fn validate_project_structural(
+    project_root: &Path,
+    start_scene: Option<&str>,
+) -> Result<ProjectCheckSummary, SceneError> {
+    validate_project_from(
+        &mut DiskFiles(canonical_root(project_root)?),
+        start_scene,
+        None,
+        |_, _| false,
+    )
+}
+
 pub fn validate_project(
     project_root: &Path,
     start_scene: Option<&str>,
     registry: &TypeRegistry,
 ) -> Result<ProjectCheckSummary, SceneError> {
-    registry.validate()?;
-    let (scenes, prefabs) = collect_project_files(project_root, start_scene)?;
-    for scene in &scenes {
-        expand_and_validate_scene(project_root, scene, registry)?;
-    }
-    for prefab in &prefabs {
-        validate_prefab_typed(project_root, prefab, registry)?;
-    }
-    Ok(ProjectCheckSummary { scenes, prefabs })
+    validate_project_from(
+        &mut DiskFiles(canonical_root(project_root)?),
+        start_scene,
+        Some(registry),
+        |_, _| false,
+    )
 }

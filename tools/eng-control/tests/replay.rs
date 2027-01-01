@@ -159,6 +159,15 @@ fn run(game: &mut Recorded, file: &Path) -> Result<Value, eng_control::EngineErr
     replay(game, None, &order, || false)
 }
 
+fn check_step_limit(limit: u64) -> impl FnMut() -> bool {
+    let mut steps = 0;
+    move || {
+        assert!(steps < limit, "replay tried to step past tick {limit}");
+        steps += 1;
+        false
+    }
+}
+
 #[test]
 fn a_replay_ends_the_same() -> TestResult {
     let (path, noted) = recorded("same")?;
@@ -171,7 +180,8 @@ fn a_replay_ends_the_same() -> TestResult {
     for tick in 0..=8u64 {
         let mut fresh = game(None)?;
         let order = Order::parse(&json!({ "file": path.display().to_string(), "until": tick }))?;
-        replay(&mut fresh, None, &order, || false)?;
+        replay(&mut fresh, None, &order, check_step_limit(tick))?;
+        assert_eq!(fresh.runtime().tick(), Tick(tick));
         assert_eq!(
             fresh.runtime().inspect()?,
             noted[tick as usize],
@@ -510,7 +520,8 @@ fn a_zero_tick_recording_replays() -> TestResult {
     let path = file("zero", "")?;
     original.record(&path)?;
     let mut played = game(None)?;
-    let result = run(&mut played, &path)?;
+    let order = Order::parse(&json!({"file": path}))?;
+    let result = replay(&mut played, None, &order, check_step_limit(0))?;
     assert_eq!(result["tick"], json!(0));
     assert_eq!(result["same_end"], json!(true));
     let _ = fs::remove_file(&path);
@@ -587,8 +598,33 @@ fn an_error_leaves_no_calls_waiting() -> TestResult {
     Ok(())
 }
 
-/// A failing `draw` belongs to the tick it draws: the step of that tick
-/// succeeded, so the recording ends there, not one tick later.
+#[test]
+fn a_draw_failure_must_match_both_the_recorded_tick_and_code() -> TestResult {
+    let path = file("draw-mismatch", "")?;
+    let out = path.with_added_extension("shots");
+    let order = Order::parse(&json!({"file": path, "frames": [1], "out": out}))?;
+    let mut camera: eng_control::capture::TakePicture = Box::new(|| {
+        Err(eng_control::EngineError::io(
+            "io.failed",
+            "No picture.",
+            "Retry.",
+        ))
+    });
+    for (end, failed) in [(2, "runtime.system_failed"), (1, "runtime.entity_failed")] {
+        let last = json!({"end": end, "failed": failed});
+        fs::write(&path, format!("{{\"recording\":1}}\n{last}\n"))?;
+        let mut played = game_failing_draw()?;
+        assert_eq!(
+            replay(&mut played, Some(&mut camera), &order, || false).map_err(|e| e.code),
+            Err("runtime.system_failed".into()),
+            "{last}"
+        );
+    }
+    fs::remove_dir_all(out)?;
+    fs::remove_file(path)?;
+    Ok(())
+}
+
 #[test]
 fn a_draw_failure_ends_at_the_drawn_tick() -> TestResult {
     let mut original = game_failing_draw()?;
@@ -601,22 +637,12 @@ fn a_draw_failure_ends_at_the_drawn_tick() -> TestResult {
     let path = file("draw-failure", "")?;
     original.record(&path)?;
     let text = fs::read_to_string(&path)?;
-    let last = text.lines().last().ok_or("empty recording")?;
-    assert!(
-        last.contains("\"end\":1"),
-        "the end is the drawn tick: {last}"
-    );
-    assert!(
-        last.contains("\"failed\""),
-        "the failure is recorded: {last}"
-    );
-    // A replay runs exactly what ran: one tick. The failure lives in the draw,
-    // which a replay without frames never performs, so the end differs.
+    let end: Value = serde_json::from_str(text.lines().last().ok_or("empty recording")?)?;
+    assert_eq!(end["end"], 1);
+    assert_eq!(end["failed"], "runtime.system_failed");
+    let expected = json!({"tick": 1, "same_end": true, "failed": end["failed"]});
     let mut played = game_failing_draw()?;
-    let result = run(&mut played, &path)?;
-    assert_eq!(result["tick"], json!(1));
-    assert_eq!(result["same_end"], json!(false));
-    // Asking for the frame surfaces the failure as the error that it is.
+    assert_eq!(run(&mut played, &path)?, expected);
     let mut framed = game_failing_draw()?;
     let out_dir =
         std::env::temp_dir().join(format!("marrow-replay-draw-out-{}", std::process::id()));
@@ -632,10 +658,9 @@ fn a_draw_failure_ends_at_the_drawn_tick() -> TestResult {
             rgba: vec![0, 0, 0, 0],
         })
     });
-    let error = replay(&mut framed, Some(&mut camera), &order, || false)
-        .err()
-        .ok_or("the failing draw shot a frame")?;
-    assert_eq!(error.code, "runtime.system_failed");
+    let result = replay(&mut framed, Some(&mut camera), &order, || false)?;
+    assert_eq!(result, expected);
+    assert!(!out_dir.join("frame-000001.png").exists());
     let _ = fs::remove_file(&path);
     let _ = fs::remove_dir_all(&out_dir);
     Ok(())
@@ -660,4 +685,440 @@ fn a_second_failure_does_not_move_the_end() -> TestResult {
     assert_eq!(last, "{\"end\":4,\"failed\":\"runtime.entity_failed\"}");
     let _ = fs::remove_file(&path);
     Ok(())
+}
+
+mod assets {
+    use super::*;
+    use eng_control::{EngineError, GameHost, Request, SessionHandle, capture::Picture, png};
+    use std::path::PathBuf;
+
+    type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    #[derive(Default)]
+    struct Host(eng_scene::TypeRegistry);
+
+    impl GameHost for Host {
+        fn registry(&self) -> &eng_scene::TypeRegistry {
+            &self.0
+        }
+
+        fn build(
+            &mut self,
+            game: &GameManifest,
+            _: eng_assets::Content,
+            _: Option<eng_scene::ExpandedScene>,
+        ) -> Result<eng_brick::LinkedRuntime, EngineError> {
+            let brick = NativeBrick::new("mover.toml", BRICK, |_| Ok(()))?
+                .exports::<Push>()
+                .writes::<Push>("push");
+            Ok(link(game, &[brick])?.initialize()?)
+        }
+
+        fn forget_uploads(&mut self) -> Result<(), EngineError> {
+            Ok(())
+        }
+    }
+
+    struct Fixture {
+        root: PathBuf,
+        project: PathBuf,
+        recording: PathBuf,
+    }
+
+    impl Fixture {
+        fn new(tag: &str) -> Test<Self> {
+            let root =
+                std::env::temp_dir().join(format!("marrow-pinned-{tag}-{}", std::process::id()));
+            let project = root.join("game");
+            let recording = root.join("run.jsonl");
+            fs::create_dir_all(&project)?;
+            fs::write(
+                project.join("game.toml"),
+                "[bricks.mover]\nversion = '0.1.0'\n",
+            )?;
+            fs::write(
+                project.join("assets.json"),
+                r#"{"schema_version":1,"images":{"hero":"hero.png"}}"#,
+            )?;
+            let fixture = Self {
+                root,
+                project,
+                recording,
+            };
+            fixture.edit(11)?;
+            Ok(fixture)
+        }
+
+        fn edit(&self, shade: u8) -> Test {
+            fs::write(
+                self.project.join("hero.png"),
+                png::encode(&Picture {
+                    width: 1,
+                    height: 1,
+                    rgba: vec![shade; 4],
+                }),
+            )?;
+            Ok(())
+        }
+
+        fn open(&self) -> Test<Recorded> {
+            Ok(Recorded::hosted(
+                Box::<Host>::default(),
+                Box::new(eng_assets::Folder::new(&self.project)?),
+            )?)
+        }
+
+        fn across_reload(tag: &str) -> Test<Self> {
+            let fixture = Self::new(tag)?;
+            let mut original = fixture.open()?;
+            push(&mut original, 1, 3)?;
+            push(&mut original, 3, 7)?;
+            original.step()?;
+            original.step()?;
+            fixture.edit(22)?;
+            original.reload(false)?;
+            original.step()?;
+            original.record(&fixture.recording)?;
+            Ok(fixture)
+        }
+
+        fn pack(&self, index: usize) -> Test<PathBuf> {
+            let digest = self.assets()?[index]["digest"]
+                .as_str()
+                .ok_or("missing digest")?
+                .to_owned();
+            Ok(self
+                .recording
+                .with_added_extension("assets")
+                .join(format!("{digest}.pack")))
+        }
+
+        fn assets(&self) -> Test<Value> {
+            let text = fs::read_to_string(&self.recording)?;
+            Ok(
+                serde_json::from_str::<Value>(text.lines().next().ok_or("no header")?)?["assets"]
+                    .take(),
+            )
+        }
+
+        fn until(&self, game: &mut Recorded, tick: u64) -> Result<Value, EngineError> {
+            replay(
+                game,
+                None,
+                &Order::parse(&json!({"file":self.recording,"until":tick}))?,
+                check_step_limit(tick),
+            )
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn published(session: &SessionHandle) -> Test<Value> {
+        Ok(session.dispatch(&Request::new("status", json!({})))?["assets"]["published"].take())
+    }
+
+    #[test]
+    fn a_replay_shows_the_recorded_content() -> Test {
+        let fixture = Fixture::new("content")?;
+        let mut original = fixture.open()?;
+        let digest = original.reload(false)?["digest"].take();
+        original.step()?;
+        original.record(&fixture.recording)?;
+        fixture.edit(22)?;
+        let session = SessionHandle::start(fixture.open()?);
+        assert_ne!(published(&session)?, digest);
+        session.dispatch(&Request::new("replay", json!({"file":fixture.recording})))?;
+        assert_eq!(published(&session)?, digest);
+        Ok(())
+    }
+
+    #[test]
+    fn a_replay_needs_no_project_files() -> Test {
+        let fixture = Fixture::across_reload("deleted")?;
+        fs::remove_dir_all(&fixture.project)?;
+        let mut game = Recorded::pinned(Box::<Host>::default(), &fixture.recording)?;
+        let first = fixture.assets()?[0]["digest"].take();
+        let initial = fixture.root.join("initial");
+        game.record(&initial)?;
+        assert!(
+            initial
+                .with_added_extension("assets")
+                .join(fixture.pack(0)?.file_name().ok_or("no pack")?)
+                .is_file()
+        );
+        assert_eq!(game.runtime().tick(), Tick(0));
+        assert_eq!(fixture.until(&mut game, 1)?["tick"], 1);
+        fs::remove_dir_all(fixture.recording.with_added_extension("assets"))?;
+        let session = SessionHandle::start(game);
+        session.dispatch(&Request::new("step", json!({})))?;
+        assert_eq!(published(&session)?, first);
+        session.dispatch(&Request::new("step", json!({})))?;
+        assert_eq!(published(&session)?, fixture.assets()?[1]["digest"]);
+        Ok(())
+    }
+
+    #[test]
+    fn missing_and_altered_packs_stop_before_tick_one() -> Test {
+        let fixture = Fixture::across_reload("missing")?;
+        let mut game = fixture.open()?;
+        let later = fixture.pack(1)?;
+        fs::remove_file(&later)?;
+        for replacement in [None, Some(fs::read(fixture.pack(0)?)?), Some(vec![0])] {
+            if let Some(bytes) = replacement {
+                fs::write(&later, bytes)?;
+            }
+            let error = fixture
+                .until(&mut game, 1)
+                .err()
+                .ok_or("accepted a missing or altered pack")?;
+            assert_eq!(error.code, "replay.missing_revision");
+            assert_eq!(error.file(), later.to_str());
+            assert_eq!(error.jsonrpc_code(), -32002);
+            assert_eq!(game.runtime().tick(), Tick(0));
+        }
+        assert_eq!(
+            published(&SessionHandle::start(game))?,
+            fixture.assets()?[1]["digest"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_game_built_in_code_refuses_assets() -> Test {
+        let fixture = Fixture::across_reload("code")?;
+        let mut game = game(None)?;
+        assert_eq!(
+            run(&mut game, &fixture.recording).map_err(|e| e.code),
+            Err("replay.invalid_file".into())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_reload_during_a_pinned_replay_is_refused() -> Test {
+        let fixture = Fixture::across_reload("pending")?;
+        let mut game = fixture.open()?;
+        fixture.until(&mut game, 1)?;
+        fixture.edit(33)?;
+        let error = game.reload(false).err().ok_or("reloaded during replay")?;
+        assert_eq!(error.code, "reload.replay_pending");
+        assert_eq!(error.jsonrpc_code(), -32001);
+        game.step()?;
+        game.step()?;
+        assert_eq!(game.reload(false)?["state"], "staged");
+        Ok(())
+    }
+
+    #[test]
+    fn a_restart_drops_pending_revisions_and_calls() -> Test {
+        let fixture = Fixture::across_reload("restart")?;
+        let mut game = fixture.open()?;
+        fixture.until(&mut game, 1)?;
+        fixture.edit(33)?;
+        let reset = game.reload(true)?;
+        assert_eq!(reset["state"], "restarted");
+        for _ in 0..3 {
+            game.step()?;
+        }
+        game.record(&fixture.recording)?;
+        assert_eq!(
+            fixture.assets()?,
+            json!([{"from":0,"digest":reset["digest"]}])
+        );
+        assert_eq!(fs::read_to_string(&fixture.recording)?.lines().count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_recording_made_mid_replay_is_cut_at_its_tick() -> Test {
+        let fixture = Fixture::across_reload("cut")?;
+        let mut game = fixture.open()?;
+        fixture.until(&mut game, 2)?;
+        let cut = fixture.root.join("cut");
+        game.record(&cut)?;
+        let lines: Vec<Value> = fs::read_to_string(&cut)?
+            .lines()
+            .map(serde_json::from_str)
+            .collect::<Result<_, _>>()?;
+        assert_eq!(lines[0]["assets"], json!([fixture.assets()?[0]]));
+        assert_eq!(fs::read_dir(cut.with_added_extension("assets"))?.count(), 1);
+        assert_eq!(lines[1]["to"], 1);
+        assert_eq!(lines[2]["end"], 2);
+        Ok(())
+    }
+
+    #[test]
+    fn recording_a_replay_gives_the_same_bytes() -> Test {
+        let fixture = Fixture::across_reload("same")?;
+        let mut game = fixture.open()?;
+        assert_eq!(run(&mut game, &fixture.recording)?["same_end"], true);
+        let again = fixture.root.join("again");
+        game.record(&again)?;
+        assert_eq!(fs::read(&fixture.recording)?, fs::read(&again)?);
+        for index in 0..2 {
+            let pack = fixture.pack(index)?;
+            assert_eq!(
+                fs::read(&pack)?,
+                fs::read(
+                    again
+                        .with_added_extension("assets")
+                        .join(pack.file_name().ok_or("no pack")?)
+                )?
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_bad_schedule_is_refused_before_replacing_the_world() -> Test {
+        let fixture = Fixture::across_reload("bad")?;
+        let assets = fixture.assets()?;
+        let first = &assets[0];
+        let last = &assets[1];
+        let a = &first["digest"];
+        let b = &last["digest"];
+        let mut game = fixture.open()?;
+        for schedule in [
+            json!([[0, a]]),
+            json!([first,{"from":0,"digest":b}]),
+            json!(null),
+            json!([]),
+            json!([last]),
+            json!([first, first]),
+            json!([first, last, {"from":2,"digest":a}]),
+            json!([first,{"from":4,"digest":b}]),
+            json!([first,{"from":1,"digest":a}]),
+            json!([{"from":0,"digest":"1234"}]),
+            json!([{"from":0,"digest":"z".repeat(64)}]),
+            json!([{"from":0,"digest":a,"extra":1}]),
+        ] {
+            fs::write(
+                &fixture.recording,
+                format!(
+                    "{}\n{{\"end\":3}}\n",
+                    json!({"recording":1,"assets":schedule})
+                ),
+            )?;
+            assert_eq!(
+                run(&mut game, &fixture.recording).map_err(|e| e.code),
+                Err("replay.invalid_file".into()),
+                "{schedule}"
+            );
+            assert_eq!(game.runtime().tick(), Tick(0));
+        }
+        assert_eq!(published(&SessionHandle::start(game))?, *b);
+        Ok(())
+    }
+
+    #[test]
+    fn a_later_pack_must_fit_the_previous_revision() -> Test {
+        let fixture = Fixture::across_reload("incompatible")?;
+        let mut game = fixture.open()?;
+        fs::write(
+            fixture.project.join("assets.json"),
+            r#"{"schema_version":1}"#,
+        )?;
+        let incompatible = fixture.open()?;
+        let mut assets = fixture.assets()?;
+        incompatible.record(&fixture.recording)?;
+        assets[1]["digest"] = fixture.assets()?[0]["digest"].take();
+        fs::write(
+            &fixture.recording,
+            format!(
+                "{}\n{{\"end\":3}}\n",
+                json!({"recording":1,"assets":assets})
+            ),
+        )?;
+        assert_eq!(
+            fixture.until(&mut game, 1).map_err(|e| e.code),
+            Err("replay.invalid_file".into())
+        );
+        assert_eq!(game.runtime().tick(), Tick(0));
+        Ok(())
+    }
+
+    #[test]
+    fn replay_headers_and_publications_are_strict_objects() -> Test {
+        let fixture = Fixture::new("header")?;
+        let mut game = fixture.open()?;
+        for header in [
+            r#"[1]"#,
+            r#"{"recording":1,"start":null}"#,
+            r#"{"recording":1,"assets":[],"assets":[]}"#,
+            r#"{"recording":1,"assets":[{"from":0,"from":0,"digest":"0000000000000000000000000000000000000000000000000000000000000000"}]}"#,
+        ] {
+            fs::write(&fixture.recording, format!("{header}\n{{\"end\":0}}\n"))?;
+            let error = run(&mut game, &fixture.recording)
+                .err()
+                .ok_or("accepted a malformed header")?;
+            assert_eq!(error.code, "replay.invalid_file");
+            if header == "[1]" {
+                assert!(error.message.contains("a JSON object"));
+            }
+            assert_eq!(error.line(), Some(1));
+            assert_eq!(error.file(), fixture.recording.to_str());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_matching_camera_error_is_not_a_game_failure() -> Test {
+        let fixture = Fixture::new("camera-error")?;
+        fs::write(
+            &fixture.recording,
+            "{\"recording\":1}\n{\"end\":1,\"failed\":\"io.failed\"}\n",
+        )?;
+        let mut game = fixture.open()?;
+        let mut camera: eng_control::capture::TakePicture =
+            Box::new(|| Err(EngineError::io("io.failed", "No picture.", "Retry.")));
+        let order =
+            Order::parse(&json!({"file":fixture.recording,"frames":[1],"out":fixture.root}))?;
+        assert_eq!(
+            replay(&mut game, Some(&mut camera), &order, || false).map_err(|e| e.code),
+            Err("io.failed".into())
+        );
+        game.step()?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_capture_drops_pending_revisions() -> Test {
+        let fixture = Fixture::across_reload("cancel")?;
+        let mut game = fixture.open()?;
+        let mut camera: eng_control::capture::TakePicture =
+            Box::new(|| Err(EngineError::io("io.failed", "No picture.", "Retry.")));
+        let order =
+            Order::parse(&json!({"file":fixture.recording,"frames":[1],"out":fixture.root}))?;
+        assert_eq!(
+            replay(&mut game, Some(&mut camera), &order, || false).map_err(|e| e.code),
+            Err("io.failed".into())
+        );
+        game.step()?;
+        game.step()?;
+        assert_eq!(game.reload(false)?["state"], "staged");
+        Ok(())
+    }
+
+    #[test]
+    fn pending_revisions_alone_block_a_second_replay() -> Test {
+        let fixture = Fixture::across_reload("only-assets")?;
+        fs::write(
+            &fixture.recording,
+            format!(
+                "{}\n{{\"end\":3}}\n",
+                json!({"recording":1,"assets":fixture.assets()?})
+            ),
+        )?;
+        let mut game = fixture.open()?;
+        fixture.until(&mut game, 0)?;
+        assert_eq!(
+            run(&mut game, &fixture.recording).map_err(|e| e.code),
+            Err("replay.already_started".into())
+        );
+        Ok(())
+    }
 }

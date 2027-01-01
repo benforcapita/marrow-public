@@ -17,6 +17,8 @@ disallowed-methods = [
     { path = "std::env::var_os", reason = "a second reader drifts from the first; use the setting's one parser, such as eng_platform::windowed::adapter_override_from_env" },
     { path = "std::env::vars", reason = "it reads every setting past its one parser; name the setting, as eng_platform::windowed::adapter_override_from_env does" },
     { path = "std::env::vars_os", reason = "it reads every setting past its one parser; name the setting, as eng_platform::windowed::adapter_override_from_env does" },
+    { path = "std::net::TcpStream::connect", reason = "closing it does not disconnect while a process being spawned holds a copy, so the server stays busy; use eng_control::jsonrpc::Connection::open" },
+    { path = "std::net::TcpStream::connect_timeout", reason = "closing it does not disconnect while a process being spawned holds a copy, so the server stays busy; use eng_control::jsonrpc::Connection::open" },
     { path = "std::path::Path::to_string_lossy", reason = "two names can collapse into one; use to_str and return an error, escape_path_segment in eng-control, or display() in a message" },
     { path = "std::ffi::OsStr::to_string_lossy", reason = "two names can collapse into one; use to_str and return an error, escape_path_segment in eng-control, or display() in a message" },
 ]

@@ -1,6 +1,3 @@
-//! Pure-`std` FIPS 180-4 SHA-256 implementation for deterministic manifest
-//! fingerprinting without adding external dependencies.
-
 const INITIAL_HASH: [u32; 8] = [
     0x6a09_e667,
     0xbb67_ae85,
@@ -79,7 +76,6 @@ const ROUND_CONSTANTS: [u32; 64] = [
     0xc671_78f2,
 ];
 
-/// Computes the lowercase 64-character hexadecimal SHA-256 digest of `bytes`.
 pub fn hex_digest(bytes: &[u8]) -> String {
     let digest = digest_bytes(bytes);
     let mut hex = String::with_capacity(64);

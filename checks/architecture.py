@@ -33,8 +33,8 @@ ALLOWED_LOCAL = {
     "eng-assets": set(),
     "eng-gpu": set(),
     "eng-platform": {"eng-gpu"},
-    "eng-control": {"eng-core", "eng-brick", "eng-scene"},
-    "eng-cli": {"eng-control", "eng-core", "eng-brick", "eng-scene"},
+    "eng-control": {"eng-core", "eng-brick", "eng-scene", "eng-assets"},
+    "eng-cli": {"eng-control", "eng-core", "eng-brick", "eng-scene", "eng-assets"},
     "input": {"eng-core", "eng-brick"},
     "render-retro": {"eng-core", "eng-brick", "eng-gpu", "eng-assets"},
     "testing-environment": {"eng-core"},
@@ -48,7 +48,7 @@ ALLOWED_LOCAL = {
                       "testing-environment", *TEST_BRICKS, "testing-renderer"},
 }
 FORBIDDEN_DIRECT = {
-    "eng-cli": {"eng-core", "eng-brick", "eng-scene"},
+    "eng-cli": {"eng-core", "eng-brick", "eng-scene", "eng-assets"},
 }
 
 

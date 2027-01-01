@@ -35,6 +35,7 @@ fn field(
         optional,
         default,
         target_kind: target_kind.map(String::from),
+        asset: None,
     }
 }
 

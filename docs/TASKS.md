@@ -10,8 +10,8 @@ not claims about what works today.
 
 ## Where we left off
 
-**30 December 2026: step 07 is done: 2D and `capture`, 3D, and enlarging in a window with `play`. All review comments on it are answered.**
-Update this section whenever work stops. The [trace](wiki/traceability.md#19-platform-and-gpu-design) has the reasoning and evidence.
+**1 January 2027: step 10, assets and hot reload, is built on the branch `build/10-assets-pr6`. It is not merged and waits for Ben.**
+Update this section whenever work stops. The [trace](wiki/traceability.md#29-assets-and-hot-reload-build) has the reasoning and evidence.
 
 | Part | State |
 | --- | --- |
@@ -21,16 +21,19 @@ Update this section whenever work stops. The [trace](wiki/traceability.md#19-pla
 | System graph (step 04) | Built ([D057](wiki/decisions.md#d057)): `BrickStatus` + `resolve()` maturity guard, seven planned MVP brick manifests (`bricks/<name>/brick.toml`), pure-`std` SHA-256 + `test-results.json` staleness, `GraphModel`, JSON/HTML/Mermaid renderers, and `graph` command across CLI, JSON-RPC `eng serve`, and MCP with cross-adapter parity tests |
 | Scenes (step 05) | Built ([D058](wiki/decisions.md#d058)): `TypeRegistry`, `.scene.json` and `.prefab.json` files, nested prefabs with overrides, all-or-nothing startup spawning, saving, JSON Schema export, `start_scene` in `game.toml`, and scene checks in `eng check` |
 | Production bricks | `render-retro` draws 2D and 3D (step 07). `input` turns keys and mouse buttons into actions (step 08). Five manifest-only planned MVP bricks (`audio`, `collision`, `hud`, `tween`, `debug`) follow in step 11 ([D033](wiki/decisions.md#d033), [D057](wiki/decisions.md#d057)) |
-| [Testing suite](wiki/kernel.md#the-testing-suite) | Seven test bricks (including `testing-renderer`), four kinds of entity, six kernel scenarios, four offscreen GPU proofs, four renderer scenarios (`flat` and `deep`), the game `walk` that keys move, three windowed proofs, four-adapter control parity suite, and cross-adapter graph parity suite, all passing. Run `cargo run -p testing-suite`, or `-- play --game walk` to play one in a window |
+| [Testing suite](wiki/kernel.md#the-testing-suite) | Seven test bricks (including `testing-renderer`), four kinds of entity, six kernel scenarios, four offscreen GPU proofs, four renderer scenarios (`flat` and `deep`), the game `walk` that keys move, the game [`gallery`](wiki/kernel.md#a-game-made-of-files) that is made of files, three windowed proofs, four-adapter control parity suite, and cross-adapter graph parity suite, all passing. Run `cargo run -p testing-suite`, or `-- play --game walk` to play one in a window |
 | Platform & GPU (step 06) | Built ([PR #48](https://github.com/benforcapita/marrow-public/commit/d895257fb3d95737857f718789265a72e30acea4) for `eng-gpu`, `testing-keys`, `testing-renderer`, and offscreen proofs; [PR #49](https://github.com/benforcapita/marrow-public/commit/e5fc71fd9e5721fddf4dad58e3cd67483487613b) for `eng-platform` and windowed lifecycle proof; [PR #52](https://github.com/benforcapita/marrow-public/commit/26b14abd366447560bca195f45ba1580e9874daa) for Issues #51 and #50 hardening, [D066](wiki/decisions.md#d066)). Manual macOS keyboard pass done 2026-12-29 (`cargo run -p testing-suite -- --manual-keyboard`): arrow-key events injected at the macOS level by the agent's computer-control tool, not typed by hand, moved the marker exactly: right, right, down, from (1,1) to (3,2). Left and up were not tried. Clean close, exit 0. |
 | Renderer (step 07) | Built ([D073](wiki/decisions.md#d073)): `every_tick`, `eng-assets`, the picture target, 2D, 3D, text, `capture`, and whole-number enlarging in a window |
 | Input and replay (step 08) | Built ([D082](wiki/decisions.md#d082)): `draw` shows what the latest tick sent ([D080](wiki/decisions.md#d080)); the `input` brick, held keys on every tick, and the game `walk` ([D081](wiki/decisions.md#d081)); `record` and `replay` in the CLI, JSON-RPC and MCP, with the same answer in all three |
-| Steps 10, 11, 12, 14 and 15 | Not started; build in that order |
+| Assets and hot reload (step 10) | Built, not merged ([D090](wiki/decisions.md#d090) to [D099](wiki/decisions.md#d099)): `assets.json`, PNG, WAV and glTF files, packs, `eng asset list`, `eng asset pack`, `eng reload`, recordings that keep their content, and `play --watch`. Still open: the proof of `play --watch` on macOS. It ran on a virtual Linux display only |
+| Steps 11, 12, 14 and 15 | Not started; build in that order |
 | Steps 09 and 13 (the Narrow framework) | Optional and last; built only if the finished engine shows the need ([D087](wiki/decisions.md#d087), [D088](wiki/decisions.md#d088)) |
 
 **Pick up here:**
 
-**Step 08 is built.** Next is assets and hot reload (step 10), which is not started.
+**Step 10 is built and waits for Ben.** Its six parts are on the branches `build/10-assets-pr1` to
+`build/10-assets-pr6`, each on top of the one before. Before the step closes, edit an image during
+`play --watch` on macOS and attach the two pictures. Next is gameplay bricks (step 11).
 The default brick list remains [open](README.md#decisions-for-ben) until work on bricks starts.
 
 ## Before implementation
@@ -135,9 +138,10 @@ Needs: 02, 03, 06, 07.
 
 Needs: 01, 05.
 
-- [ ] Follow [LLD 10a](lld/10a-asset-compilation.md) to validate asset inputs and compare packed and loose assets.
-- [ ] Load images, audio and glTF through `eng-assets`. Define watching, scene reload and the packed asset format.
-- [ ] Edit an asset and observe the next capture without restarting. Verify a malformed replacement produces a useful diagnostic.
+- [x] Follow [LLD 10a](lld/10a-asset-compilation.md) to validate asset inputs and compare packed and loose assets.
+- [x] Load images, audio and glTF through `eng-assets`. Define watching, scene reload and the packed asset format.
+- [x] Edit an asset and observe the next capture without restarting. Verify a malformed replacement produces a useful diagnostic.
+- [ ] Edit an image during `play --watch` on macOS and attach the two pictures. The step stays open until this is done.
 
 ### 11. [Gameplay bricks](lld/11-gameplay.md)
 

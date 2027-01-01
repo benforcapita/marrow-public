@@ -23,11 +23,12 @@ fn adapter() -> Result<AdapterOverride, EngineError> {
 
 /// Prints the JSON of a command, or its error.
 fn finish(result: Result<impl std::fmt::Display, EngineError>) -> ExitCode {
+    end(result.map(|report| println!("{report}")))
+}
+
+fn end(result: Result<(), EngineError>) -> ExitCode {
     match result {
-        Ok(report) => {
-            println!("{report}");
-            ExitCode::SUCCESS
-        }
+        Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{}", serde_json::json!(error));
             ExitCode::from(error.cli_exit_code())
@@ -41,6 +42,7 @@ fn main() -> ExitCode {
         Some("capture") => return finish(commands::capture(args)),
         Some("play") => return finish(commands::play(args)),
         Some("replay") => return finish(commands::replay(args)),
+        Some("serve") => return end(commands::serve(args)),
         _ => {}
     }
     if std::env::args().any(|arg| arg == "--offscreen-check") {

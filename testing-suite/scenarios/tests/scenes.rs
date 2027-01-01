@@ -95,6 +95,7 @@ fn registry() -> Result<TypeRegistry, SceneError> {
         optional: field_type != SceneFieldType::I64,
         default,
         target_kind: (field_type == SceneFieldType::Entity).then(|| "node".into()),
+        asset: None,
     };
     let fields = [
         field("charge", SceneFieldType::I64, None),

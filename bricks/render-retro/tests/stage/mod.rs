@@ -1,7 +1,7 @@
 //! A stage for the tests: one entity that asks for whatever a test wants, and
 //! the picture that comes out. Shared by the other test files.
 
-use eng_assets::{Content, Image, Library, Sprite};
+use eng_assets::{Image, Items, Library, Publisher, Sprite, share};
 use eng_brick::{GameManifest, LinkedRuntime, link};
 use eng_core::{FrameCount, Me, RuntimeError};
 use eng_gpu::{AdapterOverride, Mode, Picture, Session};
@@ -95,12 +95,13 @@ pub fn sprite(sprite: &str, x: f32, y: f32) -> DrawSprite {
 pub struct Stage {
     pub runtime: LinkedRuntime,
     pub session: Session,
+    pub publisher: Publisher,
 }
 
 impl Stage {
     pub fn new(
         mode: &Mode,
-        content: Content,
+        items: Items,
         ask: impl Fn(&Actor, &mut Me) + Copy + Send + Sync + 'static,
     ) -> Result<Self, Failure> {
         let adapter = match mode {
@@ -108,6 +109,7 @@ impl Stage {
             Mode::Offscreen { .. } => AdapterOverride::Auto,
         };
         let session = Session::create(mode, adapter)?;
+        let (content, publisher) = share(items);
         let game = "[bricks.render-retro]\nversion = \"0.1.0\"\n";
         let game = GameManifest::parse("game.toml", game)?;
         let mut game = link(&game, &[renderer::brick(&session.access(), &content)?])?;
@@ -120,7 +122,11 @@ impl Stage {
                 });
         });
         let runtime = game.initialize().map_err(|error| format!("{error:?}"))?;
-        Ok(Self { runtime, session })
+        Ok(Self {
+            runtime,
+            session,
+            publisher,
+        })
     }
 
     /// Plays to `tick` more ticks and draws.

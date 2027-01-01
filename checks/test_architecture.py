@@ -539,6 +539,18 @@ class Boundaries(unittest.TestCase):
                 )))
                 self.assertTrue(any(f"eng-cli -> {hop}" in error for error in errors))
 
+    def test_eng_cli_reaches_assets_only_through_eng_control(self):
+        routed = graph(
+            ("eng-cli", "eng-control", None),
+            ("eng-control", "eng-assets", None),
+            members=("eng-cli", "eng-control", "eng-assets"),
+        )
+        self.assertEqual(list(violations(routed)), [])
+        for kind in (None, "dev", "build"):
+            with self.subTest(kind=kind):
+                direct = graph(("eng-cli", "eng-assets", kind), members=("eng-cli",))
+                self.assertTrue(any("eng-cli -> eng-assets" in error for error in violations(direct)))
+
     def test_eng_assets_depends_on_nothing_of_ours(self):
         for forbidden in ("eng-core", "eng-brick", "eng-gpu", "eng-control"):
             with self.subTest(forbidden=forbidden):

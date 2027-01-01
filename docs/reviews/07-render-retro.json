@@ -1,5 +1,5 @@
 {
-  "fingerprint": "81ea2b6b60ff416677802f6f7d5fba88ef7189c950e78d78bc7e0d748ce39a3b",
+  "fingerprint": "fe5ca375ad78490a4679d0bb15d6a772d406a15d986a9c248b2bfff93425c2d7",
   "model": "jev-1.16.0",
   "answers": {
     "brick_asks_entities": {
@@ -9,7 +9,7 @@
     },
     "brick_knows_its_user": {
       "rule": "V2",
-      "chance": 0.02,
+      "chance": 0.03,
       "result": "fits"
     },
     "brick_remembers": {
@@ -19,22 +19,22 @@
     },
     "value_changed_from_outside": {
       "rule": "V4",
-      "chance": 0.12,
+      "chance": 0.11,
       "result": "fits"
     },
     "feature_in_the_kernel": {
       "rule": "V5",
-      "chance": 0.04,
+      "chance": 0.06,
       "result": "fits"
     },
     "cannot_be_swapped": {
       "rule": "V6",
-      "chance": 0.01,
+      "chance": 0.02,
       "result": "fits"
     },
     "unneeded_weight": {
       "rule": "V7",
-      "chance": 0.1,
+      "chance": 0.09,
       "result": "fits"
     },
     "changes_the_simulation": {
@@ -59,17 +59,17 @@
     },
     "the-rule-everything-follows-2": {
       "rule": "the-rule-everything-follows-2",
-      "chance": 0.4,
+      "chance": 0.65,
       "result": "fits"
     },
     "the-rule-everything-follows-3": {
       "rule": "the-rule-everything-follows-3",
-      "chance": 0.0,
+      "chance": 0.01,
       "result": "fits"
     },
     "the-rule-everything-follows-4": {
       "rule": "the-rule-everything-follows-4",
-      "chance": 0.01,
+      "chance": 0.02,
       "result": "fits"
     },
     "design-principles-1": {
@@ -84,7 +84,7 @@
     },
     "design-principles-3": {
       "rule": "design-principles-3",
-      "chance": 0.21,
+      "chance": 0.14,
       "result": "fits"
     },
     "design-principles-4": {
@@ -94,12 +94,12 @@
     },
     "design-principles-5": {
       "rule": "design-principles-5",
-      "chance": 0.12,
+      "chance": 0.09,
       "result": "fits"
     },
     "design-principles-6": {
       "rule": "design-principles-6",
-      "chance": 0.15,
+      "chance": 0.17,
       "result": "fits"
     },
     "design-principles-7": {
@@ -109,17 +109,17 @@
     },
     "design-principles-8": {
       "rule": "design-principles-8",
-      "chance": 0.21,
+      "chance": 0.22,
       "result": "fits"
     },
     "architecture-summary-1": {
       "rule": "architecture-summary-1",
-      "chance": 0.05,
+      "chance": 0.08,
       "result": "fits"
     },
     "architecture-summary-2": {
       "rule": "architecture-summary-2",
-      "chance": 0.16,
+      "chance": 0.26,
       "result": "fits"
     },
     "architecture-summary-3": {
@@ -129,12 +129,12 @@
     },
     "architecture-summary-4": {
       "rule": "architecture-summary-4",
-      "chance": 0.02,
+      "chance": 0.03,
       "result": "fits"
     },
     "architecture-summary-5": {
       "rule": "architecture-summary-5",
-      "chance": 0.07,
+      "chance": 0.09,
       "result": "fits"
     },
     "architecture-summary-6": {
@@ -154,32 +154,32 @@
     },
     "rules-for-brick-code-1": {
       "rule": "rules-for-brick-code-1",
-      "chance": 0.19,
+      "chance": 0.15,
       "result": "fits"
     },
     "rules-for-brick-code-2": {
       "rule": "rules-for-brick-code-2",
-      "chance": 0.35,
+      "chance": 0.4,
       "result": "fits"
     },
     "rules-for-brick-code-3": {
       "rule": "rules-for-brick-code-3",
-      "chance": 0.26,
+      "chance": 0.27,
       "result": "fits"
     },
     "rules-for-brick-code-4": {
       "rule": "rules-for-brick-code-4",
-      "chance": 0.29,
+      "chance": 0.33,
       "result": "fits"
     },
     "rules-for-brick-code-5": {
       "rule": "rules-for-brick-code-5",
-      "chance": 0.03,
+      "chance": 0.06,
       "result": "fits"
     },
     "rules-for-brick-code-6": {
       "rule": "rules-for-brick-code-6",
-      "chance": 0.01,
+      "chance": 0.0,
       "result": "fits"
     },
     "D001": {
@@ -194,12 +194,12 @@
     },
     "D004": {
       "rule": "D004",
-      "chance": 0.03,
+      "chance": 0.05,
       "result": "fits"
     },
     "D005": {
       "rule": "D005",
-      "chance": 0.29,
+      "chance": 0.34,
       "result": "fits"
     },
     "D006": {
@@ -214,27 +214,27 @@
     },
     "D009": {
       "rule": "D009",
-      "chance": 0.24,
+      "chance": 0.18,
       "result": "fits"
     },
     "D010": {
       "rule": "D010",
-      "chance": 0.06,
+      "chance": 0.11,
       "result": "fits"
     },
     "D011": {
       "rule": "D011",
-      "chance": 0.06,
+      "chance": 0.07,
       "result": "fits"
     },
     "D012": {
       "rule": "D012",
-      "chance": 0.25,
+      "chance": 0.21,
       "result": "fits"
     },
     "D017": {
       "rule": "D017",
-      "chance": 0.12,
+      "chance": 0.1,
       "result": "fits"
     },
     "D018": {
@@ -254,17 +254,17 @@
     },
     "D021": {
       "rule": "D021",
-      "chance": 0.14,
+      "chance": 0.11,
       "result": "fits"
     },
     "D024": {
       "rule": "D024",
-      "chance": 0.09,
+      "chance": 0.17,
       "result": "fits"
     },
     "D027": {
       "rule": "D027",
-      "chance": 0.77,
+      "chance": 0.76,
       "result": "unsure"
     },
     "D028": {
@@ -274,67 +274,67 @@
     },
     "D030": {
       "rule": "D030",
-      "chance": 0.15,
+      "chance": 0.09,
       "result": "fits"
     },
     "D031": {
       "rule": "D031",
-      "chance": 0.01,
+      "chance": 0.0,
       "result": "fits"
     },
     "D032": {
       "rule": "D032",
-      "chance": 0.15,
+      "chance": 0.18,
       "result": "fits"
     },
     "D033": {
       "rule": "D033",
-      "chance": 0.07,
+      "chance": 0.04,
       "result": "fits"
     },
     "D034": {
       "rule": "D034",
-      "chance": 0.01,
+      "chance": 0.0,
       "result": "fits"
     },
     "D036": {
       "rule": "D036",
-      "chance": 0.32,
+      "chance": 0.25,
       "result": "fits"
     },
     "D037": {
       "rule": "D037",
-      "chance": 0.0,
+      "chance": 0.01,
       "result": "fits"
     },
     "D038": {
       "rule": "D038",
-      "chance": 0.01,
+      "chance": 0.0,
       "result": "fits"
     },
     "D039": {
       "rule": "D039",
-      "chance": 0.06,
+      "chance": 0.11,
       "result": "fits"
     },
     "D040": {
       "rule": "D040",
-      "chance": 0.26,
+      "chance": 0.17,
       "result": "fits"
     },
     "D041": {
       "rule": "D041",
-      "chance": 0.44,
+      "chance": 0.4,
       "result": "fits"
     },
     "D042": {
       "rule": "D042",
-      "chance": 0.1,
+      "chance": 0.19,
       "result": "fits"
     },
     "D043": {
       "rule": "D043",
-      "chance": 0.04,
+      "chance": 0.03,
       "result": "fits"
     },
     "D044": {
@@ -344,7 +344,7 @@
     },
     "D045": {
       "rule": "D045",
-      "chance": 0.03,
+      "chance": 0.04,
       "result": "fits"
     },
     "D048": {
@@ -369,22 +369,22 @@
     },
     "D055": {
       "rule": "D055",
-      "chance": 0.12,
+      "chance": 0.02,
       "result": "fits"
     },
     "D056": {
       "rule": "D056",
-      "chance": 0.08,
+      "chance": 0.11,
       "result": "fits"
     },
     "D057": {
       "rule": "D057",
-      "chance": 0.21,
+      "chance": 0.22,
       "result": "fits"
     },
     "D058": {
       "rule": "D058",
-      "chance": 0.05,
+      "chance": 0.04,
       "result": "fits"
     },
     "D059": {
@@ -404,7 +404,7 @@
     },
     "D064": {
       "rule": "D064",
-      "chance": 0.19,
+      "chance": 0.2,
       "result": "fits"
     },
     "D065": {
@@ -414,7 +414,7 @@
     },
     "D066": {
       "rule": "D066",
-      "chance": 0.11,
+      "chance": 0.14,
       "result": "fits"
     },
     "D068": {
@@ -424,7 +424,7 @@
     },
     "D069": {
       "rule": "D069",
-      "chance": 0.0,
+      "chance": 0.01,
       "result": "fits"
     },
     "D073": {
@@ -444,7 +444,7 @@
     },
     "D077": {
       "rule": "D077",
-      "chance": 0.41,
+      "chance": 0.32,
       "result": "fits"
     },
     "D079": {
@@ -459,7 +459,7 @@
     },
     "D081": {
       "rule": "D081",
-      "chance": 0.0,
+      "chance": 0.01,
       "result": "fits"
     },
     "D082": {
@@ -469,7 +469,7 @@
     },
     "D083": {
       "rule": "D083",
-      "chance": 0.15,
+      "chance": 0.2,
       "result": "fits"
     },
     "D084": {
@@ -484,7 +484,57 @@
     },
     "D088": {
       "rule": "D088",
+      "chance": 0.0,
+      "result": "fits"
+    },
+    "D090": {
+      "rule": "D090",
+      "chance": 0.0,
+      "result": "fits"
+    },
+    "D091": {
+      "rule": "D091",
+      "chance": 0.02,
+      "result": "fits"
+    },
+    "D092": {
+      "rule": "D092",
+      "chance": 0.18,
+      "result": "fits"
+    },
+    "D093": {
+      "rule": "D093",
+      "chance": 0.0,
+      "result": "fits"
+    },
+    "D094": {
+      "rule": "D094",
+      "chance": 0.41,
+      "result": "fits"
+    },
+    "D095": {
+      "rule": "D095",
       "chance": 0.01,
+      "result": "fits"
+    },
+    "D096": {
+      "rule": "D096",
+      "chance": 0.0,
+      "result": "fits"
+    },
+    "D097": {
+      "rule": "D097",
+      "chance": 0.0,
+      "result": "fits"
+    },
+    "D098": {
+      "rule": "D098",
+      "chance": 0.01,
+      "result": "fits"
+    },
+    "D099": {
+      "rule": "D099",
+      "chance": 0.04,
       "result": "fits"
     }
   }

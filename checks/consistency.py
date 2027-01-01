@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -42,6 +43,7 @@ SANCTIONED = {
     "engine/eng-platform/src/windowed.rs": {"adapter_override_from_env"},
     "testing-suite/bricks/renderer/tests/link.rs": {"lose"},
     "testing-suite/scenarios/src/gpu.rs": {"windowed_proof_enabled"},
+    "tools/eng-control/src/jsonrpc.rs": {"open"},
 }
 ATTRIBUTE = re.compile(r'#!?\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\]')
 FUNCTION = r"(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe)\s+)*fn\s+(\w+)"
@@ -261,14 +263,61 @@ def unfit_designs(root):
                        "meets the rule in AGENTS.md and link the part that shows it, or start with `Asks Ben:`")
 
 
+def reads_content(manifest, workspace):
+    cargo = manifest.with_name("Cargo.toml")
+    if not cargo.is_file():
+        return False
+    crate = tomllib.loads(cargo.read_text())
+    for table in [crate, *crate.get("target", {}).values()]:
+        for name, spec in table.get("dependencies", {}).items():
+            if isinstance(spec, dict) and spec.get("workspace"):
+                spec = workspace.get(name)
+            package_name = spec.get("package", name) if isinstance(spec, dict) else name
+            if package_name == "eng-assets":
+                return True
+    return False
+
+
+def brick_manifests(root):
+    for folder in ("bricks", "testing-suite/bricks"):
+        yield from sorted((root / folder).glob("*/brick.toml"))
+
+
+def entity_content_reads(root):
+    command = ["cargo", "clippy", "--locked", "--quiet", "--workspace", "--no-deps",
+               "--manifest-path", str(root / "Cargo.toml")]
+    for manifest in brick_manifests(root):
+        if manifest.with_name("Cargo.toml").is_file():
+            command.extend(["--exclude", package(manifest.parent)])
+    command.extend(["--", "-Dclippy::disallowed_methods"])
+    config = root / "clippy.toml"
+    bans = tomllib.loads(config.read_text())["disallowed-methods"] if config.is_file() else []
+    methods = [json.dumps(ban["path"]) for ban in bans]
+    methods.append('{ path = "eng_assets::Content::read", reason = "pass Content to a brick and '
+                   'let entities name items by ID (LLD 10)" }')
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / "clippy.toml").write_text(f"disallowed-methods = [{', '.join(methods)}]\n")
+        result = subprocess.run(command, env={**os.environ, "CLIPPY_CONF_DIR": folder},
+                                capture_output=True, text=True)
+    if result.returncode:
+        yield result.stderr.strip()
+
+
 def asking_renderers(root):
     """Entities ask to be drawn. A brick that draws has nothing to say (D069)."""
-    for manifest in [*sorted((root / "bricks").glob("*/brick.toml")), *sorted((root / "testing-suite/bricks").glob("*/brick.toml"))]:
+    cargo = root / "Cargo.toml"
+    workspace = tomllib.loads(cargo.read_text()).get("workspace", {}).get("dependencies", {}) if cargo.is_file() else {}
+    for manifest in brick_manifests(root):
         systems = tomllib.loads(manifest.read_text()).get("systems", {})
-        if any(system.get("phase") == "draw" for system in systems.values()):
-            for event in [event for system in systems.values() for event in system.get("sends", [])]:
-                yield (f"{manifest.relative_to(root)}: do not send {event}; a brick that draws only reads "
-                       "the requests that entities send (D069)")
+        if reads_content(manifest, workspace):
+            reason = "a brick that depends on eng-assets must only read requests (LLD 10)"
+        elif any(system.get("phase") == "draw" for system in systems.values()):
+            reason = "a brick that draws only reads the requests that entities send (D069)"
+        else:
+            continue
+        for system in systems.values():
+            for event in system.get("sends", []):
+                yield f"{manifest.relative_to(root)}: do not send {event}; {reason}"
 
 
 def removed_gates(root):
@@ -682,7 +731,7 @@ def shared_temporary_files(root):
 
 
 RULES = (shared_temporary_files, undocumented_codes, undocumented_settings, undocumented_commands, missing_plan_files,
-         built_before_approval, unfit_designs, unreviewed_designs, asking_renderers, removed_gates,
+         built_before_approval, unfit_designs, unreviewed_designs, asking_renderers, entity_content_reads, removed_gates,
          loose_compile_failures, unchecked_compile_failures,
          silenced_bans, unsourced_approvals, shell_traps, unmutated_crates, trusting_mutation_gate,
          private_links)

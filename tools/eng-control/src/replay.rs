@@ -3,9 +3,15 @@
 //! end is a result and not an error, because a fixed bug should end
 //! differently.
 
+use std::collections::VecDeque;
 use std::fs;
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
+use eng_assets::Pack;
+use eng_brick::LinkedRuntime;
+use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 use crate::capture::{self, TakePicture, no_renderer};
@@ -13,7 +19,7 @@ use crate::codec;
 use crate::dispatch::{expect_object, reject_unknown_keys, required_str};
 use crate::error::EngineError;
 use crate::png;
-use crate::recording::{Pending, Recorded, fingerprint};
+use crate::recording::{Pending, Publication, Recorded, fingerprint};
 
 const HINT: &str =
     "Pass { \"file\": \"path\", \"until\"?: tick, \"frames\"?: [ticks], \"out\"?: \"folder\" }.";
@@ -94,8 +100,93 @@ impl Order {
     }
 }
 
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        struct Fields<T>(PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Fields<T> {
+            type Value = Object<T>;
+
+            fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                out.write_str("a JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, fields: A) -> Result<Self::Value, A::Error> {
+                T::deserialize(MapAccessDeserializer::new(fields)).map(Object)
+            }
+        }
+
+        input.deserialize_map(Fields(PhantomData))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Header {
+    recording: u64,
+    #[serde(default, deserialize_with = "present")]
+    start: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    assets: Option<Vec<Object<Publication>>>,
+}
+
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    input: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(input).map(Some)
+}
+
+impl Publication {
+    pub(crate) fn read(&self, recording: &Path) -> Result<Pack, EngineError> {
+        let path = recording
+            .with_added_extension("assets")
+            .join(format!("{}.pack", self.digest));
+        let missing = |problem: String| {
+            EngineError::project(
+                "replay.missing_revision",
+                format!("Cannot read revision {}: {problem}", self.digest),
+                "Restore the original .assets folder beside the recording.",
+            )
+            .with_file(path.display().to_string())
+        };
+        let bytes = fs::read(&path).map_err(|cause| missing(cause.to_string()))?;
+        if crate::sha256::hex_digest(&bytes) != self.digest {
+            return Err(missing("The pack digest differs.".into()));
+        }
+        Pack::open(bytes)
+            .map_err(|cause| broken(&recording.display().to_string(), 1, cause.message))
+    }
+}
+
+impl Recorded {
+    pub fn pinned(host: Box<dyn crate::GameHost>, recording: &Path) -> Result<Self, EngineError> {
+        Self::pinned_or(host, recording, || {
+            Err(broken(
+                &recording.display().to_string(),
+                1,
+                "This recording has no assets. Supply a project or pack.",
+            ))
+        })
+    }
+
+    pub fn pinned_or(
+        host: Box<dyn crate::GameHost>,
+        recording: &Path,
+        fallback: impl FnOnce() -> Result<Box<dyn eng_assets::Source>, EngineError>,
+    ) -> Result<Self, EngineError> {
+        let parsed = parse_file(recording)?;
+        match parsed.assets.as_ref().and_then(|entries| entries.front()) {
+            Some(first) => Self::hosted(host, Box::new(first.read(recording)?)),
+            None => Self::hosted(host, fallback()?),
+        }
+    }
+}
+
 /// A whole recording, checked. Nothing has run yet.
 struct Parsed {
+    assets: Option<VecDeque<Publication>>,
     start: Option<String>,
     spans: Vec<Pending>,
     end: u64,
@@ -104,12 +195,14 @@ struct Parsed {
 }
 
 /// A broken line stops everything before anything runs, and names where.
-fn broken(file: &str, line: usize, problem: impl Into<String>) -> EngineError {
+pub(crate) fn broken(file: &str, line: usize, problem: impl Into<String>) -> EngineError {
     EngineError::usage(
         "replay.invalid_file",
         format!("{file}:{line}: {}", problem.into()),
         "Fix the recording, or write it again with `record`.",
     )
+    .with_file(file)
+    .with_line(u32::try_from(line).unwrap_or(u32::MAX))
 }
 
 fn object_at(
@@ -151,9 +244,10 @@ fn tick_at(
         .ok_or_else(|| broken(file, line, format!("{key:?} must be a tick number.")))
 }
 
-/// Reads and checks the whole file. Ticks rise strictly, the end line is
-/// last, and every call fits a control of the game.
-fn parse_file(file: &str, text: &str, game: &Recorded) -> Result<Parsed, EngineError> {
+fn parse_file(path: &Path) -> Result<Parsed, EngineError> {
+    let text = fs::read_to_string(path).map_err(|error| cannot_read(path, &error))?;
+    let shown = path.display().to_string();
+    let file = shown.as_str();
     let lines: Vec<&str> = text.lines().collect();
     if lines.is_empty() {
         return Err(broken(file, 1, "the file is empty."));
@@ -161,21 +255,47 @@ fn parse_file(file: &str, text: &str, game: &Recorded) -> Result<Parsed, EngineE
     if lines.len() < 2 {
         return Err(broken(file, 1, "the file has no last line with `end`."));
     }
-    let header = object_at(file, 1, lines[0])?;
-    keys_fit(file, 1, &header, &["recording", "start"])?;
-    if header.get("recording").and_then(Value::as_u64) != Some(1) {
+    let Object(Header {
+        recording,
+        start,
+        assets,
+    }) = serde_json::from_str(lines[0]).map_err(|cause| broken(file, 1, cause.to_string()))?;
+    let assets: Option<VecDeque<_>> =
+        assets.map(|entries| entries.into_iter().map(|Object(entry)| entry).collect());
+    if recording != 1 {
         return Err(broken(file, 1, "`recording` must be 1."));
     }
-    let start = match header.get("start") {
-        None => None,
-        Some(Value::String(it)) => Some(it.clone()),
-        _ => return Err(broken(file, 1, "`start` must be a text.")),
-    };
     let last = lines.len();
     let end_line = object_at(file, last, lines[last - 1])?;
     keys_fit(file, last, &end_line, &["end", "state", "failed"])?;
     let end = tick_at(file, last, &end_line, "end")?;
-    // `end` may be 0: the game was recorded before its first tick.
+    if let Some(entries) = &assets {
+        if entries.front().map(|p| p.from) != Some(0) {
+            return Err(broken(file, 1, "Revisions must start at tick 0."));
+        }
+        let mut previous: Option<&Publication> = None;
+        for entry in entries {
+            if entry.digest.len() != 64
+                || !entry
+                    .digest
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            {
+                return Err(broken(file, 1, "Expected a lowercase SHA-256 digest."));
+            }
+            if entry.from > end
+                || previous
+                    .is_some_and(|last| last.from >= entry.from || last.digest == entry.digest)
+            {
+                return Err(broken(
+                    file,
+                    1,
+                    "Revisions must change at increasing ticks through `end`.",
+                ));
+            }
+            previous = Some(entry);
+        }
+    }
     let string = |key: &str| -> Result<Option<String>, EngineError> {
         match end_line.get(key) {
             None => Ok(None),
@@ -233,18 +353,6 @@ fn parse_file(file: &str, text: &str, game: &Recorded) -> Result<Parsed, EngineE
                 .get("params")
                 .and_then(Value::as_object)
                 .ok_or_else(|| broken(file, line, "`params` must be an object."))?;
-            // The call must fit a control of the game.
-            let descriptors = game.runtime().controls().describe();
-            let descriptor = descriptors
-                .iter()
-                .find(|d| d.address == control)
-                .ok_or_else(|| {
-                    broken(file, line, format!("the game has no control {control:?}."))
-                })?;
-            codec::decode_args(&descriptor.params, &Value::Object(params.clone()), |bits| {
-                game.runtime().entity_from_bits(bits)
-            })
-            .map_err(|error| broken(file, line, error.message))?;
             checked.push((control.to_owned(), Value::Object(params.clone())));
         }
         spans.push(Pending {
@@ -254,6 +362,7 @@ fn parse_file(file: &str, text: &str, game: &Recorded) -> Result<Parsed, EngineE
         });
     }
     Ok(Parsed {
+        assets,
         start,
         spans,
         end,
@@ -307,24 +416,13 @@ pub fn replay(
     order: &Order,
     mut stop: impl FnMut() -> bool,
 ) -> Result<Value, EngineError> {
-    let text = fs::read_to_string(&order.file).map_err(|error| cannot_read(&order.file, &error))?;
-    let shown = order.file.display().to_string();
-    let parsed = parse_file(&shown, &text, game)?;
+    let mut parsed = parse_file(&order.file)?;
     let live = game.runtime();
     if live.tick().0 != 0 || live.controls().pending_count() != 0 || game.replay_pending() {
         return Err(EngineError::session_state(
             "replay.already_started",
             "The game already ran or has calls queued.",
             "Replay onto a fresh game at tick 0.",
-        ));
-    }
-    if let Some(start) = &parsed.start
-        && fingerprint(&live.inspect()?) != *start
-    {
-        return Err(EngineError::project(
-            "replay.different_start",
-            "The game does not start as the recording did.",
-            "To play it anyway, remove `start` from the first line.",
         ));
     }
     let target = order.until.unwrap_or(parsed.end);
@@ -362,47 +460,76 @@ pub fn replay(
         }
         None => None,
     };
+    let check = |live: &LinkedRuntime| {
+        let file = order.file.display().to_string();
+        let descriptors = live.controls().describe();
+        for (index, span) in parsed.spans.iter().enumerate() {
+            let line = index + 2;
+            for (control, params) in &span.calls {
+                let descriptor = descriptors
+                    .iter()
+                    .find(|d| d.address == *control)
+                    .ok_or_else(|| {
+                        broken(&file, line, format!("the game has no control {control:?}."))
+                    })?;
+                codec::decode_args(&descriptor.params, params, |bits| {
+                    live.entity_from_bits(bits)
+                })
+                .map_err(|error| broken(&file, line, error.message))?;
+            }
+        }
+        if let Some(start) = &parsed.start
+            && fingerprint(&live.inspect()?) != *start
+        {
+            return Err(EngineError::project(
+                "replay.different_start",
+                "The game does not start as the recording did.",
+                "To play it anyway, remove `start` from the first line.",
+            ));
+        }
+        Ok(())
+    };
+    match parsed.assets.take() {
+        Some(assets) => game.rebuild_replay(&order.file, assets, check)?,
+        None => check(live)?,
+    }
     game.queue_replay(parsed.spans);
     let mut shots = Vec::new();
-    loop {
-        let at = game.runtime().tick().0;
-        if at >= target {
-            break;
+    let failure = loop {
+        let tick = game.runtime().tick().0;
+        let draw = if order.frames.contains(&tick)
+            && let Some((out, take)) = camera.as_mut()
+        {
+            shoot_frame(game, take, tick, out).map(|shot| shots.push(shot))
+        } else if tick == parsed.end && parsed.failed.is_some() {
+            game.draw()
+        } else {
+            Ok(())
+        };
+        if let Err(error) = draw {
+            break Some((tick, error));
+        }
+        if tick >= target {
+            break None;
         }
         if stop() {
-            return Ok(finished(at, Value::Null, &shots));
+            return Ok(finished(tick, Value::Null, &shots));
         }
-        match game.step() {
-            Ok(()) => {
-                let tick = game.runtime().tick().0;
-                if order.frames.contains(&tick)
-                    && let Some((out, take)) = camera.as_mut()
-                {
-                    match shoot_frame(game, take, tick, out) {
-                        Ok(shot) => shots.push(shot),
-                        Err(error) => {
-                            // A failed replay leaves none of its calls waiting.
-                            game.queue_replay(Vec::new());
-                            return Err(error);
-                        }
-                    }
-                }
-            }
-            Err(error) => {
-                // The recorded failure came back in its own tick: the same end.
-                if let Some(code) = parsed.failed.as_deref()
-                    && game.runtime().is_failed()
-                    && code == error.code
-                    && parsed.end == game.runtime().tick().0 + 1
-                {
-                    let mut result = finished(parsed.end, json!(true), &shots);
-                    result["failed"] = json!(code);
-                    return Ok(result);
-                }
-                game.queue_replay(Vec::new());
-                return Err(error);
-            }
+        if let Err(error) = game.step() {
+            break Some((tick + 1, error));
         }
+    };
+    if let Some((tick, error)) = failure {
+        if tick == parsed.end
+            && game.runtime().is_failed()
+            && parsed.failed.as_deref() == Some(error.code.as_str())
+        {
+            let mut result = finished(tick, json!(true), &shots);
+            result["failed"] = json!(error.code);
+            return Ok(result);
+        }
+        game.cancel_replay();
+        return Err(error);
     }
     let same_end = match (target == parsed.end, &parsed.state, &parsed.failed) {
         (false, _, _) => Value::Null,

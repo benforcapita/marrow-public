@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "images": { "hero": "art/hero.png", "tiles": "art/tiles.png", "small": "art/small.png" },
+  "sprites": {
+    "hero/run": {
+      "image": "hero", "x": 0, "y": 0, "width": 16, "height": 24, "frames": 6,
+      "pivot_x": 8, "pivot_y": 24, "units_per_pixel": 0.0625
+    }
+  },
+  "maps": {
+    "room": {
+      "image": "tiles", "tile": 16, "columns": 18, "rows": 7, "units_per_pixel": 0.0625,
+      "cells": [
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+        3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3
+      ]
+    }
+  },
+  "fonts": { "small": { "image": "small", "cell_width": 6, "cell_height": 8, "columns": 16 } },
+  "meshes": { "crate": "models/crate.glb" },
+  "clips": { "jump": "sounds/jump.wav" }
+}

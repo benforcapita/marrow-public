@@ -7,7 +7,7 @@ use crate::flat::Quad;
 use crate::requests::Found;
 
 /// By layer, then in the order of arrival.
-pub fn lay(texts: &[(&DrawText, Found<Font>)]) -> Vec<Quad> {
+pub fn lay<'a>(texts: &[(&DrawText, Found<'a, Font>)]) -> Vec<Quad<'a>> {
     let mut texts: Vec<_> = texts.iter().collect();
     texts.sort_by_key(|(ask, _)| ask.layer);
     let mut quads = Vec::new();

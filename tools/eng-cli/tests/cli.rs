@@ -181,6 +181,11 @@ fn eng_serve_listen_port_zero_prints_address_and_cli_connects_to_it()
         "expected bound ephemeral port: {addr}"
     );
 
+    let idle = eng_control::jsonrpc::Connection::open(&addr)?;
+    let params = serde_json::json!({"values": vec![0; 4096]}).to_string();
+    let rival = eng(&["ctl", "test/set", "--params", &params, "--connect", &addr])?;
+    drop(idle);
+
     let status = eng(&["status", "--connect", &addr])?;
     assert!(status.status.success(), "{status:?}");
     let status_json: Value = serde_json::from_slice(&status.stdout)?;
@@ -190,6 +195,11 @@ fn eng_serve_listen_port_zero_prints_address_and_cli_connects_to_it()
     assert!(shutdown.status.success(), "{shutdown:?}");
     let exit = server.wait()?;
     assert!(exit.success());
+
+    assert_eq!(rival.status.code(), Some(1));
+    assert!(rival.stdout.is_empty());
+    let error: Value = serde_json::from_slice(&rival.stderr)?;
+    assert_eq!(error["code"], "session.busy", "{error}");
 
     let _ = fs::remove_dir_all(&empty_dir);
     Ok(())
@@ -749,6 +759,279 @@ fn record_and_replay_are_parsed_and_stock_eng_refuses_them()
     ] {
         let (_, name) = code(args)?;
         assert_eq!(name, "io.failed", "it must ask the server: {args:?}");
+    }
+    Ok(())
+}
+
+fn asset_project(label: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let root = temp_dir(label);
+    for folder in ["art", "scenes"] {
+        fs::create_dir_all(root.join(folder))?;
+    }
+    fs::write(root.join("game.toml"), "[bricks]\n")?;
+    fs::write(
+        root.join("assets.json"),
+        r#"{"schema_version":1,"images":{"hero":"art/hero.png"}}"#,
+    )?;
+    let hero = eng_control::capture::Picture {
+        width: 2,
+        height: 2,
+        rgba: vec![255; 16],
+    };
+    fs::write(root.join("art/hero.png"), eng_control::png::encode(&hero))?;
+    fs::write(root.join("scenes/a.scene.json"), r#"{"schema_version":1}"#)?;
+    Ok(root)
+}
+
+fn over_jsonrpc(command: &str, params: &Value) -> Result<Value, Box<dyn std::error::Error>> {
+    let session = eng_control::SessionHandle::start_empty()?;
+    let request =
+        serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": command, "params": params });
+    let mut output = Vec::new();
+    let input = std::io::Cursor::new(format!("{request}\n"));
+    eng_control::jsonrpc::serve_reader_writer(Some(&session), input, &mut output, true)?;
+    Ok(serde_json::from_slice(&output)?)
+}
+
+fn over_mcp(tool: &str, params: &Value) -> Result<(Value, Value), Box<dyn std::error::Error>> {
+    let session = eng_control::SessionHandle::start_empty()?;
+    let requests = [
+        serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} }),
+        serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": { "name": tool, "arguments": params } }),
+    ];
+    let mut output = Vec::new();
+    let input = std::io::Cursor::new(format!("{}\n{}\n", requests[0], requests[1]));
+    eng_control::mcp::serve_stdio(Some(&session), input, &mut output)?;
+    let lines: Vec<Value> = String::from_utf8(output)?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    let listed = lines[0]["result"]["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|listed| listed["name"] == tool)
+        .ok_or_else(|| format!("{tool} is not listed"))?;
+    Ok((listed.clone(), lines[1]["result"].clone()))
+}
+
+#[test]
+fn the_three_ways_answer_alike() -> Result<(), Box<dyn std::error::Error>> {
+    let root = asset_project("three-ways")?;
+    let folder = root.display().to_string();
+    let out = root.join("game.pack").display().to_string();
+    let cases: [(&str, &[&str], &str, Value, Value); 4] = [
+        (
+            "check",
+            &["check", "--path", &folder],
+            "eng_check",
+            serde_json::json!({ "path": folder }),
+            serde_json::json!(null),
+        ),
+        (
+            "asset.pack",
+            &["asset", "pack", "--out", &out, "--path", &folder],
+            "eng_asset_pack",
+            serde_json::json!({ "out": out, "path": folder }),
+            serde_json::json!(["out"]),
+        ),
+        (
+            "asset.list",
+            &["asset", "list", "--path", &folder],
+            "eng_asset_list",
+            serde_json::json!({ "path": folder }),
+            serde_json::json!(null),
+        ),
+        (
+            "asset.list",
+            &["asset", "list", "--pack", &out],
+            "eng_asset_list",
+            serde_json::json!({ "pack": out }),
+            serde_json::json!(null),
+        ),
+    ];
+    for (command, args, tool, params, required) in &cases {
+        let cli = eng(args)?;
+        assert!(cli.status.success(), "{cli:?}");
+        let answer: Value = serde_json::from_slice(&cli.stdout)?;
+        assert!(answer.as_object().is_some_and(|answer| !answer.is_empty()));
+        assert_eq!(over_jsonrpc(command, params)?["result"], answer);
+        let (listed, called) = over_mcp(tool, params)?;
+        assert_eq!(called["isError"], false);
+        assert_eq!(called["structuredContent"], answer);
+        assert_eq!(listed["inputSchema"]["required"], *required);
+        for name in params
+            .as_object()
+            .into_iter()
+            .flat_map(|params| params.keys())
+        {
+            assert_eq!(listed["inputSchema"]["properties"][name]["type"], "string");
+        }
+    }
+
+    fs::write(root.join("art/hero.png"), "not a picture")?;
+    for (command, args, tool, params, _) in &cases[..3] {
+        let cli = eng(args)?;
+        assert_eq!(cli.status.code(), Some(1), "{cli:?}");
+        assert!(cli.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&cli.stderr)?;
+        assert_eq!(error["code"], "asset.invalid_data");
+        let rpc = over_jsonrpc(command, params)?;
+        assert_eq!(rpc["error"]["code"], -32002);
+        assert_eq!(rpc["error"]["data"], error);
+        let (_, called) = over_mcp(tool, params)?;
+        assert_eq!(called["isError"], true);
+        assert_eq!(called["structuredContent"], error);
+    }
+
+    let both = serde_json::json!({ "path": folder, "pack": out });
+    let cli = eng(&["asset", "list", "--path", &folder, "--pack", &out])?;
+    assert_eq!(cli.status.code(), Some(2));
+    let error: Value = serde_json::from_slice(&cli.stderr)?;
+    assert_eq!(error["code"], "asset.invalid_args");
+    let rpc = over_jsonrpc("asset.list", &both)?;
+    assert_eq!(rpc["error"]["code"], -32602);
+    assert_eq!(rpc["error"]["data"], error);
+    assert_eq!(
+        over_mcp("eng_asset_list", &both)?.1["structuredContent"],
+        error
+    );
+    fs::remove_dir_all(&root)?;
+    Ok(())
+}
+
+#[test]
+fn asset_commands_read_the_current_folder_by_default() -> Result<(), Box<dyn std::error::Error>> {
+    let root = asset_project("asset-default")?;
+    let here = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_eng"))
+            .args(args)
+            .current_dir(&root)
+            .output()
+    };
+    let listed = here(&["asset", "list"])?;
+    assert!(listed.status.success(), "{listed:?}");
+    let packed = here(&["asset", "pack", "--out", "game.pack"])?;
+    assert!(packed.status.success(), "{packed:?}");
+    let (listed, packed): (Value, Value) = (
+        serde_json::from_slice(&listed.stdout)?,
+        serde_json::from_slice(&packed.stdout)?,
+    );
+    assert_eq!(listed["digest"], packed["digest"]);
+    assert!(root.join("game.pack").is_file());
+    fs::remove_dir_all(&root)?;
+    Ok(())
+}
+
+#[test]
+fn wrong_asset_flags_are_refused() -> Result<(), Box<dyn std::error::Error>> {
+    for (args, expected) in [
+        (&["asset"][..], "command.unknown"),
+        (&["asset", "drop"], "command.unknown"),
+        (&["asset", "list", "--out", "a"], "asset.invalid_args"),
+        (&["asset", "list", "--path"], "asset.invalid_args"),
+        (&["asset", "list", "--pack"], "asset.invalid_args"),
+        (&["asset", "list", "--connect"], "asset.invalid_args"),
+        (
+            &["asset", "list", "--path", "a", "--path", "b"],
+            "asset.invalid_args",
+        ),
+        (
+            &["asset", "list", "--pack", "a", "--pack", "b"],
+            "asset.invalid_args",
+        ),
+        (
+            &["asset", "list", "--connect", "a:1", "--connect", "b:1"],
+            "asset.invalid_args",
+        ),
+        (&["asset", "pack"], "asset.invalid_args"),
+        (&["asset", "pack", "--out"], "asset.invalid_args"),
+        (
+            &["asset", "pack", "--out", "a", "--out", "b"],
+            "asset.invalid_args",
+        ),
+        (
+            &["asset", "pack", "--out", "a", "--path", "b", "--path", "c"],
+            "asset.invalid_args",
+        ),
+        (
+            &["asset", "pack", "--out", "a", "--connect", "a:1"],
+            "asset.invalid_args",
+        ),
+    ] {
+        let output = eng(args)?;
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        let error: Value = serde_json::from_slice(&output.stderr)?;
+        assert_eq!(error["code"], expected, "{args:?}");
+        assert!(error["hint"].as_str().is_some_and(|hint| !hint.is_empty()));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_remote_asset_list_sends_whole_paths() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::{BufRead, BufReader};
+
+    let here = std::env::current_dir()?;
+    for (args, expected) in [
+        (&[][..], serde_json::json!({})),
+        (
+            &["--path", "game"],
+            serde_json::json!({ "path": here.join("game") }),
+        ),
+        (
+            &["--pack", "game.pack"],
+            serde_json::json!({ "pack": here.join("game.pack") }),
+        ),
+    ] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let address = listener.local_addr()?.to_string();
+        let server = std::thread::spawn(move || -> std::io::Result<String> {
+            let (mut stream, _) = listener.accept()?;
+            let mut line = String::new();
+            BufReader::new(stream.try_clone()?).read_line(&mut line)?;
+            writeln!(
+                stream,
+                r#"{{"jsonrpc":"2.0","id":1,"result":{{"items":[]}}}}"#
+            )?;
+            Ok(line)
+        });
+        let output = eng(&[&["asset", "list", "--connect", &address], args].concat())?;
+        assert!(output.status.success(), "{output:?}");
+        let sent = server.join().map_err(|_panic| "the server panicked")??;
+        let sent: Value = serde_json::from_str(&sent)?;
+        assert_eq!(sent["method"], "asset.list");
+        assert_eq!(sent["params"], expected);
+        let answer: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(answer, serde_json::json!({ "items": [] }));
+    }
+    Ok(())
+}
+
+#[test]
+fn reload_with_or_without_restart_needs_a_hosted_game() -> Result<(), Box<dyn std::error::Error>> {
+    for args in [&["reload"][..], &["reload", "--restart"]] {
+        let output = eng(args)?;
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr)?;
+        assert_eq!(error["code"], "reload.no_game");
+    }
+    for args in [
+        &["reload", "--restart", "--restart"][..],
+        &["reload", "--restart", "true"],
+        &["reload", "--connect"],
+        &["reload", "--connect", "--restart"],
+        &["reload", "--connect", ""],
+        &["reload", "--path", "."],
+        &["pause", "--restart"],
+    ] {
+        let output = eng(args)?;
+        assert_eq!(output.status.code(), Some(2));
+        let error: Value = serde_json::from_slice(&output.stderr)?;
+        assert_eq!(error["code"], format!("{}.invalid_args", args[0]));
     }
     Ok(())
 }

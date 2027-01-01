@@ -46,6 +46,18 @@ impl GpuAccess {
             .map(|guard| guard.presented_frames)
             .unwrap_or(0)
     }
+
+    /// Drops every stored texture and buffer, so the next frame that asks for
+    /// one uploads it again. Pipelines stay. The host calls this between frames
+    /// after it publishes new content. A dormant or closed session stores nothing.
+    pub fn forget_uploads(&self) -> Result<(), GpuError> {
+        let mut guard = try_lock_inner(self.inner)?;
+        if let Some(gpu) = guard.gpu.as_mut() {
+            gpu.textures.clear();
+            gpu.buffers.clear();
+        }
+        Ok(())
+    }
 }
 
 /// One open frame. Exists only inside [`GpuAccess::frame`]'s scope. Renderer
@@ -74,9 +86,9 @@ impl GpuAccess {
     /// submission, or presentation, `frame` returns `Ok(false)` and leaves the
     /// loss flag set for the next frame's recovery check.
     ///
-    /// Non-reentrant: calling `frame`, `resize`, `readback`, `picture`,
-    /// `recreate`, or `close` on the same session from inside `draw` returns
-    /// `platform.reentrant_frame`.
+    /// Non-reentrant: calling `frame`, `forget_uploads`, `resize`, `readback`,
+    /// `picture`, `recreate`, or `close` on the same session from inside `draw`
+    /// returns `platform.reentrant_frame`.
     ///
     /// Valid usage:
     ///
@@ -458,9 +470,10 @@ impl Frame<'_> {
         PictureTextures::open(&mut self.gpu.picture, &self.gpu.device, width, height)
     }
 
-    /// Looks up a stored texture, uploading it the first time. Keys name fixed
-    /// content, so the store holds no more than the content library does. A lost
-    /// device drops the entries, and the next use uploads them again.
+    /// Looks up a stored texture, uploading it the first time. A key names an
+    /// item, whose content may change when the host publishes a new revision. The
+    /// stored texture stays until [`GpuAccess::forget_uploads`] or a lost device
+    /// drops it, and the next use uploads it again.
     pub fn texture(
         &mut self,
         key: &str,

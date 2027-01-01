@@ -1,11 +1,12 @@
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Write};
-use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use eng_control::graph::GraphModel;
 use eng_control::graph_render::write_graph_files;
+use eng_control::jsonrpc::Connection;
 use eng_control::{
     EngineError, ErrorClass, Request, SessionHandle, dispatch_offline, jsonrpc, mcp,
 };
@@ -172,6 +173,57 @@ fn parse_brick(mut args: impl Iterator<Item = OsString>) -> Result<Request, Engi
             "Use `eng brick new` or `eng brick list`.",
         )),
     }
+}
+
+fn parse_asset(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, EngineError> {
+    const CODE: &str = "asset.invalid_args";
+    let (command, flags, usage) = match args.next().as_deref().and_then(|name| name.to_str()) {
+        Some("list") => (
+            "asset.list",
+            &["--path", "--pack", "--connect"][..],
+            "Use `eng asset list [--path <dir> | --pack <file>] [--connect <host:port>]`.",
+        ),
+        Some("pack") => (
+            "asset.pack",
+            &["--path", "--out"][..],
+            "Use `eng asset pack --out <file> [--path <dir>]`.",
+        ),
+        _ => {
+            return Err(EngineError::usage(
+                "command.unknown",
+                "Unknown `asset` subcommand.",
+                "Use `eng asset list` or `eng asset pack`.",
+            ));
+        }
+    };
+    let mut given = BTreeMap::new();
+    while let Some(arg) = args.next() {
+        let flag = flags.iter().find(|flag| arg == **flag);
+        let Some(flag) = flag.filter(|flag| !given.contains_key(**flag)) else {
+            return Err(EngineError::usage(
+                CODE,
+                format!("Invalid arguments for `{command}`."),
+                usage,
+            ));
+        };
+        given.insert(*flag, next_str(&mut args, CODE, flag)?);
+    }
+    let connect = given.remove("--connect");
+    let mut params = json!({});
+    for (flag, mut path) in given {
+        if connect.is_some()
+            && let Ok(whole) = std::path::absolute(&path)
+            && let Some(whole) = whole.to_str()
+        {
+            path = whole.into();
+        }
+        params[flag.trim_start_matches('-')] = Value::String(path);
+    }
+    let request = Request::new(command, params);
+    Ok(match connect {
+        Some(addr) => CliAction::Remote { addr, request },
+        None => CliAction::Command(request),
+    })
 }
 
 fn parse_path_only(
@@ -530,16 +582,28 @@ fn parse_replay(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, E
     })
 }
 
-fn parse_connect_only(
+fn parse_session_command(
     command: &str,
     mut args: impl Iterator<Item = OsString>,
 ) -> Result<CliAction, EngineError> {
     let mut connect: Option<String> = None;
+    let mut params = json!({});
     while let Some(arg) = args.next() {
         match arg.to_str() {
+            Some("--restart") if command == "reload" && params.get("restart").is_none() => {
+                params["restart"] = json!(true);
+            }
             Some("--connect") if connect.is_none() => {
                 let code = format!("{command}.invalid_args");
-                connect = Some(next_str(&mut args, &code, "--connect")?);
+                let addr = next_str(&mut args, &code, "--connect")?;
+                if addr.is_empty() || addr.starts_with("--") {
+                    return Err(EngineError::usage(
+                        code,
+                        "Missing address for --connect.",
+                        "Pass --connect <host:port>.",
+                    ));
+                }
+                connect = Some(addr);
             }
             _ => {
                 return Err(EngineError::usage(
@@ -550,7 +614,7 @@ fn parse_connect_only(
             }
         }
     }
-    let req = Request::new(command, json!({}));
+    let req = Request::new(command, params);
     Ok(match connect {
         Some(addr) => CliAction::Remote { addr, request: req },
         None => CliAction::Command(req),
@@ -724,6 +788,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, EngineEr
         Some("run") => parse_run(args).map(CliAction::Command),
         Some("new") => parse_new(args).map(CliAction::Command),
         Some("brick") => parse_brick(args).map(CliAction::Command),
+        Some("asset") => parse_asset(args),
         Some("check") => parse_path_only("check", args).map(CliAction::Command),
         Some("graph") => parse_graph(args),
         Some("schema") => parse_schema(args),
@@ -734,8 +799,8 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, EngineEr
         Some("capture") => parse_capture(args),
         Some("record") => parse_record(args),
         Some("replay") => parse_replay(args),
-        Some(cmd @ ("status" | "pause" | "resume" | "draw" | "shutdown")) => {
-            parse_connect_only(cmd, args)
+        Some(cmd @ ("reload" | "status" | "pause" | "resume" | "draw" | "shutdown")) => {
+            parse_session_command(cmd, args)
         }
         Some(other) => Err(EngineError::usage(
             "command.unknown",
@@ -747,28 +812,28 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<CliAction, EngineEr
 }
 
 fn send_rpc(addr: &str, request: &Request) -> Result<Value, EngineError> {
-    let mut stream = TcpStream::connect(addr).map_err(|err| {
-        EngineError::io(
-            "io.failed",
-            format!("Failed to connect to {addr}: {err}"),
-            "Start a live server with `eng serve --listen <host:port>` and pass its address to --connect.",
-        )
-    })?;
     let payload = json!({
         "jsonrpc": "2.0",
         "id": 1,
         "method": request.command,
         "params": request.params,
     });
-    writeln!(stream, "{payload}")
-        .and_then(|_| stream.flush())
-        .map_err(|err| {
-            EngineError::io(
-                "io.failed",
-                format!("Failed to write request to {addr}: {err}"),
-                "Check that the live server is still running.",
-            )
-        })?;
+    let request_line = format!("{payload}\n");
+    let connection = Connection::open(addr).map_err(|err| {
+        EngineError::io(
+            "io.failed",
+            format!("Failed to connect to {addr}: {err}"),
+            "Start a live server with `eng serve --listen <host:port>` and pass its address to --connect.",
+        )
+    })?;
+    let mut stream = &*connection;
+    stream.write_all(request_line.as_bytes()).map_err(|err| {
+        EngineError::io(
+            "io.failed",
+            format!("Failed to write request to {addr}: {err}"),
+            "Check that the live server is still running.",
+        )
+    })?;
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     let read = reader.read_line(&mut line).map_err(|err| {
@@ -925,6 +990,22 @@ pub fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reload_sends_restart_as_a_boolean() -> Result<(), Box<dyn std::error::Error>> {
+        for args in [
+            ["reload", "--restart", "--connect", "localhost:7000"],
+            ["reload", "--connect", "localhost:7000", "--restart"],
+        ] {
+            let CliAction::Remote { addr, request } = parse(args.into_iter().map(OsString::from))?
+            else {
+                return Err("reload did not use the connection".into());
+            };
+            assert_eq!(addr, "localhost:7000");
+            assert_eq!(request, Request::new("reload", json!({"restart": true})));
+        }
+        Ok(())
+    }
 
     #[test]
     fn broken_output_is_not_success() {

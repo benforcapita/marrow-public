@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 
 use crate::capture::{Order, no_renderer};
 use crate::error::EngineError;
-use crate::{graph, graph_render, project, replay, schema};
+use crate::{assets, graph, graph_render, project, replay, schema};
 
 /// Canonical command invocation shared across CLI, JSON-RPC, and MCP adapters.
 #[derive(Clone, Debug, PartialEq)]
@@ -174,6 +174,12 @@ pub fn dispatch_offline(request: &Request) -> Result<Value, EngineError> {
             );
             project::check_project(&root)
         }
+        "reload" => {
+            crate::reload::restart_flag(&request.params)?;
+            Err(crate::reload::no_game())
+        }
+        "asset.list" => assets::list(&request.params),
+        "asset.pack" => assets::pack(&request.params),
         "graph" => {
             let hint =
                 "Pass { \"path\"?: \"...\", \"test_results\"?: \"...\", \"out\"?: \"...\" }.";

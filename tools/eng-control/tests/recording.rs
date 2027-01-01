@@ -327,3 +327,178 @@ fn a_recording_without_calls_has_no_middle() -> TestResult {
     assert_eq!(written[1]["end"], 1);
     Ok(())
 }
+
+struct Host(eng_scene::TypeRegistry);
+
+impl eng_control::GameHost for Host {
+    fn registry(&self) -> &eng_scene::TypeRegistry {
+        &self.0
+    }
+
+    fn build(
+        &mut self,
+        game: &GameManifest,
+        _: eng_assets::Content,
+        _: Option<eng_scene::ExpandedScene>,
+    ) -> Result<LinkedRuntime, eng_control::EngineError> {
+        let brick = NativeBrick::new("mover.toml", BRICK, |_| Ok(()))?
+            .exports::<Push>()
+            .writes::<Push>("push");
+        Ok(link(game, &[brick])?.initialize()?)
+    }
+
+    fn forget_uploads(&mut self) -> Result<(), eng_control::EngineError> {
+        Ok(())
+    }
+}
+
+fn hosted(tag: &str) -> Result<(Recorded, std::path::PathBuf), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!("marrow-record-{tag}-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    fs::write(
+        root.join("game.toml"),
+        "[bricks.mover]\nversion = '0.1.0'\n",
+    )?;
+    let game = Recorded::hosted(
+        Box::new(Host(eng_scene::TypeRegistry::new())),
+        Box::new(eng_assets::Folder::new(&root)?),
+    )?;
+    Ok((game, root))
+}
+
+#[test]
+fn a_recording_names_each_revision_it_used() -> TestResult {
+    let (mut game, root) = hosted("ticks")?;
+    let first = game.reload(false)?["digest"].take();
+    for _ in 0..3 {
+        game.step()?;
+    }
+    fs::write(root.join("assets.json"), r#"{"schema_version":1}"#)?;
+    let second = game.reload(false)?["digest"].take();
+    assert_ne!(first, second);
+    game.step()?;
+    fs::remove_file(root.join("game.toml"))?;
+    let out = root.join("run.jsonl");
+    game.record(&out)?;
+    let header = &lines(&out)?[0];
+    assert_eq!(
+        header["assets"],
+        json!([{"from":0,"digest":first},{"from":4,"digest":second}])
+    );
+    for digest in [first, second] {
+        let name = digest.as_str().ok_or("missing digest")?;
+        let bytes = fs::read(root.join("run.jsonl.assets").join(format!("{name}.pack")))?;
+        assert_eq!(eng_control::sha256::hex_digest(&bytes), name);
+        eng_assets::Pack::open(bytes)?;
+    }
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn a_staged_revision_is_not_recorded() -> TestResult {
+    let (mut game, root) = hosted("staged")?;
+    let first = game.reload(false)?["digest"].take();
+    fs::write(root.join("assets.json"), r#"{"schema_version":1}"#)?;
+    assert_eq!(game.reload(false)?["state"], "staged");
+    let out = root.join("run.jsonl");
+    game.record(&out)?;
+    assert_eq!(
+        lines(&out)?[0]["assets"],
+        json!([{"from":0,"digest":first}])
+    );
+    assert_eq!(fs::read_dir(root.join("run.jsonl.assets"))?.count(), 1);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn a_game_without_files_records_as_before() -> TestResult {
+    let mut game = game(None)?;
+    let start = fingerprint(&game.runtime().inspect()?);
+    push(&mut game, 1, 2)?;
+    game.step()?;
+    let state = fingerprint(&game.runtime().inspect()?);
+    let out = std::env::temp_dir().join(format!("marrow-code-{}.jsonl", std::process::id()));
+    game.record(&out)?;
+    let expected = format!(
+        r#"{{"recording":1,"start":"{start}"}}
+{{"from":1,"to":1,"calls":[{{"control":"cap:motion/push","params":{{"amount":2}}}}]}}
+{{"end":1,"state":"{state}"}}
+"#
+    );
+    assert_eq!(fs::read(&out)?, expected.as_bytes());
+    assert!(!out.with_added_extension("assets").exists());
+    fs::remove_file(out)?;
+    Ok(())
+}
+
+#[test]
+fn a_failed_write_keeps_the_old_recording() -> TestResult {
+    let (mut game, root) = hosted("failure")?;
+    let out = root.join("run.jsonl");
+    game.record(&out)?;
+    let old = fs::read(&out)?;
+    let packs = root.join("run.jsonl.assets");
+    let original = lines(&out)?[0]["assets"][0]["digest"].take();
+    let name = original.as_str().ok_or("missing initial digest")?;
+    let first = packs.join(format!("{name}.pack"));
+    fs::write(root.join("assets.json"), r#"{"schema_version":1}"#)?;
+    let next = game.reload(false)?;
+    game.step()?;
+    let digest = next["digest"].as_str().ok_or("missing digest")?;
+    let blocked = packs.join(format!("{digest}.pack"));
+    fs::create_dir(&blocked)?;
+    let error = game
+        .record(&out)
+        .err()
+        .ok_or("recorded without the second pack")?;
+    assert_eq!(error.code, "io.failed");
+    assert_eq!(error.file(), blocked.to_str());
+    assert_eq!(fs::read(&out)?, old);
+    assert_eq!(eng_control::sha256::hex_digest(&fs::read(first)?), name);
+    fs::remove_dir(&blocked)?;
+    game.record(&out)?;
+    assert_ne!(fs::read(&out)?, old);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn a_restart_records_only_the_new_world() -> TestResult {
+    let (mut game, root) = hosted("restart")?;
+    game.step()?;
+    fs::write(root.join("assets.json"), r#"{"schema_version":1}"#)?;
+    let next = game.reload(true)?;
+    let out = root.join("run.jsonl");
+    game.record(&out)?;
+    assert_eq!(
+        lines(&out)?[0]["assets"],
+        json!([{"from":0,"digest":next["digest"]}])
+    );
+    assert_eq!(fs::read_dir(root.join("run.jsonl.assets"))?.count(), 1);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn a_return_to_an_earlier_revision_reuses_its_pack() -> TestResult {
+    let (mut game, root) = hosted("return")?;
+    let first = game.reload(false)?["digest"].take();
+    let manifest = root.join("assets.json");
+    fs::write(&manifest, r#"{"schema_version":1}"#)?;
+    let second = game.reload(false)?["digest"].take();
+    game.step()?;
+    fs::remove_file(&manifest)?;
+    assert_eq!(game.reload(false)?["digest"], first);
+    game.step()?;
+    let out = root.join("run.jsonl");
+    game.record(&out)?;
+    assert_eq!(
+        lines(&out)?[0]["assets"],
+        json!([{"from":0,"digest":first},{"from":1,"digest":second},{"from":2,"digest":first}])
+    );
+    assert_eq!(fs::read_dir(root.join("run.jsonl.assets"))?.count(), 2);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

@@ -2,6 +2,7 @@
 //! linked the game supplies the pictures, so nothing here knows of a GPU.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::recording::Recorded;
@@ -183,7 +184,8 @@ pub(crate) fn shoot(
 /// A reader never sees half a file: it is moved into place when it is whole.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let part = path.with_extension(format!("{}.part", std::process::id()));
-    fs::write(&part, bytes)
+    let written = fs::File::create_new(&part)?.write_all(bytes);
+    written
         .and_then(|()| fs::rename(&part, path))
         .inspect_err(|_| {
             let _ = fs::remove_file(&part);

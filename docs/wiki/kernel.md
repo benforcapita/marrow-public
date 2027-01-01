@@ -229,10 +229,10 @@ The phases are suggestions. The default list and order are still [open](../READM
 | [`input`](../lld/08-input-replay.md) | `prepare` | Reads the keys of the host and the bindings of an entity, and sends actions ([D081](decisions.md#d081)) | Works, with keyboard and mouse. What it sends can be recorded and replayed without a window |
 | [`collision`](../lld/11a-collision.md) | `simulate` | Asks entities where they are, tells them what they touched | Planned |
 | [`tween`](../lld/11c-tween.md) | `simulate` | Sends the next value; the entity applies it | Planned |
-| [`render-retro`](../lld/07-render-retro.md) | `draw` | Draws what entities ask it to draw ([D069](decisions.md#d069)) | Works, in 2D, in 3D and in a window |
+| [`render-retro`](../lld/07-render-retro.md) | `draw` | Draws what entities ask it to draw ([D069](decisions.md#d069)) | Works, in 2D, in 3D and in a window. Its content comes from code or [from files](#a-game-made-of-files) |
 | [`hud`](../lld/11d-hud.md) | `draw` | Draws what entities send it | Planned |
 | [`debug`](../lld/11e-debug.md) | `draw` | Draws what entities send it | Planned |
-| [`audio`](../lld/11b-audio.md) | `react` | Reads events such as a hit | Planned. Needs the audio device (step 11; defined in step 06). |
+| [`audio`](../lld/11b-audio.md) | `react` | Reads events such as a hit | Planned. Needs the audio device (step 11; defined in step 06). Sound files already load ([LLD 10](../lld/10-assets.md#loading)) |
 
 Choosing bricks from `game.toml`, versions and `brick.toml` are
 [step 02](../lld/02-brick-system.md). That step builds shared
@@ -277,6 +277,52 @@ fight and run every scenario:
 ```sh
 cargo run -p testing-suite
 ```
+
+### A game made of files
+
+The [`gallery`](../../testing-suite/projects/gallery/assets.json) is a project folder whose
+images, sprite, map, font, mesh and sound come from files named in `assets.json`. The kernel
+knows nothing of them. The host loads and checks the files, and `render-retro` only reads the
+result ([D090](decisions.md#d090)). Entities name an item by its ID, such as `hero/run`.
+
+Stock `eng` checks, lists and packs the project:
+
+```sh
+cargo run -p eng-cli -- check --path testing-suite/projects/gallery
+cargo run -p eng-cli -- asset list --path testing-suite/projects/gallery
+cargo run -p eng-cli -- asset pack --path testing-suite/projects/gallery --out target/gallery.pack
+```
+
+Stock `eng` links no bricks until [step 15](../lld/15-build-export.md), so the testing suite
+runs the game. `capture`, `play`, `serve` and `replay` take `--project DIR` or `--pack FILE`:
+
+```sh
+cargo run -p testing-suite -- capture --game gallery --pack target/gallery.pack --frames 2 --out target/shots
+cargo run -p testing-suite -- play --game gallery --project testing-suite/projects/gallery --watch
+cargo run -p testing-suite -- serve --game gallery --project testing-suite/projects/gallery --listen 127.0.0.1:4000
+```
+
+While `serve` runs, edit a file. Then reload from a second terminal, and step once because
+the session starts paused:
+
+```sh
+cargo run -p eng-cli -- reload --connect 127.0.0.1:4000
+cargo run -p eng-cli -- step --frames 1 --connect 127.0.0.1:4000
+```
+
+| You change | What happens |
+| --- | --- |
+| An image, a sound or a mesh | The new content shows from the next tick. Entities keep their values |
+| `game.toml`, the running scene or one of its prefabs, or you remove an item or a sprite's frames | `reload` answers `restart_needed`. `reload --restart` builds a new world at tick 0, and the running state is lost ([D091](decisions.md#d091)) |
+| A file so that it is broken | The game keeps the last good content, and the error names the file |
+
+`play --watch` looks at the files every 30 ticks, reloads, and restarts when a restart is needed.
+With `--record run.jsonl` it saves the run before each restart as `run.1.jsonl`, `run.2.jsonl` and
+so on, under the first free number, and prints each name to standard error. `run.jsonl` holds the
+run after the last restart. If a part cannot be saved, the game does not restart.
+A pack is never watched. `record` writes the content that the run used beside the recording, so
+`replay` shows the same pictures after the files changed ([D098](decisions.md#d098)).
+[LLD 10](../lld/10-assets.md#failures) lists every failure code.
 
 ## Diagnose a failure
 

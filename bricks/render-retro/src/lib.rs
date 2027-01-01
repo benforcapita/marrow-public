@@ -120,6 +120,7 @@ pub fn brick(access: &GpuAccess, content: &Content) -> Result<NativeBrick, Manif
                   (lights, fog): (Reader<Light>, Reader<Fog>),
                   (sprites, maps): (Reader<DrawSprite>, Reader<DrawMap>),
                   (meshes, texts): (Reader<DrawMesh>, Reader<DrawText>)| {
+                let items = content.read();
                 let scene = Asked {
                     flat: flat.read(),
                     deep: deep.read(),
@@ -131,7 +132,7 @@ pub fn brick(access: &GpuAccess, content: &Content) -> Result<NativeBrick, Manif
                     meshes: meshes.read(),
                     texts: texts.read(),
                 }
-                .check(&content)?;
+                .check(&items)?;
                 present::present(&access, scene.as_ref())
             },
         );

@@ -6,11 +6,11 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use eng_assets::{
-    AssetError, Content, FIRST_CHARACTER, Font, Image, LAST_CHARACTER, Library, Map, Sprite,
+    AssetError, FIRST_CHARACTER, Font, Image, Items, LAST_CHARACTER, Library, Map, Sprite, share,
 };
 use eng_brick::{GameManifest, LinkedGame, link};
 use eng_control::capture::{self, TakePicture};
@@ -24,6 +24,7 @@ use eng_platform::input::DeviceInput;
 use eng_platform::windowed::adapter_override_from_env;
 use render_retro::{self as renderer, DrawMap, DrawSprite, DrawText, Focus, View2d};
 
+use crate::gallery::{self, Files, Watcher};
 use crate::gpu::windowed_proof_enabled;
 use crate::{deep, walk};
 use testing_faulty as faulty;
@@ -214,7 +215,7 @@ fn level() -> Map {
     }
 }
 
-fn flat_content() -> Result<Content, AssetError> {
+fn flat_content() -> Result<Items, AssetError> {
     let mut library = Library::new();
     library
         .image("hero", paint(HERO))
@@ -397,17 +398,15 @@ struct Game {
     name: &'static str,
     /// Its game.toml.
     manifest: &'static str,
-    content: fn() -> Result<Content, AssetError>,
+    content: fn() -> Result<Items, AssetError>,
     define: Define,
     /// The size of its picture.
     size: (u64, u64),
 }
 
-impl Game {
-    /// The size of its window at first: three times its picture.
-    fn window(&self) -> (u32, u32) {
-        (self.size.0 as u32 * 3, self.size.1 as u32 * 3)
-    }
+/// The size of a window at first: three times the picture in it.
+fn window((width, height): (u64, u64)) -> (u32, u32) {
+    (width as u32 * 3, height as u32 * 3)
 }
 
 const GAMES: [Game; 3] = [
@@ -460,8 +459,9 @@ fn start_with(
     access: &GpuAccess,
     fail_on_tick: Option<u64>,
 ) -> Result<Recorded, EngineError> {
-    let content = (game.content)()
+    let items = (game.content)()
         .map_err(|error| EngineError::project(error.code, error.message, error.hint))?;
+    let (content, _) = share(items);
     let manifest_text = match fail_on_tick {
         Some(_) => format!("{}[bricks.faulty]\nversion = \"1.0.0\"\n", game.manifest),
         None => game.manifest.to_string(),
@@ -519,27 +519,60 @@ struct Shown {
     record_error: Option<EngineError>,
 }
 
+pub struct PlayOrder {
+    pub game: String,
+    pub files: Option<Files>,
+    pub watch: bool,
+    pub resize: Option<(u32, u32)>,
+    pub record: Option<PathBuf>,
+    pub fail_at: Option<u64>,
+}
+
+type Playing = (Recorded, Option<Watcher>);
+type Start = Box<dyn FnOnce(&GpuAccess) -> Result<Playing, EngineError>>;
+
 /// `testing-suite play`: a game in a window until somebody closes it. With
 /// `resize`, the window takes that size after half a second and closes after one.
 /// With `record`, the keys and clicks are written to the file when the window
 /// closes or the game fails. With `fail_at`, the proof's failing brick is
-/// linked in and stops the game at that tick.
+/// linked in and stops the game at that tick. With `watch`, edits of the files
+/// show in the window, and a rejected one is a JSON line on standard error.
 /// Returns the last tick and every size that was shown, by width, as JSON.
-pub fn play(
-    name: &str,
-    adapter: AdapterOverride,
-    resize: Option<(u32, u32)>,
-    record: Option<std::path::PathBuf>,
-    fail_at: Option<u64>,
-) -> Result<String, EngineError> {
+pub fn play(order: PlayOrder, adapter: AdapterOverride) -> Result<String, EngineError> {
     use eng_platform::windowed::{PilotCommand, WindowedHooks, run_windowed_with_adapter};
-    let game = game(name, "play.invalid_args")?;
+    let PlayOrder {
+        game: name,
+        files,
+        watch,
+        resize,
+        record,
+        fail_at,
+    } = order;
+    // A game without the input brick has no use for keys.
+    let (size, takes_keys, start): (_, _, Start) = match files {
+        Some(files) => {
+            let record = record.clone();
+            let start: Start = Box::new(move |access| {
+                let (game, watcher) = gallery::start(files, watch, access)?;
+                Ok((game, watcher.map(|watcher| watcher.recording(record))))
+            });
+            ((gallery::WIDTH, gallery::HEIGHT), false, start)
+        }
+        None => {
+            let game = game(&name, "play.invalid_args")?;
+            (
+                game.size,
+                game.manifest.contains("[bricks.input]"),
+                Box::new(move |access| Ok((start_with(game, access, fail_at)?, None))),
+            )
+        }
+    };
     let shown = Rc::new(RefCell::new(Shown::default()));
     let compose = {
         let shown = Rc::clone(&shown);
         move |access: &GpuAccess| {
             shown.borrow_mut().access = Some(*access);
-            start_with(game, access, fail_at).map_err(|error| {
+            start(access).map_err(|error| {
                 let failed =
                     PlatformError::new("platform.run_failed", &*error.message, &*error.hint);
                 shown.borrow_mut().refused = Some(error);
@@ -547,12 +580,13 @@ pub fn play(
             })
         }
     };
-    // A game without the input brick has no use for keys.
-    let takes_keys = game.manifest.contains("[bricks.input]");
     let turn = {
         let shown = Rc::clone(&shown);
         let record = record.clone();
-        move |runtime: &mut Recorded, inputs: &[DeviceInput]| {
+        move |(runtime, watcher): &mut Playing, inputs: &[DeviceInput]| {
+            if let Some(watcher) = watcher {
+                watcher.follow(runtime, &mut std::io::stderr());
+            }
             let outcome = (|| {
                 if takes_keys {
                     press(runtime, inputs).map_err(game_failed)?;
@@ -572,7 +606,7 @@ pub fn play(
     };
     let draw = {
         let shown = Rc::clone(&shown);
-        move |runtime: &mut Recorded| {
+        move |(runtime, _): &mut Playing| {
             let mut shown = shown.borrow_mut();
             let presented = |access: Option<GpuAccess>| access.map_or(0, |a| a.presented_frames());
             let before = presented(shown.access);
@@ -587,7 +621,7 @@ pub fn play(
     };
     let close = {
         let shown = Rc::clone(&shown);
-        move |runtime: &Recorded| {
+        move |(runtime, _): &Playing| {
             if let Some(path) = record.as_ref() {
                 match runtime.record(path) {
                     Ok(written) => shown.borrow_mut().recording = Some(written),
@@ -617,7 +651,7 @@ pub fn play(
         stage += 1;
         vec![command]
     };
-    let (width, height) = game.window();
+    let (width, height) = window(size);
     let hooks = WindowedHooks::new(compose, turn, draw, close, pilot);
     let title = format!("Marrow: {name}");
     let run = run_windowed_with_adapter(&title, width, height, adapter, hooks);
@@ -674,7 +708,7 @@ pub fn a_game_plays_in_a_window() -> Verdict {
                     && window["until_tick"].as_u64() >= Some(1)
             })
         };
-        if !showed(game.window()) || !showed((500, 300)) {
+        if !showed(window(game.size)) || !showed((500, 300)) {
             return Err(format!("{name} did not show both sizes: {out}"));
         }
         println!("{name} in a window: {}", out.trim());
@@ -800,6 +834,10 @@ const BEHIND: Mode = Mode::Offscreen {
     height: 1,
 };
 
+pub(crate) fn behind(adapter: AdapterOverride) -> Result<Session, EngineError> {
+    Session::create(&BEHIND, adapter).map_err(to_engine)
+}
+
 pub fn open(name: &str, adapter: AdapterOverride) -> Result<(Recorded, Session), EngineError> {
     open_with(name, adapter, None)
 }
@@ -819,7 +857,7 @@ fn open_with(
     fail_on_tick: Option<u64>,
 ) -> Result<(Recorded, Session), EngineError> {
     let game = game(name, "capture.invalid_args")?;
-    let session = Session::create(&BEHIND, adapter).map_err(to_engine)?;
+    let session = behind(adapter)?;
     let runtime = start_with(game, &session.access(), fail_on_tick)?;
     Ok((runtime, session))
 }
@@ -855,12 +893,10 @@ pub fn camera(session: Session) -> TakePicture {
 
 /// `testing-suite capture`: the command of `eng`, with a game linked in.
 pub fn capture_game(
-    name: &str,
-    adapter: AdapterOverride,
+    (mut runtime, session): (Recorded, Session),
     frames: &[u64],
     out: &Path,
 ) -> Result<serde_json::Value, EngineError> {
-    let (mut runtime, session) = open(name, adapter)?;
     capture::capture(&mut runtime, &mut camera(session), frames, out)
 }
 
@@ -875,6 +911,18 @@ pub fn replay_game(
     frames: &[u64],
     out: Option<&str>,
 ) -> Result<serde_json::Value, EngineError> {
+    replay_with_files(name, adapter, file, until, frames, out, None)
+}
+
+pub(crate) fn replay_with_files(
+    name: &str,
+    adapter: AdapterOverride,
+    file: &str,
+    until: Option<u64>,
+    frames: &[u64],
+    out: Option<&str>,
+    files: Option<Files>,
+) -> Result<serde_json::Value, EngineError> {
     let mut body = serde_json::json!({ "file": file });
     if let Some(until) = until {
         body["until"] = serde_json::json!(until);
@@ -886,8 +934,12 @@ pub fn replay_game(
         body["out"] = serde_json::json!(out);
     }
     let order = Order::parse(&body)?;
-    game(name, "replay.invalid_args")?;
-    let (mut runtime, session) = open(name, adapter)?;
+    let (mut runtime, session) = if name == gallery::NAME {
+        gallery::open_replay(Path::new(file), files, adapter)?
+    } else {
+        game(name, "replay.invalid_args")?;
+        open(name, adapter)?
+    };
     let mut take = camera(session);
     replay::replay(&mut runtime, Some(&mut take), &order, || false)
 }

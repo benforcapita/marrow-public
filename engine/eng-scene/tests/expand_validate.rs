@@ -33,6 +33,7 @@ fn field(
         optional,
         default,
         target_kind: target_kind.map(String::from),
+        asset: None,
     }
 }
 
@@ -1757,5 +1758,56 @@ fn prefab_instances_and_prefab_local_ids_follow_the_grammar() -> Test {
         assert_eq!(error.code, "scene.invalid_format", "{case}");
         assert!(!error.hint.is_empty(), "{case}");
     }
+    Ok(())
+}
+
+fn write_prefab_chain(root: &Path, depth: usize) -> Test {
+    for index in 0..depth {
+        let child = index + 1;
+        write(
+            root,
+            &format!("{index}.json"),
+            &format!(
+                r#"{{"schema_version":1,"prefabs":[{{"id":"next","prefab":"{child}.json"}}]}}"#
+            ),
+        )?;
+    }
+    write(
+        root,
+        &format!("{depth}.json"),
+        r#"{"schema_version":1,"entities":[{"id":"leaf","kind":"actor"}]}"#,
+    )
+}
+
+#[test]
+fn prefab_depth_128_expands_the_leaf() -> Test {
+    let root = project("depth-128")?;
+    write_prefab_chain(&root, 128)?;
+    let allowed = expand_scene_structural(&root, "0.json")?;
+    assert!(
+        allowed
+            .entities
+            .contains_key(&format!("{}leaf", "next/".repeat(128)))
+    );
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn prefab_depth_129_is_refused_and_reports_the_parent() -> Test {
+    let root = project("depth-129")?;
+    write_prefab_chain(&root, 129)?;
+    let error = expand_scene_structural(&root, "0.json")
+        .err()
+        .ok_or("accepted 129 levels")?;
+    assert_eq!(error.code, "scene.invalid_format");
+    assert_eq!(error.file.as_deref(), Some("128.json"));
+    assert_eq!(error.path.as_deref(), Some("next"));
+    assert_eq!(
+        error.message,
+        r#"Prefab nesting exceeds 128 levels at "129.json"."#
+    );
+    assert!(!error.hint.is_empty());
+    std::fs::remove_dir_all(root)?;
     Ok(())
 }

@@ -207,6 +207,31 @@ fn a_still_sprite_moves_by_whole_pixels_and_a_followed_one_stays() -> Result<(),
 }
 
 #[test]
+fn published_content_shows_in_the_next_drawing() -> Result<(), Failure> {
+    let hero_on_dot = |dot| -> Result<_, Failure> {
+        let mut library = dots();
+        library.sprite(
+            "hero",
+            Sprite {
+                x: dot,
+                ..plain("dots", 1, 1)
+            },
+        );
+        Ok(library.finish()?)
+    };
+    let mut stage = Stage::new(&SMALL, hero_on_dot(0)?, |_, me| {
+        me.send(view());
+        me.send(sprite("hero", 0.0, 0.0));
+    })?;
+    stage.play(1).map_err(|error| format!("{error:?}"))?;
+    assert_eq!(column(&letters(&stage.session.picture()?), 'R'), Some(4));
+    assert_eq!(stage.publisher.publish(hero_on_dot(1)?), Ok(()));
+    stage.play(1).map_err(|error| format!("{error:?}"))?;
+    assert_eq!(column(&letters(&stage.session.picture()?), 'G'), Some(4));
+    Ok(())
+}
+
+#[test]
 fn a_tick_without_a_view_has_no_picture() -> Result<(), Failure> {
     let mut stage = Stage::new(&SMALL, dots().finish()?, |_, me| {
         if me.tick().0 != 3 {

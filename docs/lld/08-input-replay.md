@@ -209,14 +209,31 @@ record { "out": "bug.jsonl" }
 - `calls` keep the order in which they reached the game.
 - `start` and `state` are SHA-256 fingerprints of every living entity: its ID, its kind and the values that `inspect` shows. A kind that shows no values adds only its ID and kind.
 - When the game failed, the last line holds the tick and the code instead, such as `{"end":412,"failed":"runtime.entity_failed"}`. That tick is part of the recording. A failure in `draw` belongs to the tick that was drawn, not the next one.
-- A recording written before the first tick holds `{"end":0}` and no other lines, and a replay plays zero ticks.
+- Before the first tick, a recording has its header and an end line with `"end":0`. A replay plays zero ticks.
 - It records keys and not actions, so a replay also tests the bindings and the brick.
 - Version 1 means 60 ticks per second.
 - **There is no seed,** because no brick draws random numbers yet. A seed is an entity's value ([D055](../wiki/decisions.md#d055)): the start state holds it, or a control sets it and is recorded.
 - A Rust panic ends the process, and its recording is lost.
 
-An agent can write such a file by hand to play a game. `start` and `state` may then be
-left out.
+For a game loaded from a folder or pack, version 1 adds an optional `assets` field to the header ([D098](../wiki/decisions.md#d098)).
+
+```json
+{"recording":1,"start":"9f2c...","assets":[{"from":0,"digest":"4be1..."},{"from":4,"digest":"c07a..."}]}
+```
+
+The first entry names the revision that built the world. Each later `from` is
+the tick that published that revision. A staged revision has no entry.
+`record` writes each distinct pack to `<out>.assets/<digest>.pack` before it
+replaces the recording. If a write fails, the old recording remains usable.
+Move the folder with the recording. Games built in code omit `assets` and
+write no packs.
+
+The host keeps up to 1 GiB of files per world and counts shared files once.
+If a reload would exceed that limit, it returns `reload.history_full`. Save
+the run with `record` before using `reload --restart` to start a new history.
+See [LLD 10](10-assets.md#record-and-replay) for how replay uses the packs.
+
+An agent can write a recording by hand and omit `start`, `state` and `assets`.
 
 ## Replay
 

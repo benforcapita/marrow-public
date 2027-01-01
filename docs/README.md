@@ -30,9 +30,12 @@ the deterministic [system graph](lld/04-system-graph.md) (`eng graph`, JSON/HTML
 text [scenes and prefabs](lld/05-scenes.md) (`eng-scene`, checked by `eng check`),
 [platform and GPU](lld/06-platform.md) (`eng-gpu`, `eng-platform`, offscreen and windowed proofs),
 2D and 3D pictures with [`render-retro`](lld/07-render-retro.md) (sprites, tilemaps, meshes, text, `capture` to PNG and windows),
-and keyboard and mouse as named actions with [`input`](lld/08-input-replay.md), recorded
-and replayed without a window.
-**Next:** assets and hot reload (step 10), which is not started. Narrow (steps 09 and 13), a framework and not a language ([D088](wiki/decisions.md#d088)), is optional and comes last ([D087](wiki/decisions.md#d087)).
+keyboard and mouse as named actions with [`input`](lld/08-input-replay.md), recorded
+and replayed without a window,
+and images, sounds and meshes [from files](lld/10-assets.md) (`eng asset list`, `eng asset pack`, `eng reload`),
+shown by the game [`gallery`](wiki/kernel.md#a-game-made-of-files). This last part, step 10, is built on the
+branch `build/10-assets-pr6` and waits for Ben's approval to merge.
+**Next:** gameplay bricks (step 11). Narrow (steps 09 and 13), a framework and not a language ([D088](wiki/decisions.md#d088)), is optional and comes last ([D087](wiki/decisions.md#d087)).
 See [where we left off](TASKS.md#where-we-left-off). The other commands in the design
 documents describe targets, not necessarily installed features.
 
@@ -48,6 +51,7 @@ documents describe targets, not necessarily installed features.
 - [LLD 03: Control API and CLI](lld/03-control-api.md): `eng-control`, `eng` CLI, host-only `inspect`, JSON-RPC `eng serve` and MCP are implemented ([D056](wiki/decisions.md#d056)).
 - [LLD 04: System graph](lld/04-system-graph.md): `BrickStatus`, seven planned MVP manifests, `GraphModel`, JSON/HTML/Mermaid renderers, and `eng graph` across CLI, JSON-RPC and MCP are implemented ([D057](wiki/decisions.md#d057)).
 - [LLD 05: Scenes, prefabs and reflection](lld/05-scenes.md): `TypeRegistry`, scene and prefab files, prefab overrides, startup spawning, saving and JSON Schema export are implemented ([D058](wiki/decisions.md#d058)).
+- [LLD 10: Assets and hot reload](lld/10-assets.md): `assets.json`, PNG, WAV and glTF loading, packs, `reload`, recordings that keep their content, and `play --watch` are implemented ([D099](wiki/decisions.md#d099)).
 - [LLD index and tasks](TASKS.md): each numbered heading links to a design. Steps 03-15 include outlines and separate [gameplay brick designs](lld/11-gameplay.md).
 - [Project rules](../AGENTS.md): authoritative boundaries and definition of done.
 - [Rust development and failure prevention](rust-guardrails.md): what to do after a failure, how to select a guardrail and how to prove it works.

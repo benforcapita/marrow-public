@@ -1,7 +1,7 @@
 //! `deep` is a 3D game: a flat hero walks over a floor, past three crates and a
 //! wall, in light and fog, while the camera circles her. One tile is one unit.
 
-use eng_assets::{AssetError, Content, Font, Library, Map, Mesh, Sprite, Vertex};
+use eng_assets::{AssetError, Font, Items, Library, Map, Mesh, Sprite, Vertex};
 use eng_brick::LinkedGame;
 use eng_core::{Entity, InspectValue, Me, SystemError, event};
 use render_retro::{
@@ -109,7 +109,7 @@ fn cube() -> Mesh {
 const COLUMNS: u32 = 24;
 const ROWS: u32 = 4;
 
-pub fn content() -> Result<Content, AssetError> {
+pub fn content() -> Result<Items, AssetError> {
     let mut library = Library::new();
     let window = |at: u32| at / COLUMNS == 1 && at % 4 == 2;
     library

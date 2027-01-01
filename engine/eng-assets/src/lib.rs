@@ -1,10 +1,78 @@
 //! Content that a game shows: images, sprites, tilemaps, meshes and fonts. The
-//! host builds a library before the game starts and hands out a fixed handle.
-//! Nothing can change it afterwards, so it is not game state. Everything is
-//! checked in [`Library::finish`]; whoever reads content needs no checks.
+//! host loads it from files or builds it with a [`Library`], and [`share`]s it.
+//! Bricks can only read it, so it is not game state. Everything is checked before
+//! it is shared; whoever reads content needs no checks.
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
+
+mod audio;
+mod image;
+mod load;
+mod manifest;
+mod model;
+mod pack;
+mod path;
+pub mod sha256;
+mod source;
+mod watch;
+
+pub use audio::Clip;
+pub use load::{Dependencies, LoadInputs, Revision, Snapshot, load};
+pub use manifest::Manifest;
+pub use pack::Pack;
+pub use path::ProjectPath;
+pub use source::{Folder, Stamp};
+pub use watch::Watch;
+
+pub trait Source: Send {
+    fn read(&self, path: &ProjectPath) -> Result<Vec<u8>, AssetError>;
+    fn stamp(&self, path: &ProjectPath) -> Result<Option<Stamp>, AssetError>;
+    fn list(&self, directory: &ProjectPath) -> Result<Vec<ProjectPath>, AssetError>;
+
+    fn check_reads(&self, _was_read: &dyn Fn(&ProjectPath) -> bool) -> Result<(), AssetError> {
+        Ok(())
+    }
+
+    fn indexed(&self) -> Option<Box<dyn Source>> {
+        None
+    }
+}
+
+struct Indexed(Box<dyn source::Source>);
+
+impl Source for Indexed {
+    fn read(&self, path: &ProjectPath) -> Result<Vec<u8>, AssetError> {
+        source::Source::read(&*self.0, path)
+    }
+
+    fn stamp(&self, path: &ProjectPath) -> Result<Option<Stamp>, AssetError> {
+        source::Source::stamp(&*self.0, path)
+    }
+
+    fn list(&self, directory: &ProjectPath) -> Result<Vec<ProjectPath>, AssetError> {
+        source::Source::list(&*self.0, directory)
+    }
+}
+
+impl Source for Folder {
+    fn indexed(&self) -> Option<Box<dyn Source>> {
+        source::Source::indexed(self).map(|scan| Box::new(Indexed(scan)) as Box<dyn Source>)
+    }
+
+    fn read(&self, path: &ProjectPath) -> Result<Vec<u8>, AssetError> {
+        source::Source::read(self, path)
+    }
+
+    fn stamp(&self, path: &ProjectPath) -> Result<Option<Stamp>, AssetError> {
+        source::Source::stamp(self, path)
+    }
+
+    fn list(&self, directory: &ProjectPath) -> Result<Vec<ProjectPath>, AssetError> {
+        source::Source::list(self, directory)
+    }
+}
 
 /// The longest side of an image. Every graphics adapter we support takes it.
 const MAX_SIDE: u32 = 4096;
@@ -19,12 +87,32 @@ const MAX_PIECES: usize = 1_000_000;
 pub const FIRST_CHARACTER: char = ' ';
 pub const LAST_CHARACTER: char = '~';
 
-/// A stable code in the `asset.*` namespace of LLD 07, with what to change.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AssetError {
     pub code: &'static str,
     pub message: String,
-    pub hint: &'static str,
+    pub hint: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
+impl AssetError {
+    fn new(code: &'static str, message: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            hint: hint.into(),
+            file: None,
+            line: None,
+        }
+    }
+
+    fn in_file(mut self, file: &str) -> Self {
+        self.file = Some(file.into());
+        self
+    }
 }
 
 impl fmt::Display for AssetError {
@@ -44,8 +132,10 @@ pub struct Image {
 }
 
 /// A rectangle of an image. Further frames lie to its right, side by side.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Sprite {
+    #[serde(deserialize_with = "manifest::id")]
     pub image: String,
     pub x: u32,
     pub y: u32,
@@ -63,8 +153,10 @@ pub struct Sprite {
 
 /// Tiles, row by row from the top left. `0` is empty; `n` is tile `n - 1` of
 /// the image, counted the same way.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Map {
+    #[serde(deserialize_with = "manifest::id")]
     pub image: String,
     pub tile: u32,
     pub columns: u32,
@@ -96,21 +188,24 @@ pub struct Mesh {
 }
 
 /// Equal cells for the characters from space to `~`, row by row.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Font {
+    #[serde(deserialize_with = "manifest::id")]
     pub image: String,
     pub cell_width: u32,
     pub cell_height: u32,
     pub columns: u32,
 }
 
-#[derive(Default)]
-struct Items {
-    images: BTreeMap<String, Image>,
+#[derive(Debug, Default, PartialEq)]
+pub struct Items {
+    images: BTreeMap<String, Arc<Image>>,
     sprites: BTreeMap<String, Sprite>,
     maps: BTreeMap<String, Map>,
-    meshes: BTreeMap<String, Mesh>,
+    meshes: BTreeMap<String, Arc<Mesh>>,
     fonts: BTreeMap<String, Font>,
+    clips: BTreeMap<String, Arc<Clip>>,
 }
 
 /// Collects content. An ID is unique within its type.
@@ -128,11 +223,11 @@ fn add<T>(
     item: T,
 ) {
     if items.insert(id.into(), item).is_some() && repeated.is_none() {
-        *repeated = Some(AssetError {
-            code: "asset.duplicate_id",
-            message: format!("Two items of type {kind} are called {id:?}."),
-            hint: "Give each item of a type its own ID.",
-        });
+        *repeated = Some(AssetError::new(
+            "asset.duplicate_id",
+            format!("Two items of type {kind} are called {id:?}."),
+            "Give each item of a type its own ID.",
+        ));
     }
 }
 
@@ -147,7 +242,7 @@ impl Library {
             &mut self.repeated,
             "image",
             id,
-            image,
+            Arc::new(image),
         );
         self
     }
@@ -169,7 +264,13 @@ impl Library {
     }
 
     pub fn mesh(&mut self, id: &str, mesh: Mesh) -> &mut Self {
-        add(&mut self.items.meshes, &mut self.repeated, "mesh", id, mesh);
+        add(
+            &mut self.items.meshes,
+            &mut self.repeated,
+            "mesh",
+            id,
+            Arc::new(mesh),
+        );
         self
     }
 
@@ -178,13 +279,24 @@ impl Library {
         self
     }
 
-    /// Checks everything once and fixes it for the rest of the process.
-    pub fn finish(self) -> Result<Content, AssetError> {
+    pub fn clip(&mut self, id: &str, clip: Clip) -> &mut Self {
+        add(
+            &mut self.items.clips,
+            &mut self.repeated,
+            "clip",
+            id,
+            Arc::new(clip),
+        );
+        self
+    }
+
+    /// Checks everything once.
+    pub fn finish(self) -> Result<Items, AssetError> {
         if let Some(error) = self.repeated {
             return Err(error);
         }
         self.items.check()?;
-        Ok(Content(Box::leak(Box::new(self.items))))
+        Ok(self.items)
     }
 }
 
@@ -192,11 +304,11 @@ fn fits(right: bool, kind: &str, id: &str, problem: &str) -> Result<(), AssetErr
     if right {
         return Ok(());
     }
-    Err(AssetError {
-        code: "asset.invalid_data",
-        message: format!("The {kind} {id:?} {problem}."),
-        hint: "Correct the numbers of the item so that they fit its data and its image, or split an item that is too large.",
-    })
+    Err(AssetError::new(
+        "asset.invalid_data",
+        format!("The {kind} {id:?} {problem}."),
+        "Correct the numbers of the item so that they fit its data and its image, or split an item that is too large.",
+    ))
 }
 
 /// Whether `count` steps of `size` from `start` stay within `limit`.
@@ -206,12 +318,12 @@ fn within(start: u32, size: u32, count: u32, limit: u32) -> bool {
 
 impl Items {
     fn source(&self, kind: &str, id: &str, image: &str) -> Result<&Image, AssetError> {
-        self.images.get(image).ok_or_else(|| AssetError {
-            code: "asset.missing_reference",
-            message: format!(
-                "The {kind} {id:?} uses the image {image:?}, which is not in the library."
-            ),
-            hint: "Add the image to the library, or name one that is there.",
+        self.image(image).ok_or_else(|| {
+            AssetError::new(
+                "asset.missing_reference",
+                format!("The {kind} {id:?} uses the image {image:?}, which is not in the library."),
+                "Add the image to the library, or name one that is there.",
+            )
         })
     }
 
@@ -318,33 +430,150 @@ impl Items {
                 "needs a cell for each character from space to ~",
             )?;
         }
+        for (id, clip) in &self.clips {
+            clip.check(id)?;
+        }
         Ok(())
     }
 }
 
-/// The finished library. A fixed handle: every copy reads the same content, and
-/// none can change it.
+/// Hands out the one way to read these items and the one way to replace them.
+pub fn share(items: Items) -> (Content, Publisher) {
+    Publisher::new(Arc::new(items), false)
+}
+
+impl Revision {
+    pub fn share(&self) -> (Content, Publisher) {
+        Publisher::new(self.shared_items(), true)
+    }
+}
+
+/// A fixed handle for bricks. Every copy reads what was published last.
 #[derive(Clone, Copy)]
-pub struct Content(&'static Items);
+pub struct Content(&'static Mutex<Arc<Items>>);
 
 impl Content {
-    pub fn image(&self, id: &str) -> Option<&'static Image> {
-        self.0.images.get(id)
+    /// These items stay the same while the reader holds them.
+    pub fn read(&self) -> Arc<Items> {
+        Arc::clone(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// Replaces shared items. The host keeps it, and there is no second one.
+pub struct Publisher {
+    content: Content,
+    release_on_drop: bool,
+}
+
+impl Drop for Publisher {
+    fn drop(&mut self) {
+        if self.release_on_drop {
+            *self
+                .content
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Arc::default();
+        }
+    }
+}
+
+/// What a running game could still ask for and a new revision does not have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Removed {
+    /// The type of the item, or `sprite frame` when a sprite has fewer frames.
+    pub kind: &'static str,
+    pub id: String,
+}
+
+impl Publisher {
+    fn new(items: Arc<Items>, release_on_drop: bool) -> (Content, Self) {
+        let content = Content(Box::leak(Box::new(Mutex::new(items))));
+        (
+            content,
+            Self {
+                content,
+                release_on_drop,
+            },
+        )
     }
 
-    pub fn sprite(&self, id: &str) -> Option<&'static Sprite> {
-        self.0.sprites.get(id)
+    /// Shows these items to every later reader, or changes nothing.
+    pub fn publish(&mut self, items: impl Into<Arc<Items>>) -> Result<(), Removed> {
+        let items = items.into();
+        let mut published = self
+            .content
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(removed) = items.first_removed_from(&published) {
+            return Err(removed);
+        }
+        *published = items;
+        Ok(())
+    }
+}
+
+fn first_missing<T>(
+    kind: &'static str,
+    published: &BTreeMap<String, T>,
+    new: &BTreeMap<String, T>,
+) -> Option<Removed> {
+    let id = published.keys().find(|id| !new.contains_key(*id))?;
+    Some(Removed {
+        kind,
+        id: id.clone(),
+    })
+}
+
+impl Items {
+    pub fn first_removed_from(&self, published: &Self) -> Option<Removed> {
+        let Self {
+            images,
+            sprites,
+            maps,
+            meshes,
+            fonts,
+            clips,
+        } = published;
+        first_missing("image", images, &self.images)
+            .or_else(|| first_missing("sprite", sprites, &self.sprites))
+            .or_else(|| first_missing("map", maps, &self.maps))
+            .or_else(|| first_missing("mesh", meshes, &self.meshes))
+            .or_else(|| first_missing("font", fonts, &self.fonts))
+            .or_else(|| first_missing("clip", clips, &self.clips))
+            .or_else(|| {
+                let shorter = |(id, old): &(&String, &Sprite)| {
+                    self.sprite(id).is_some_and(|new| new.frames < old.frames)
+                };
+                let (id, _) = sprites.iter().find(shorter)?;
+                Some(Removed {
+                    kind: "sprite frame",
+                    id: id.clone(),
+                })
+            })
     }
 
-    pub fn map(&self, id: &str) -> Option<&'static Map> {
-        self.0.maps.get(id)
+    pub fn image(&self, id: &str) -> Option<&Image> {
+        self.images.get(id).map(Arc::as_ref)
     }
 
-    pub fn mesh(&self, id: &str) -> Option<&'static Mesh> {
-        self.0.meshes.get(id)
+    pub fn sprite(&self, id: &str) -> Option<&Sprite> {
+        self.sprites.get(id)
     }
 
-    pub fn font(&self, id: &str) -> Option<&'static Font> {
-        self.0.fonts.get(id)
+    pub fn map(&self, id: &str) -> Option<&Map> {
+        self.maps.get(id)
+    }
+
+    pub fn mesh(&self, id: &str) -> Option<&Mesh> {
+        self.meshes.get(id).map(Arc::as_ref)
+    }
+
+    pub fn font(&self, id: &str) -> Option<&Font> {
+        self.fonts.get(id)
+    }
+
+    pub fn clip(&self, id: &str) -> Option<&Clip> {
+        self.clips.get(id).map(Arc::as_ref)
     }
 }

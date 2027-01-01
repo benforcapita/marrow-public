@@ -876,3 +876,79 @@ Ben did not ask for this in words that this record has. The session that prepare
 **What the numbers say:** the gain is 15 percent on the sample and 27 percent on the whole, far from the three times of `eng-control`. The tests of one mutant take half the time or less in `eng-brick` (2.3 seconds, then 1.0), `eng-gpu` (5.5, then 2.8) and `eng-platform` (2.2, then 1.2). In `render-retro`, which has 380 of the 877 mutants and half of the sample, they take 4.9 seconds, then 4.4: its tests draw pictures for about four seconds, and the wait of three more programs was a small part of that.
 
 **Not done:** one test program for `eng-core`, `eng-scene`, `eng-cli` and the testing suite's scenarios. The whole runs also showed 143 mutants of these four crates that no test notices, the same ones before and after: 45 in `eng-gpu/src/access.rs`, 38 in `eng-gpu/src/session.rs`, 39 in `eng-platform/src/windowed.rs`, which needs a window, and 21 elsewhere. The gate tries only the lines that a branch changes, so it had not shown them together. They are not looked into here.
+
+## 28 Assets and hot reload (design)
+
+**1 January 2027 | branch `design/10-assets` | main at c05619f**
+
+**Question:** how does a game take its content from files, and change it while it
+runs, when a brick remembers nothing and only an entity changes its values?
+
+Step 10 is next in the build order ([section 26](#26-narrow-becomes-a-framework)).
+The request for its blueprint is not quoted here, because Ben's words for it are
+not in this record.
+
+| What happened | Outcome |
+| --- | --- |
+| [LLD 10](../lld/10-assets.md), [LLD 10a](../lld/10a-asset-compilation.md) and [plan 10](../plans/10-assets.md) were drafted | They await Ben's approval. No code of the step exists. |
+| `checks/vision review` read the first draft | No conflict, and one unsure: [D068](decisions.md#d068) at 0.74. It is part of [Q1](../lld/10-assets.md#open-decisions-for-ben). |
+| `checks/vision compare` read two drafts for each of the two main choices | Neither chosen draft had a conflict. Both losing drafts had conflicts ([approaches](../lld/10-assets.md#approaches)). |
+| An independent reviewer read the design and the plan | It found gaps in the design, and planned tests and file lists that could not work. Both documents were revised. |
+
+**Open, for Ben:** Q1 to Q9 of [LLD 10](../lld/10-assets.md#open-decisions-for-ben).
+They were answered the same day ([section 29](#29-assets-and-hot-reload-build)).
+
+## 29 Assets and hot reload (build)
+
+**1 January 2027 | branches `build/10-assets-pr1` to `build/10-assets-pr6` | main at c05619f**
+
+**Question:** does an edited file show in a running game without a restart, and does a
+recording still replay after the files changed?
+
+| Ben asked or directed | Outcome |
+| --- | --- |
+| "I already told the tech architect about my decision and I confirmed it", asked about Q1 to Q9 | Option A of each: [D090](decisions.md#d090) to [D098](decisions.md#d098). |
+| Told the team to proceed with the build. The exact words are not in this record | [D099](decisions.md#d099) approves the design and [plan 10](../plans/10-assets.md). |
+
+Each part is a branch on top of the one before. None is merged.
+
+| Part | Built |
+| --- | --- |
+| 1 | `assets.json`, project paths, PNG images and WAV sounds |
+| 2 | glTF meshes, and one checked copy of all files with what uses what |
+| 3 | The pack, scene fields that name an asset, `check` of assets, `asset list` and `asset pack` |
+| 4 | `reload` and `reload --restart`, and the game [`gallery`](kernel.md#a-game-made-of-files) |
+| 5 | `record` keeps the content a run used, and `replay` reads only that |
+| 6 | The watcher, `play --watch` and these documents |
+
+**Evidence:** a test for each line of the [proof](../lld/10-assets.md#proof) but the last is named
+in [plan 10](../plans/10-assets.md#verification). `a_replaced_image_changes_the_picture` draws the
+same tick unchanged after a reload, and the new image one tick later.
+`a_replay_needs_no_project_files` deletes the project and replays. The kernel did not change.
+
+The window was tried on a virtual Linux display. An edited image showed without a restart, a
+broken one printed one JSON line and left the picture, and a moved hero in the scene restarted
+the world.
+
+**Break phase:** a fresh agent attacked the finished step with 81 tests, now in the
+`break_*.rs` files. They cut PNG, WAV and glTF files and packs short, damage their bytes and put
+hostile values in their fields. No damaged file of these kinds crashed a loader. Five other things
+broke, and each was fixed:
+
+| Found | Fixed |
+| --- | --- |
+| A scene file that appeared while the files were loading was never noticed, so an edit could be lost | The watcher starts from the names that the load saw |
+| About 2,000 nested prefabs overflowed the stack and ended the process | More than 128 levels is `scene.invalid_format` |
+| Two paths that differ only in letter case were accepted in Greek | One comparison of letter case for every alphabet, used for loose files and packs |
+| A prefab named in the wrong case was reported as a duplicate path | It is `asset.missing_file` when only one file is there |
+| A scene folder that a link also reaches was listed under the name of the link | Real folders are listed before links |
+
+The review after it found that `play --watch --record` lost the run before an edited scene. Each
+part is now saved under [its own name](kernel.md#a-game-made-of-files).
+
+**Not done:** the last line of the proof, the same edit in a window on macOS. The tests also do
+not try a mesh from a real modelling tool, a file system that ignores case, a replay on another
+system or graphics driver, prefabs that multiply by nesting, or the memory that many IDs of one
+large image take.
+
+**Next:** Ben's review of the six parts, then step 11, gameplay bricks.

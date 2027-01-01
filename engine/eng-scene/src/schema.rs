@@ -30,6 +30,9 @@ fn field_schema(spec: &FieldSpec) -> Value {
         false => base,
     };
     entries.push(("type".into(), typed));
+    if let Some(kind) = &spec.asset {
+        entries.push(("x-marrow-asset".into(), json!(kind)));
+    }
     match spec.field_type {
         SceneFieldType::I64 => {
             entries.push(("minimum".into(), json!(i64::MIN)));

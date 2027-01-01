@@ -26,7 +26,7 @@ Answers to the [rules in AGENTS.md](../../AGENTS.md#vision-check) ([D070](../wik
 | --- | --- |
 | V1 | The entity speaks first. It asks to be drawn on each tick it wants to be seen, and the brick sends nothing ([who does what](#who-does-what)). |
 | V2 | No request says who sent it or what it is. The brick draws it for any game ([requests](#requests)). |
-| V3 | Entities hold every position, frame and camera. The library never changes, and the host can rebuild every GPU object from it ([content](#content)). |
+| V3 | Entities hold every position, frame and camera. Content is read-only for the brick and only the host replaces it, so every GPU object can be rebuilt from it ([content](#content)). |
 | V4 | `every_tick` reads an entity's values and cannot change them. Changes still come only from events ([one kernel addition](#one-kernel-addition)). |
 | V5 | One addition, `every_tick`. It says nothing about drawing, and any entity can use it ([one kernel addition](#one-kernel-addition)). |
 | V6 | A game changes one `use` line and the brick in `game.toml`. Its entities stay the same ([swapping the renderer](#swapping-the-renderer)). |
@@ -99,7 +99,8 @@ library.sprite("hero/run", Sprite { image: "hero".into(), x: 0, y: 0, width: 16,
 library.map("level1", Map { image: "tiles".into(), tile: 16, columns: 200, rows: 12, cells, units_per_pixel: 0.0625 });
 library.mesh("crate", Mesh { image: Some("crate".into()), vertices, indices });
 library.font("small", Font { image: "small".into(), cell_width: 6, cell_height: 8, columns: 16 });
-let content: Content = library.finish()?;       // checked once, then fixed
+let items: Items = library.finish()?;            // checked once
+let (content, publisher) = eng_assets::share(items);
 
 let bricks = [render_retro::brick(&access, &content)?];
 ```
@@ -110,9 +111,13 @@ let bricks = [render_retro::brick(&access, &content)?];
 - **Mesh:** each vertex has a position, normal, image position and color. The image repeats beyond its edges, so a floor is one flat mesh. At most 1,000,000 triangles, no vertex farther than 1,000,000 units on any axis, and normals of length 1.
 - **Font:** equal cells from space to `~`. Any other character draws as `?`, and `\n` or `\r\n` starts a new line.
 
-`finish()` checks every size, index and reference. `Content` is `Copy` and has no
-way to change the library. A tile that changes during play is an entity that
-asks to be drawn over the map.
+`finish()` checks every size, index and reference. `Content` is `Copy` and can only
+be read. In each `draw` the brick reads it once, so one picture never mixes two
+revisions. The `Publisher` stays with the host, which alone can replace the items,
+between ticks. It refuses items that lack one of the published ones or give a
+sprite fewer frames, so a request that was good stays good
+([LLD 10](10-assets.md#revisions-and-the-tick-boundary)). A tile that changes during
+play is an entity that asks to be drawn over the map.
 
 ## Requests
 
@@ -202,7 +207,7 @@ text, also when the second try works. The JSON error, if any, comes after it.
 | `bricks/render-retro` | The renderer. Uses `eng-core`, `eng-brick`, `eng-gpu` and `eng-assets`, which are engine libraries, and `wgpu`. It uses no other brick |
 | `engine/eng-assets` | A home for content that both the host and any renderer can use. In memory only; step 10 adds files |
 | `eng-gpu`: `Frame::picture(width, height)` | One color and depth target of the picture's size. Each frame starts without one, so an old picture is never read |
-| `eng-gpu`: `Frame::texture(key, create)`, `Frame::buffer(key, create)` | Uploads content once. Like the existing `Frame::pipeline`: a lost device clears them and the next use uploads again. The library is fixed, so they cannot pile up |
+| `eng-gpu`: `Frame::texture(key, create)`, `Frame::buffer(key, create)` | Uploads content once. Like the existing `Frame::pipeline`: a lost device clears them and the next use uploads again. A key names one item of the content, and published items never disappear, so they cannot pile up. After publishing, the host forgets them ([LLD 10](10-assets.md#the-host)) |
 | `eng-gpu`: `Session::picture()` | The bytes that `capture` writes |
 | `eng-control`, `eng-cli`: `capture` | The agent's eyes |
 | `eng-core`: `every_tick` | [Above](#one-kernel-addition) |

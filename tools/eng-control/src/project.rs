@@ -2,10 +2,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use eng_assets::{Folder, ProjectPath, Revision};
 use eng_brick::{BrickManifest, GameManifest, resolve};
-use eng_scene::TypeRegistry;
+use eng_scene::{SceneError, SceneFile, SceneFiles, TypeRegistry};
 use serde_json::{Value, json};
 
+use crate::assets::{Project, read_game};
 use crate::error::EngineError;
 
 pub(crate) fn is_kebab(value: &str) -> bool {
@@ -194,7 +196,7 @@ pub(crate) fn load_bricks(root: &Path) -> Result<Vec<(String, BrickManifest)>, E
     Ok(parsed)
 }
 
-pub(crate) fn load_game(root: &Path) -> Result<GameManifest, EngineError> {
+fn game_file(root: &Path) -> Result<PathBuf, EngineError> {
     let game_toml = root.join("game.toml");
     if !game_toml.is_file() {
         return Err(EngineError::project(
@@ -204,6 +206,16 @@ pub(crate) fn load_game(root: &Path) -> Result<GameManifest, EngineError> {
         )
         .with_file(game_toml.display().to_string()));
     }
+    Ok(game_toml)
+}
+
+pub(crate) fn open_folder(root: &Path) -> Result<Folder, EngineError> {
+    game_file(root)?;
+    Ok(Folder::new(root)?)
+}
+
+pub(crate) fn load_game(root: &Path) -> Result<GameManifest, EngineError> {
+    let game_toml = game_file(root)?;
     let source = fs::read_to_string(&game_toml).map_err(|err| io_err(&game_toml, &err))?;
     Ok(GameManifest::parse("game.toml", &source)?)
 }
@@ -232,13 +244,11 @@ pub fn list_bricks(root: &Path) -> Result<Value, EngineError> {
     Ok(json!({ "bricks": items }))
 }
 
-/// Validates `game.toml`, all brick manifests and the structure of every scene
-/// and prefab. Entity kinds and fields need [`check_project_with_registry`].
+/// Validates `game.toml`, all brick manifests, every asset and the structure of
+/// every scene and prefab. Entity kinds and fields need
+/// [`check_project_with_registry`].
 pub fn check_project(root: &Path) -> Result<Value, EngineError> {
-    let game = load_game(root)?;
-    let plan = check_bricks(root, &game)?;
-    eng_scene::validate_project_structural(root, game.start_scene())?;
-    Ok(plan)
+    check(root, None)
 }
 
 /// Runs every [`check_project`] check and also validates each scene and prefab
@@ -247,9 +257,14 @@ pub fn check_project_with_registry(
     root: &Path,
     registry: &TypeRegistry,
 ) -> Result<Value, EngineError> {
-    let game = load_game(root)?;
+    check(root, Some(registry))
+}
+
+fn check(root: &Path, registry: Option<&TypeRegistry>) -> Result<Value, EngineError> {
+    let folder = open_folder(root)?;
+    let (snapshot, game) = read_game(&folder)?;
     let plan = check_bricks(root, &game)?;
-    eng_scene::validate_project(root, game.start_scene(), registry)?;
+    Project::load(snapshot, &game, registry)?;
     Ok(plan)
 }
 
@@ -307,4 +322,74 @@ pub fn ensure_serve_supported(root: &Path) -> Result<(), EngineError> {
         .with_file(root.join("game.toml").display().to_string()));
     }
     Ok(())
+}
+
+pub(crate) struct StartScene<'a> {
+    pub revision: &'a Revision,
+    pub paths: BTreeSet<ProjectPath>,
+}
+
+impl SceneFiles for StartScene<'_> {
+    fn read(&mut self, path: &str, _: Option<&str>) -> Result<SceneFile, SceneError> {
+        let file = ProjectPath::parse(path).map_err(|error| {
+            SceneError::new(
+                error.code,
+                error.message,
+                Some(path.into()),
+                None,
+                error.hint,
+            )
+        })?;
+        let bytes = self.revision.files().get(&file).ok_or_else(|| {
+            SceneError::new(
+                "scene.invalid_format",
+                "The scene file is missing from the revision.",
+                Some(path.into()),
+                None,
+                "Check the start scene and its prefab paths.",
+            )
+        })?;
+        self.paths.insert(file);
+        Ok(SceneFile {
+            identity: path.into(),
+            bytes: bytes.clone(),
+        })
+    }
+
+    fn list(&mut self, directory: &str, suffix: &str) -> Result<Vec<String>, SceneError> {
+        let prefix = format!("{directory}/");
+        Ok(self
+            .revision
+            .files()
+            .keys()
+            .map(ProjectPath::as_str)
+            .filter(|path| path.starts_with(&prefix) && path.ends_with(suffix))
+            .map(str::to_owned)
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sealed_scene_listing_uses_only_the_revision() -> Result<(), Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir().join(format!("marrow-scene-list-{}", std::process::id()));
+        fs::create_dir_all(root.join("scenes"))?;
+        fs::write(root.join("game.toml"), "[bricks]")?;
+        let scene = "scenes/demo.scene.json";
+        fs::write(root.join(scene), r#"{"schema_version":1,"entities":[]}"#)?;
+        let project = Project::open(&Folder::new(&root)?, None)?;
+        fs::remove_dir_all(root)?;
+        let mut files = StartScene {
+            revision: &project.revision,
+            paths: BTreeSet::new(),
+        };
+        assert_eq!(files.list("scenes", ".scene.json")?, [scene]);
+        assert!(files.list("prefabs", ".scene.json")?.is_empty());
+        assert!(files.list("scenes", ".prefab.json")?.is_empty());
+        assert!(files.paths.is_empty());
+        Ok(())
+    }
 }

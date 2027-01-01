@@ -3,7 +3,6 @@ use std::io::Cursor;
 use std::net::TcpListener;
 use std::process::ExitCode;
 use std::thread;
-use std::time::Duration;
 
 use eng_control::recording::Recorded;
 use eng_control::{SessionHandle, jsonrpc, mcp};
@@ -26,30 +25,23 @@ fn call_jsonrpc(session: &SessionHandle, method: &str, params: Value) -> Result<
 }
 
 fn call_cli(args: &[&str]) -> Result<(ExitCode, Option<Value>, Option<Value>), String> {
-    for _ in 0..50 {
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
-        let code = eng_cli::execute(os_args, &mut stdout, &mut stderr);
-        let out_val = if stdout.is_empty() {
-            None
-        } else {
-            let text = String::from_utf8(stdout).map_err(|e| e.to_string())?;
-            Some(serde_json::from_str(text.trim()).map_err(|e| e.to_string())?)
-        };
-        let err_val = if stderr.is_empty() {
-            None
-        } else {
-            let text = String::from_utf8(stderr).map_err(|e| e.to_string())?;
-            Some(serde_json::from_str(text.trim()).map_err(|e| e.to_string())?)
-        };
-        if err_val.as_ref().and_then(|v: &Value| v["code"].as_str()) == Some("session.busy") {
-            thread::sleep(Duration::from_millis(2));
-            continue;
-        }
-        return Ok((code, out_val, err_val));
-    }
-    Err("CLI repeatedly received session.busy".into())
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
+    let code = eng_cli::execute(os_args, &mut stdout, &mut stderr);
+    let out_val = if stdout.is_empty() {
+        None
+    } else {
+        let text = String::from_utf8(stdout).map_err(|e| e.to_string())?;
+        Some(serde_json::from_str(text.trim()).map_err(|e| e.to_string())?)
+    };
+    let err_val = if stderr.is_empty() {
+        None
+    } else {
+        let text = String::from_utf8(stderr).map_err(|e| e.to_string())?;
+        Some(serde_json::from_str(text.trim()).map_err(|e| e.to_string())?)
+    };
+    Ok((code, out_val, err_val))
 }
 
 fn invalid_cases() -> [(&'static str, u64, Value); 4] {

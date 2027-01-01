@@ -1,0 +1,4 @@
+start_scene = "scenes/gallery.scene.json"
+
+[bricks.render-retro]
+version = "0.1.0"

@@ -208,6 +208,69 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
         self.write("testing-suite/bricks/screen/brick.toml", '[systems.ask]\nphase = "prepare"\nsends = ["screen/Refresh"]\n[systems.line]\nphase = "draw"\n')
         self.assertEqual(len(self.check(consistency.asking_renderers)), 1)
 
+    def test_a_brick_that_reads_content_sends_nothing(self):
+        manifest = "bricks/audio/brick.toml"
+        reads = '[systems.play]\nphase = "simulate"\n'
+        self.write("Cargo.toml", '[workspace.dependencies]\ncontent = { package = "eng-assets", path = "engine/eng-assets" }')
+        for dependency in ('[dependencies]\ncontent.workspace = true',
+                           '[dependencies]\neng-assets = { path = "../../engine/eng-assets" }',
+                           '[target."cfg(unix)".dependencies]\nart = { package = "eng-assets", version = "1" }'):
+            self.write("bricks/audio/Cargo.toml", dependency)
+            self.write(manifest, reads + 'sends = ["audio/Done"]\n')
+            errors = self.check(consistency.asking_renderers)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("audio/Done", errors[0])
+            self.assertIn("eng-assets", errors[0])
+            self.write(manifest, reads)
+            self.assertEqual(self.check(consistency.asking_renderers), [])
+
+    def test_entities_cannot_read_content(self):
+        self.assertIn(consistency.entity_content_reads, consistency.RULES)
+        self.write("Cargo.toml", """
+[workspace]
+members = ["engine/eng-assets", "bricks/paint", "testing-suite/scenarios"]
+resolver = "3"
+""")
+        self.write("engine/eng-assets/Cargo.toml", '[package]\nname = "eng-assets"\nversion = "0.1.0"\nedition = "2024"\n')
+        self.write("engine/eng-assets/src/lib.rs", """
+#[derive(Clone, Copy)]
+pub struct Content;
+impl Content { pub fn read(&self) -> u32 { 42 } }
+""")
+        for folder, name in [("bricks/paint", "paint"), ("testing-suite/scenarios", "gallery")]:
+            self.write(f"{folder}/Cargo.toml", f"""
+[package]
+name = "{name}"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+art = {{ package = "eng-assets", path = "../../engine/eng-assets" }}
+""")
+        self.write("bricks/paint/brick.toml", '[systems.paint]\nphase = "draw"\n')
+        self.write("bricks/paint/src/lib.rs", "pub fn paint(items: art::Content) -> u32 { items.read() }")
+        self.write("Cargo.lock", 'version = 4\n' + ''.join(
+            f'[[package]]\nname = "{name}"\nversion = "0.1.0"\n' +
+            ('dependencies = ["eng-assets"]\n' if name != "eng-assets" else '')
+            for name in ("eng-assets", "gallery", "paint")))
+        game = "testing-suite/scenarios/src/lib.rs"
+        host = """use art::Content as Assets;
+pub fn build(items: Assets, link: fn(Assets)) { link(items) }
+pub fn every_tick(_: impl Fn() -> u32) {}
+pub struct Events;
+impl Events { pub fn read(&self) -> u32 { 1 } }
+pub fn listen(events: Events) { every_tick(move || events.read()) }
+"""
+        self.write(game, host)
+        self.assertEqual(self.check(consistency.entity_content_reads), [])
+        for read in ("items.read()", "Assets::read(&items)"):
+            with self.subTest(read=read):
+                self.write(game, host + f"pub fn define(items: Assets) {{ every_tick(move || {read}) }}")
+                errors = self.check(consistency.entity_content_reads)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("Content::read", errors[0])
+                self.assertIn("pass Content to a brick", errors[0])
+                self.assertIn(f"{game}:7", errors[0])
+
     def test_a_ticked_step_names_files_that_exist(self):
         self.write("docs/plans/04.md", "- [ ] Add `tools/a/tests/later.rs`\n- [x] Add `tools/a/tests/graph.rs`\n")
         self.assertEqual(len(self.check(consistency.missing_plan_files)), 1)

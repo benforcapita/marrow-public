@@ -119,16 +119,14 @@ pub fn resolve_project_path(
     project_root: &Path,
     raw_rel: &str,
 ) -> Result<(PathBuf, String), SceneError> {
-    resolve_with_missing_code(project_root, raw_rel, "scene.invalid_format")
+    let display = normalize_relative(raw_rel)?;
+    let root = canonical_root(project_root)?;
+    let identity = resolve_normalized(&root, &display, "scene.invalid_format")?;
+    Ok((root.join(identity), display))
 }
 
-pub(crate) fn resolve_with_missing_code(
-    project_root: &Path,
-    raw_rel: &str,
-    missing_code: &'static str,
-) -> Result<(PathBuf, String), SceneError> {
-    let display = normalize_relative(raw_rel)?;
-    let root = std::fs::canonicalize(project_root).map_err(|error| {
+pub(crate) fn canonical_root(project_root: &Path) -> Result<PathBuf, SceneError> {
+    std::fs::canonicalize(project_root).map_err(|error| {
         invalid(
             format!(
                 "The project root {} cannot be read: {error}.",
@@ -137,8 +135,15 @@ pub(crate) fn resolve_with_missing_code(
             None,
             "Pass an existing project directory.",
         )
-    })?;
-    let candidate = root.join(&display);
+    })
+}
+
+pub(crate) fn resolve_normalized(
+    root: &Path,
+    display: &str,
+    missing_code: &'static str,
+) -> Result<PathBuf, SceneError> {
+    let candidate = root.join(display);
     let canonical = std::fs::canonicalize(&candidate).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             SceneError::new(
@@ -156,14 +161,14 @@ pub(crate) fn resolve_with_missing_code(
             )
         }
     })?;
-    if !canonical.starts_with(&root) {
+    let Ok(relative) = canonical.strip_prefix(root) else {
         return Err(invalid(
             format!("Path {display:?} resolves outside the project root."),
-            Some(display),
+            Some(display.into()),
             "Remove the symlink or keep the file inside the project.",
         ));
-    }
-    Ok((canonical, display))
+    };
+    Ok(relative.into())
 }
 
 fn scalar(value: &serde_json::Value, display: &str) -> Result<RawValue, SceneError> {

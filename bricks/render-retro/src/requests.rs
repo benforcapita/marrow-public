@@ -1,7 +1,7 @@
 //! Checks every request before anything is drawn. A mistake stops the game: a
 //! placeholder in the picture is easy to miss.
 
-use eng_assets::{Content, Font, Image, Map, Mesh, Sprite};
+use eng_assets::{Font, Image, Items, Map, Mesh, Sprite};
 use eng_core::SystemError;
 
 use crate::{DrawMap, DrawMesh, DrawSprite, DrawText, Focus, Fog, Light, View2d, View3d};
@@ -10,10 +10,10 @@ use crate::{DrawMap, DrawMesh, DrawSprite, DrawText, Focus, Fog, Light, View2d, 
 const MAX_SIDE: u64 = 1024;
 
 /// Content together with its image and the image's ID.
-pub struct Found<T: 'static> {
-    pub item: &'static T,
-    pub id: &'static str,
-    pub image: &'static Image,
+pub struct Found<'a, T> {
+    pub item: &'a T,
+    pub id: &'a str,
+    pub image: &'a Image,
 }
 
 /// The one view of a tick.
@@ -28,16 +28,16 @@ pub struct Scene<'a> {
     pub focus: Option<&'a Focus>,
     pub lights: &'a [Light],
     pub fog: Option<&'a Fog>,
-    pub sprites: Vec<(&'a DrawSprite, Found<Sprite>)>,
-    pub maps: Vec<(&'a DrawMap, Found<Map>)>,
-    pub meshes: Vec<(&'a DrawMesh, Solid)>,
-    pub texts: Vec<(&'a DrawText, Found<Font>)>,
+    pub sprites: Vec<(&'a DrawSprite, Found<'a, Sprite>)>,
+    pub maps: Vec<(&'a DrawMap, Found<'a, Map>)>,
+    pub meshes: Vec<(&'a DrawMesh, Solid<'a>)>,
+    pub texts: Vec<(&'a DrawText, Found<'a, Font>)>,
 }
 
 /// A mesh, which may have no image.
-pub struct Solid {
-    pub mesh: &'static Mesh,
-    pub image: Option<(&'static str, &'static Image)>,
+pub struct Solid<'a> {
+    pub mesh: &'a Mesh,
+    pub image: Option<(&'a str, &'a Image)>,
 }
 
 /// The requests of one tick as they arrived.
@@ -55,7 +55,7 @@ pub struct Asked<'a> {
 
 impl<'a> Asked<'a> {
     /// `None` when nobody asks for a view, so there is nothing to show.
-    pub fn check(self, content: &Content) -> Result<Option<Scene<'a>>, SystemError> {
+    pub fn check(self, content: &'a Items) -> Result<Option<Scene<'a>>, SystemError> {
         let view = self.view()?;
         let focus = one("Focus", self.focus)?;
         if let Some(focus) = focus {
@@ -237,16 +237,11 @@ fn unknown(kind: &str, id: &str) -> SystemError {
     )
 }
 
-/// `Library::finish` checked that the image exists.
-fn image_of(content: &Content, id: &str) -> Result<&'static Image, SystemError> {
+fn image_of<'a>(content: &'a Items, id: &str) -> Result<&'a Image, SystemError> {
     content.image(id).ok_or_else(|| unknown("image", id))
 }
 
-fn found<T>(
-    content: &Content,
-    item: &'static T,
-    id: &'static str,
-) -> Result<Found<T>, SystemError> {
+fn found<'a, T>(content: &'a Items, item: &'a T, id: &'a str) -> Result<Found<'a, T>, SystemError> {
     let image = image_of(content, id)?;
     Ok(Found { item, id, image })
 }

@@ -1,9 +1,9 @@
-//! `record`: writes down what a game did, so it can be played again. One JSON
-//! object per line. It knows only control calls; what they mean is the game's.
-
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
+use eng_assets::Revision;
 use eng_brick::LinkedRuntime;
 use eng_core::{EntitySnapshot, InspectValue, RuntimeError, Tick};
 use serde::Serialize;
@@ -13,6 +13,8 @@ use crate::capture::write_atomic;
 use crate::codec;
 use crate::error::EngineError;
 use crate::sha256::hex_digest;
+
+pub const HISTORY_FULL: &str = "reload.history_full";
 
 /// Every call that reached the game: the tick it was for, the control and its
 /// arguments, in the order the host played them.
@@ -26,6 +28,125 @@ struct Entry {
 struct Header<'a> {
     recording: u32,
     start: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assets: Option<&'a [Publication]>,
+}
+
+#[derive(Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Publication {
+    pub from: u64,
+    pub digest: String,
+}
+
+pub(crate) struct SavedPack {
+    header: Box<[u8]>,
+    file_digests: Vec<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct RevisionHistory {
+    kept_bytes: u64,
+    publications: Vec<Publication>,
+    packs: BTreeMap<String, SavedPack>,
+    files: BTreeMap<String, Arc<[u8]>>,
+}
+
+impl RevisionHistory {
+    pub(crate) fn prepare(&self, revision: &Revision) -> Result<SavedPack, EngineError> {
+        let file_digests =
+            self.checked_file_digests(revision.files().values().map(AsRef::as_ref))?;
+        let mut header = revision.pack();
+        let payload: usize = revision.files().values().map(|file| file.len()).sum();
+        header.truncate(header.len() - payload);
+        Ok(SavedPack {
+            header: header.into_boxed_slice(),
+            file_digests,
+        })
+    }
+
+    fn checked_file_digests<'a>(
+        &self,
+        files: impl Iterator<Item = &'a [u8]>,
+    ) -> Result<Vec<String>, EngineError> {
+        let mut total = self.kept_bytes;
+        let mut added = BTreeSet::new();
+        let mut keys = Vec::new();
+        for bytes in files {
+            let key = hex_digest(bytes);
+            if !self.files.contains_key(&key) && added.insert(key.clone()) {
+                total += bytes.len() as u64;
+            }
+            keys.push(key);
+        }
+        if total > 1 << 30 {
+            return Err(EngineError::session_state(
+                HISTORY_FULL,
+                "Keeping this revision would take the recording past 1 GiB.",
+                "Use record to save this run, then reload --restart.",
+            ));
+        }
+        Ok(keys)
+    }
+
+    pub(crate) fn publish(&mut self, from: u64, revision: &Revision) {
+        self.publications.push(Publication {
+            from,
+            digest: revision.digest().to_owned(),
+        });
+    }
+
+    pub(crate) fn keep(&mut self, revision: &Revision, pack: SavedPack) {
+        self.files.extend(
+            pack.file_digests
+                .iter()
+                .cloned()
+                .zip(revision.files().values().cloned()),
+        );
+        self.kept_bytes = self.files.values().map(|file| file.len() as u64).sum();
+        self.packs.insert(revision.digest().to_owned(), pack);
+    }
+
+    pub(crate) fn discard_unpublished(&mut self) {
+        let used: BTreeSet<_> = self.publications.iter().map(|p| &p.digest).collect();
+        self.packs.retain(|key, _| used.contains(key));
+        let files: BTreeSet<_> = self
+            .packs
+            .values()
+            .flat_map(|pack| &pack.file_digests)
+            .collect();
+        self.files.retain(|key, _| files.contains(key));
+        self.kept_bytes = self.files.values().map(|file| file.len() as u64).sum();
+    }
+
+    pub(crate) fn bytes(&self, digest: &str) -> Vec<u8> {
+        let pack = &self.packs[digest];
+        std::iter::once(pack.header.as_ref())
+            .chain(pack.file_digests.iter().map(|key| self.files[key].as_ref()))
+            .collect::<Vec<_>>()
+            .concat()
+    }
+
+    fn write(&self, out: &Path) -> Result<&[Publication], EngineError> {
+        let dir = out.with_added_extension("assets");
+        fs::create_dir_all(&dir).map_err(|error| write_error(&dir, error))?;
+        let used: BTreeSet<_> = self.publications.iter().map(|p| &p.digest).collect();
+        for digest in used {
+            let path = dir.join(format!("{digest}.pack"));
+            let bytes = self.bytes(digest);
+            write_atomic(&path, &bytes).map_err(|error| write_error(&path, error))?;
+        }
+        Ok(&self.publications)
+    }
+}
+
+fn write_error(path: &Path, error: std::io::Error) -> EngineError {
+    EngineError::io(
+        "io.failed",
+        format!("The recording could not be written: {error}"),
+        "Pass a path whose folder exists and can be written to.",
+    )
+    .with_file(path.display().to_string())
 }
 
 #[derive(Serialize)]
@@ -61,12 +182,12 @@ pub(crate) struct Pending {
 /// A game and what it did. Nothing reaches the inner runtime without being
 /// written down, because every host path goes through here.
 pub struct Recorded {
+    pub(crate) hosted: Option<Box<crate::reload::Hosted>>,
     runtime: LinkedRuntime,
     started_at: u64,
     start: String,
     log: Vec<Entry>,
-    /// The tick and error code when the game stopped working.
-    failed: Option<(u64, String)>,
+    failed: Option<(u64, EngineError)>,
     /// The lines of a replay that have not run yet.
     pending: VecDeque<Pending>,
 }
@@ -75,6 +196,7 @@ impl Recorded {
     pub fn new(runtime: LinkedRuntime) -> Self {
         let start = fingerprint(&runtime.inspect().unwrap_or_default());
         Self {
+            hosted: None,
             started_at: runtime.tick().0,
             runtime,
             start,
@@ -92,6 +214,17 @@ impl Recorded {
 
     pub(crate) fn replay_pending(&self) -> bool {
         !self.pending.is_empty()
+            || self
+                .hosted
+                .as_ref()
+                .is_some_and(|host| host.replay_pending())
+    }
+
+    pub(crate) fn cancel_replay(&mut self) {
+        self.pending.clear();
+        if let Some(host) = &mut self.hosted {
+            host.cancel_replay();
+        }
     }
 
     /// The game itself, for reading.
@@ -99,8 +232,34 @@ impl Recorded {
         &self.runtime
     }
 
+    pub(crate) fn is_failed(&self) -> bool {
+        self.failed.is_some() || self.runtime.is_failed()
+    }
+
+    pub(crate) fn stop_reason(&self) -> Option<String> {
+        self.failed.as_ref().map(|(tick, error)| {
+            format!(
+                "Game stopped at tick {tick} ({}): {}",
+                error.code, error.message
+            )
+        })
+    }
+
+    fn require_active(&self) -> Result<(), EngineError> {
+        if self.is_failed() {
+            return Err(EngineError::new(
+                crate::ErrorClass::Runtime,
+                "runtime.failed",
+                "The game stopped after a failure.",
+                "Fix the cause and restart the game.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Plays one control call. Refused calls are neither queued nor written.
     pub fn call(&mut self, address: &str, tick: Tick, params: &Value) -> Result<(), EngineError> {
+        self.require_active()?;
         let descriptors = self.runtime.controls().describe();
         let descriptor = descriptors
             .iter()
@@ -125,7 +284,13 @@ impl Recorded {
     }
 
     pub fn step(&mut self) -> Result<(), EngineError> {
+        self.require_active()?;
         let next = self.runtime.tick().0 + 1;
+        if let Some(hosted) = &mut self.hosted {
+            hosted.publish(next).inspect_err(|error| {
+                self.failed = Some((next, error.clone()));
+            })?;
+        }
         if let Some(span) = self.pending.front()
             && next >= span.from
         {
@@ -144,6 +309,7 @@ impl Recorded {
     }
 
     pub fn draw(&mut self) -> Result<(), EngineError> {
+        self.require_active()?;
         let drawn = self.runtime.tick().0;
         self.runtime
             .draw()
@@ -154,10 +320,11 @@ impl Recorded {
     /// first failure stays: asking a poisoned game again fails again, and that
     /// is not a new end.
     fn stopped(&mut self, error: RuntimeError, tick: u64) -> EngineError {
+        let error = EngineError::from(error);
         if self.failed.is_none() {
-            self.failed = Some((tick, error.code.to_owned()));
+            self.failed = Some((tick, error.clone()));
         }
-        EngineError::from(error)
+        error
     }
 
     /// Writes every call up to the end as a JSON-lines file. The file appears
@@ -182,10 +349,10 @@ impl Recorded {
             .is_none()
             .then(|| fingerprint(&self.runtime.inspect().unwrap_or_default()));
         let end_line = match &self.failed {
-            Some((tick, code)) => End {
+            Some((tick, error)) => End {
                 end: *tick,
                 state: None,
-                failed: Some(code.as_str()),
+                failed: Some(error.code.as_str()),
             },
             None => End {
                 end,
@@ -205,6 +372,11 @@ impl Recorded {
         let mut text = line(&Header {
             recording: 1,
             start: &self.start,
+            assets: self
+                .hosted
+                .as_ref()
+                .map(|hosted| hosted.history().write(out))
+                .transpose()?,
         })?;
         text.push('\n');
         // Consecutive ticks with the same calls share one line. A tick without
@@ -255,14 +427,7 @@ impl Recorded {
         close(&mut open, &mut text)?;
         text.push_str(&line(&end_line)?);
         text.push('\n');
-        write_atomic(out, text.as_bytes()).map_err(|error| {
-            EngineError::io(
-                "io.failed",
-                format!("The recording could not be written: {error}"),
-                "Pass a path whose folder exists and can be written to.",
-            )
-            .with_file(out.display().to_string())
-        })?;
+        write_atomic(out, text.as_bytes()).map_err(|error| write_error(out, error))?;
         Ok(json!({
             "path": out.display().to_string(),
             "ticks": end,
@@ -323,4 +488,125 @@ pub fn fingerprint(entities: &[EntitySnapshot]) -> String {
         }
     }
     hex_digest(&bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eng_brick::{GameManifest, NativeBrick, link};
+    use eng_core::SystemError;
+
+    impl RevisionHistory {
+        pub(crate) fn simulate_remaining_bytes(&mut self, bytes: u64) {
+            self.kept_bytes = (1 << 30) - bytes;
+        }
+    }
+
+    #[test]
+    fn step_opens_one_tick_and_a_failed_game_takes_no_more_calls() -> Result<(), EngineError> {
+        let game = GameManifest::parse("game.toml", "[bricks.probe]\nversion = '0.1.0'")?;
+        let brick = NativeBrick::new(
+            "brick.toml",
+            "name = 'probe'\nversion = '0.1.0'\n[systems.paint]\nphase = 'draw'",
+            |brick| {
+                brick.draw("paint", || {
+                    Err(SystemError::new(
+                        "draw.failed",
+                        "Failed to draw.",
+                        "Restart.",
+                    ))
+                });
+                Ok(())
+            },
+        )?;
+        let mut recorded = Recorded::new(link(&game, &[brick])?.initialize()?);
+        recorded.step()?;
+        assert_eq!(recorded.runtime().tick(), Tick(1));
+        assert_eq!(
+            recorded.draw().map_err(|e| e.code),
+            Err("runtime.system_failed".into())
+        );
+        assert_eq!(
+            recorded
+                .call("probe/unknown", Tick(2), &json!({}))
+                .map_err(|e| e.code),
+            Err("runtime.failed".into())
+        );
+        assert_eq!(
+            recorded.step().map_err(|e| e.code),
+            Err("runtime.failed".into())
+        );
+        assert_eq!(recorded.runtime().tick(), Tick(1));
+        Ok(())
+    }
+
+    #[test]
+    fn a_history_past_1_gib_is_refused() -> Result<(), EngineError> {
+        let shared = b"abc".as_slice();
+        let history = RevisionHistory {
+            kept_bytes: 1_073_741_819,
+            files: BTreeMap::from([(hex_digest(shared), Arc::from(shared))]),
+            ..RevisionHistory::default()
+        };
+        history.checked_file_digests([shared, b"def", b"gh", b"def"].into_iter())?;
+        let error = history
+            .checked_file_digests([shared, b"def", b"ghi"].into_iter())
+            .err();
+        assert_eq!(
+            error.as_ref().map(|e| e.code.as_str()),
+            Some("reload.history_full")
+        );
+        assert_eq!(
+            error.map(|e| e.class()),
+            Some(crate::ErrorClass::SessionState)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_history_tells_a_session_to_record_and_reload_restart() {
+        let history = RevisionHistory {
+            kept_bytes: 1 << 30,
+            ..RevisionHistory::default()
+        };
+        let refused = history
+            .checked_file_digests([b"a".as_slice()].into_iter())
+            .err();
+        assert_eq!(
+            json!(refused),
+            json!({
+                "code": "reload.history_full",
+                "message": "Keeping this revision would take the recording past 1 GiB.",
+                "hint": "Use record to save this run, then reload --restart.",
+            })
+        );
+    }
+
+    #[test]
+    fn cancelled_revisions_release_only_their_unshared_files() {
+        let mut history = RevisionHistory::default();
+        for (digest, keys) in [("first", ["a", "b"]), ("pending", ["b", "c"])] {
+            history.packs.insert(
+                digest.into(),
+                SavedPack {
+                    header: Box::default(),
+                    file_digests: keys.into_iter().map(String::from).collect(),
+                },
+            );
+        }
+        history.files = ["a", "b", "c"]
+            .into_iter()
+            .map(|key| (key.into(), Arc::from(key.as_bytes())))
+            .collect();
+        history.kept_bytes = 3;
+        history.publications.push(Publication {
+            from: 0,
+            digest: "first".into(),
+        });
+        history.discard_unpublished();
+        assert_eq!(history.kept_bytes, 2);
+        assert_eq!(history.bytes("first"), b"ab");
+        assert!(!history.packs.contains_key("pending"));
+        assert!(!history.files.contains_key("c"));
+    }
 }

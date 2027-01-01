@@ -428,3 +428,129 @@ fn wrong_replay_calls_fail_with_codes() -> Result<(), Failure> {
     }
     Ok(())
 }
+
+#[test]
+fn a_replay_shows_the_recorded_pictures() -> Result<(), Failure> {
+    use eng_control::{capture, png};
+    use std::fs;
+    use testing_suite::gallery::{self, Files};
+
+    let folder = place("gallery");
+    let project = folder.join("game");
+    let recording = folder.join("run.jsonl");
+    let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../projects/gallery");
+    for path in [
+        "game.toml",
+        "assets.json",
+        "scenes/gallery.scene.json",
+        "art/hero.png",
+        "art/tiles.png",
+        "art/small.png",
+        "models/crate.glb",
+        "sounds/jump.wav",
+    ] {
+        let target = project.join(path);
+        fs::create_dir_all(target.parent().ok_or("no parent")?)?;
+        fs::copy(shipped.join(path), target)?;
+    }
+    let (mut game, session) =
+        gallery::open(Files::Project(project.clone()), AdapterOverride::Auto)?;
+    let mut camera = retro::camera(session);
+    game.step()?;
+    game.draw()?;
+    let before = png::encode(&camera()?);
+    fs::write(
+        project.join("art/hero.png"),
+        png::encode(&capture::Picture {
+            width: 96,
+            height: 24,
+            rgba: [255, 0, 0, 255].repeat(96 * 24),
+        }),
+    )?;
+    assert_eq!(game.reload(false)?["from_tick"], 2);
+    game.step()?;
+    game.draw()?;
+    let after = png::encode(&camera()?);
+    assert!(before != after);
+    game.record(&recording)?;
+    let entities = game.runtime().inspect()?;
+    let scene = project.join("scenes/gallery.scene.json");
+    let mut edited_scene: Value = serde_json::from_str(&fs::read_to_string(&scene)?)?;
+    edited_scene["entities"][2]["values"]["x"] = json!(5.0);
+    fs::write(scene, edited_scene.to_string())?;
+    drop(camera);
+    drop(game);
+    let (mut edited, session) =
+        gallery::open(Files::Project(project.clone()), AdapterOverride::Auto)?;
+    fs::remove_dir_all(&project)?;
+    let order = Order::parse(&json!({"file":recording,"until":1}))?;
+    replay::replay(&mut edited, None, &order, || false)?;
+    let mut camera = retro::camera(session);
+    edited.draw()?;
+    assert!(png::encode(&camera()?) == before);
+    edited.step()?;
+    assert_eq!(edited.runtime().inspect()?, entities);
+    edited.draw()?;
+    assert!(png::encode(&camera()?) == after);
+    drop(camera);
+    drop(edited);
+
+    let out = folder.join("frames");
+    let result = commands::replay(
+        [
+            "--game",
+            "gallery",
+            "--file",
+            recording.to_str().ok_or("path")?,
+            "--frames",
+            "1,2",
+            "--out",
+            out.to_str().ok_or("path")?,
+        ]
+        .into_iter()
+        .map(OsString::from),
+    )?;
+    assert_eq!(result["same_end"], true);
+    assert!(fs::read(out.join("frame-000001.png"))? == before);
+    assert!(fs::read(out.join("frame-000002.png"))? == after);
+    fs::remove_dir_all(folder)?;
+    Ok(())
+}
+
+#[test]
+fn gallery_uses_project_or_pack_only_without_pins() -> Result<(), Failure> {
+    use std::fs;
+    let folder = place("fallback");
+    fs::create_dir_all(&folder)?;
+    let recording = folder.join("legacy.jsonl");
+    fs::write(&recording, "{\"recording\":1}\n{\"end\":1}\n")?;
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../projects/gallery");
+    let pack = folder.join("gallery.pack");
+    let ask = |option: &str, path: &Path| {
+        commands::replay(
+            [
+                "--game".into(),
+                "gallery".into(),
+                "--file".into(),
+                recording.clone().into_os_string(),
+                option.into(),
+                path.as_os_str().to_owned(),
+            ]
+            .into_iter(),
+        )
+    };
+    assert_eq!(ask("--project", &project)?["tick"], 1);
+    let source = eng_assets::Folder::new(&project)?;
+    let loaded = eng_control::assets::Project::open(&source, None)?;
+    fs::write(&pack, loaded.revision.pack())?;
+    assert_eq!(ask("--pack", &pack)?["tick"], 1);
+    let (game, _session) = testing_suite::gallery::open(
+        testing_suite::gallery::Files::Pack(pack.clone()),
+        AdapterOverride::Auto,
+    )?;
+    game.record(&recording)?;
+    fs::remove_file(&pack)?;
+    assert_eq!(ask("--pack", &pack)?["same_end"], true);
+    fs::remove_dir_all(folder)?;
+    Ok(())
+}

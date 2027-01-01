@@ -10,8 +10,9 @@ mod spawn;
 
 pub use error::SceneError;
 pub use expand::{
-    ExpandedEntity, ExpandedScene, ProjectCheckSummary, expand_and_validate_scene,
-    expand_scene_structural, validate_prefab_structural, validate_prefab_typed, validate_project,
+    ExpandedEntity, ExpandedScene, ProjectCheckSummary, SceneFile, SceneFiles,
+    expand_and_validate_scene, expand_scene_from, expand_scene_structural,
+    validate_prefab_structural, validate_prefab_typed, validate_project, validate_project_from,
     validate_project_structural,
 };
 pub use format::resolve_project_path;
