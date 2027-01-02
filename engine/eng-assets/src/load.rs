@@ -99,6 +99,7 @@ impl Spellings {
 
 pub struct Snapshot<'a> {
     source: &'a dyn Source,
+    indexed: Option<Box<dyn Source>>,
     asked: LoadInputs,
     spellings: Spellings,
     files: BTreeMap<ProjectPath, Arc<[u8]>>,
@@ -110,6 +111,7 @@ impl<'a> Snapshot<'a> {
     pub fn new(source: &'a dyn Source) -> Result<Self, AssetError> {
         let mut snapshot = Self {
             source,
+            indexed: source.indexed(),
             asked: LoadInputs::default(),
             spellings: Spellings::default(),
             files: BTreeMap::new(),
@@ -122,13 +124,20 @@ impl<'a> Snapshot<'a> {
         Ok(snapshot)
     }
 
+    fn scan(&self) -> &dyn Source {
+        match self.indexed.as_deref() {
+            Some(scan) => scan,
+            None => self.source,
+        }
+    }
+
     pub fn asked(&self) -> &LoadInputs {
         &self.asked
     }
 
     pub fn list(&mut self, directory: &ProjectPath) -> Result<&[ProjectPath], AssetError> {
         if !self.asked.directories.contains_key(directory) {
-            let mut paths = self.source.list(directory)?;
+            let mut paths = self.scan().list(directory)?;
             paths.sort();
             for path in &paths {
                 self.spellings.register(path)?;
@@ -142,8 +151,9 @@ impl<'a> Snapshot<'a> {
         if let Some(stamp) = self.asked.get(path) {
             return Ok(*stamp);
         }
+        let current = self.scan().stamp(path);
         let stamp = self.asked.stamps.entry(path.clone()).or_default();
-        *stamp = self.source.stamp(path)?;
+        *stamp = current?;
         Ok(*stamp)
     }
 
@@ -162,8 +172,9 @@ impl<'a> Snapshot<'a> {
         })?;
         self.spellings.register(path)?;
         let total = total_bytes(self.bytes, stamp.length).map_err(|e| e.in_file(name))?;
-        let bytes = self.source.read(path);
-        recheck(path, &Some(stamp), self.source.stamp(path))?;
+        let scan = self.scan();
+        let bytes = scan.read(path);
+        recheck(path, &Some(stamp), scan.stamp(path))?;
         let bytes = bytes?;
         if bytes.len() as u64 != stamp.length {
             return Err(unstable(path));
@@ -187,13 +198,15 @@ impl<'a> Snapshot<'a> {
             .insert(user.into());
     }
 
-    pub fn seal(self, items: Items) -> Result<Revision, AssetError> {
+    pub fn seal(mut self, items: Items) -> Result<Revision, AssetError> {
+        self.indexed = self.source.indexed();
+        let scan = self.scan();
         let mut stability = Ok(());
         for (path, stamp) in &self.asked.stamps {
-            stability = stability.and(recheck(path, stamp, self.source.stamp(path)));
+            stability = stability.and(recheck(path, stamp, scan.stamp(path)));
         }
         for (directory, paths) in &self.asked.directories {
-            let current = self.source.list(directory).map(|mut names| {
+            let current = scan.list(directory).map(|mut names| {
                 names.sort();
                 names
             });
@@ -546,6 +559,25 @@ mod tests {
     }
 
     #[test]
+    fn pr1_revision_over_1_gib_is_refused_on_the_sum() -> Result<(), Box<dyn std::error::Error>> {
+        let names = ["part0.bin", "part1.bin", "part2.bin", "part3.bin"];
+        let mut files = BTreeMap::from(names.map(|name| (name, vec![0; 256])));
+        files.insert("part4.bin", vec![0]);
+        let source = Files(files);
+        let mut snapshot = Snapshot::new(&source)?;
+        snapshot.bytes = (1 << 30) - 4 * 256;
+        for name in names {
+            snapshot.read(&ProjectPath::parse(name)?)?;
+        }
+        let error = snapshot
+            .read(&ProjectPath::parse("part4.bin")?)
+            .err()
+            .ok_or("accepted a revision over 1 GiB")?;
+        assert_eq!(error.code, "asset.invalid_data");
+        Ok(())
+    }
+
+    #[test]
     fn files_over_1_gib_together_are_refused() -> Result<(), AssetError> {
         let mut total = 0;
         for _ in 0..4 {
@@ -561,5 +593,16 @@ mod tests {
             Err("asset.invalid_data")
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_file_of_allowed_length_cannot_wrap_the_total_past_u64_max() {
+        for length in [1, 268_435_456] {
+            assert_eq!(
+                total_bytes(u64::MAX - (length - 1), length).map_err(|e| e.code),
+                Err("asset.invalid_data"),
+                "{length} bytes"
+            );
+        }
     }
 }

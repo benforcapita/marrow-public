@@ -478,27 +478,6 @@ fn pr1_file_over_256_mib_is_refused_on_the_stamp() -> Test {
 }
 
 #[test]
-fn pr1_revision_over_1_gib_is_refused_on_the_sum() -> Test {
-    let chunk = 256 << 20;
-    let mut files = BTreeMap::new();
-    for index in 0..4 {
-        files.insert(format!("part{index}.bin"), chunk);
-    }
-    files.insert("part4.bin".into(), 1);
-    let source = SizedFiles { files };
-    let mut snapshot = Snapshot::new(&source)?;
-    for index in 0..4 {
-        snapshot.read(&ProjectPath::parse(&format!("part{index}.bin"))?)?;
-    }
-    let error = snapshot
-        .read(&ProjectPath::parse("part4.bin")?)
-        .err()
-        .ok_or("accepted a revision over 1 GiB")?;
-    assert_eq!(error.code, "asset.invalid_data");
-    Ok(())
-}
-
-#[test]
 fn pr1_items_are_named_by_id_not_path() -> Test {
     let project = Project::new("ids")?;
     project.write("art/hero.png", rgba_png(1, 1, &[4, 5, 6, 255]))?;

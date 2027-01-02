@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -13,6 +14,9 @@ import consistency
 
 
 ROOT = Path(__file__).resolve().parent.parent
+CONTENT_BRICK = """use eng_brick::{ManifestError, NativeBrick};
+pub fn brick(items: art::Content) -> Result<NativeBrick, ManifestError> { NativeBrick::new(move || items.read()) }
+"""
 SCHEMA = 'pub const ALL: &[Spec] = &[Spec {\n        name: "step",\n}];\n'
 
 
@@ -224,11 +228,10 @@ mod tests { fn g() { fail("fixture.bad_input"); } }
             self.write(manifest, reads)
             self.assertEqual(self.check(consistency.asking_renderers), [])
 
-    def test_entities_cannot_read_content(self):
-        self.assertIn(consistency.entity_content_reads, consistency.RULES)
+    def write_a_game_with_a_content_brick(self):
         self.write("Cargo.toml", """
 [workspace]
-members = ["engine/eng-assets", "bricks/paint", "testing-suite/scenarios"]
+members = ["kernel/eng-brick", "engine/eng-assets", "bricks/paint", "testing-suite/scenarios"]
 resolver = "3"
 """)
         self.write("engine/eng-assets/Cargo.toml", '[package]\nname = "eng-assets"\nversion = "0.1.0"\nedition = "2024"\n')
@@ -236,6 +239,15 @@ resolver = "3"
 #[derive(Clone, Copy)]
 pub struct Content;
 impl Content { pub fn read(&self) -> u32 { 42 } }
+""")
+        self.write("kernel/eng-brick/Cargo.toml", '[package]\nname = "eng-brick"\nversion = "0.1.0"\nedition = "2024"\n')
+        self.write("kernel/eng-brick/src/lib.rs", """
+pub struct ManifestError;
+pub struct NativeBrick(Box<dyn Fn() -> u32>);
+impl NativeBrick {
+    pub fn new(system: impl Fn() -> u32 + 'static) -> Result<Self, ManifestError> { Ok(Self(Box::new(system))) }
+    pub fn run(&self) -> u32 { (self.0)() }
+}
 """)
         for folder, name in [("bricks/paint", "paint"), ("testing-suite/scenarios", "gallery")]:
             self.write(f"{folder}/Cargo.toml", f"""
@@ -245,13 +257,19 @@ version = "0.1.0"
 edition = "2024"
 [dependencies]
 art = {{ package = "eng-assets", path = "../../engine/eng-assets" }}
-""")
+eng-brick = {{ path = "../../kernel/eng-brick" }}
+""" + ('paint = { path = "../../bricks/paint" }\n' if name == "gallery" else ""))
         self.write("bricks/paint/brick.toml", '[systems.paint]\nphase = "draw"\n')
-        self.write("bricks/paint/src/lib.rs", "pub fn paint(items: art::Content) -> u32 { items.read() }")
+        self.write("bricks/paint/src/lib.rs", CONTENT_BRICK)
         self.write("Cargo.lock", 'version = 4\n' + ''.join(
             f'[[package]]\nname = "{name}"\nversion = "0.1.0"\n' +
-            ('dependencies = ["eng-assets"]\n' if name != "eng-assets" else '')
-            for name in ("eng-assets", "gallery", "paint")))
+            (f'dependencies = {json.dumps(needs)}\n' if needs else '')
+            for name, needs in (("eng-assets", []), ("eng-brick", []), ("gallery", ["eng-assets", "eng-brick", "paint"]),
+                                ("paint", ["eng-assets", "eng-brick"]))))
+
+    def test_entities_cannot_read_content(self):
+        self.assertIn(consistency.entity_content_reads, consistency.RULES)
+        self.write_a_game_with_a_content_brick()
         game = "testing-suite/scenarios/src/lib.rs"
         host = """use art::Content as Assets;
 pub fn build(items: Assets, link: fn(Assets)) { link(items) }
@@ -270,6 +288,58 @@ pub fn listen(events: Events) { every_tick(move || events.read()) }
                 self.assertIn("Content::read", errors[0])
                 self.assertIn("pass Content to a brick", errors[0])
                 self.assertIn(f"{game}:7", errors[0])
+
+    def test_a_brick_cannot_read_content_for_an_entity(self):
+        self.write_a_game_with_a_content_brick()
+        brick, game = "bricks/paint/src/lib.rs", "testing-suite/scenarios/src/lib.rs"
+        self.write("bricks/paint/src/shades.rs", "pub fn shade(items: art::Content) -> u32 { items.read() }\n")
+        self.write(game, "use eng_brick::{ManifestError, NativeBrick};\n"
+                   "pub fn build(items: art::Content) -> Result<NativeBrick, ManifestError> { paint::brick(items) }\n")
+        inside = CONTENT_BRICK + "mod shades;\npub(crate) fn twice(items: art::Content) -> u32 { shades::shade(items) * 2 }\n"
+        self.write(brick, inside)
+        self.assertEqual(self.check(consistency.entity_content_reads), [])
+        method = "impl Shades {\n    pub fn shade(&self) -> u32 { self.0.read() }\n}\n"
+        for exposed, call, named in (
+            ("pub fn shade(items: art::Content) -> u32 { items.read() }\n", "paint::shade(items)", "fn shade"),
+            ("use art::Content as Art;\npub fn shade(\n    items: Art,\n) -> u32 {\n    items.read()\n}\n",
+             "paint::shade(items)", "fn shade"),
+            ("pub struct Shades(pub art::Content);\n" + method, "paint::Shades(items).shade()", "fn shade"),
+            ("pub mod shades;\n", "paint::shades::shade(items)", "mod shades"),
+            ("mod shades;\npub use shades::shade;\n", "paint::shade(items)", "use shades"),
+            ("mod shades;\npub use {shades::shade};\n", "paint::shade(items)", "use {shades"),
+            ('pub extern "C" fn shade(items: &art::Content) -> u32 {\n    items.read()\n}\n', "paint::shade(&items)",
+             'extern "C" fn shade'),
+            ("pub trait Shade {\n    fn shade(&self) -> u32;\n}\n"
+             "impl Shade for art::Content {\n    fn shade(&self) -> u32 { self.read() }\n}\n",
+             "paint::Shade::shade(&items)", "trait Shade"),
+        ):
+            with self.subTest(exposed=exposed):
+                self.write(brick, CONTENT_BRICK + exposed)
+                self.write(game, f"pub fn define(items: art::Content) -> u32 {{ {call} }}\n")
+                errors = self.check(consistency.entity_content_reads)
+                self.assertEqual(len(errors), 1)
+                self.assertIn(f"{brick}: ", errors[0])
+                self.assertIn(f"pub {named}", errors[0])
+                self.assertIn("return NativeBrick", errors[0])
+
+    def test_a_constructor_may_name_the_path_of_native_brick(self):
+        self.write_a_game_with_a_content_brick()
+        self.write("bricks/paint/src/kinds.rs", "pub use eng_brick::{ManifestError, NativeBrick};\n")
+        self.write("testing-suite/scenarios/src/lib.rs",
+                   "pub fn build(items: art::Content) -> eng_brick::NativeBrick { paint::brick(items) }\n"
+                   "pub fn attempt(items: art::Content) -> Result<eng_brick::NativeBrick, eng_brick::ManifestError> "
+                   "{ paint::try_brick(items) }\n")
+        for path in ("eng_brick", "::eng_brick", "crate::kinds", "self::kinds"):
+            with self.subTest(path=path):
+                self.write("bricks/paint/src/lib.rs", f"""mod kinds;
+pub fn brick(items: art::Content) -> {path}::NativeBrick {{
+    match try_brick(items) {{ Ok(brick) => brick, Err(_) => std::process::abort() }}
+}}
+pub fn try_brick(items: art::Content) -> Result<{path}::NativeBrick, {path}::ManifestError> {{
+    kinds::NativeBrick::new(move || items.read())
+}}
+""")
+                self.assertEqual(self.check(consistency.entity_content_reads), [])
 
     def test_a_ticked_step_names_files_that_exist(self):
         self.write("docs/plans/04.md", "- [ ] Add `tools/a/tests/later.rs`\n- [x] Add `tools/a/tests/graph.rs`\n")

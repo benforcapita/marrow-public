@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Cursor, Write};
-use std::net::TcpListener;
+use std::io::{BufRead, BufReader, Cursor, ErrorKind, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::thread;
 use std::time::Duration;
 
@@ -9,7 +9,10 @@ use eng_control::jsonrpc::Connection;
 use eng_control::recording::Recorded;
 use eng_control::{SessionHandle, jsonrpc};
 use eng_core::InspectValue;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde_json::{Value, json};
+
+type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 publish!(Bump { amount: i64 });
 
@@ -125,6 +128,165 @@ fn tcp_serves_back_to_back_single_request_clients() -> Result<(), Box<dyn std::e
     }
     server.join().map_err(|_panic| "server panicked")??;
     Ok(())
+}
+
+#[test]
+fn tcp_busy_reply_allows_a_rival_to_finish_writing_without_blocking_handoff()
+-> Result<(), Box<dyn std::error::Error>> {
+    let session = SessionHandle::start_empty()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let active = Connection::open(addr)?;
+    let rival = Connection::open(addr)?;
+    rival.set_read_timeout(Some(Duration::from_secs(5)))?;
+    (&*rival).write_all(br#"{"jsonrpc":"2.0","#)?;
+    let server = thread::spawn(move || jsonrpc::serve_listener(Some(&session), &listener));
+
+    let mut reader = BufReader::new(&*rival);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    let busy: Value = serde_json::from_str(&line)?;
+    assert_eq!(busy["error"]["code"], -32001);
+    assert_eq!(busy["error"]["data"]["code"], "session.busy");
+    let eof = reader.read_line(&mut line);
+    let idle = Connection::open(addr)?;
+    idle.set_read_timeout(Some(Duration::from_secs(5)))?;
+    line.clear();
+    BufReader::new(&*idle).read_line(&mut line)?;
+    let refused: Value = serde_json::from_str(&line)?;
+    assert_eq!(refused["error"]["data"]["code"], "session.busy");
+    let finish = (&*rival).write_all(b"\"id\":1,\"method\":\"shutdown\"}\n");
+
+    drop(active);
+    let next = Connection::open(addr)?;
+    next.set_read_timeout(Some(Duration::from_secs(5)))?;
+    writeln!(
+        &*next,
+        "{}",
+        json!({"jsonrpc":"2.0","id":2,"method":"shutdown"})
+    )?;
+    line.clear();
+    BufReader::new(&*next).read_line(&mut line)?;
+    let reply: Value = serde_json::from_str(&line)?;
+    assert_eq!(reply["id"], 2, "{reply}");
+    assert_eq!(reply["result"]["stopped"], true, "{reply}");
+    server.join().map_err(|_panic| "server panicked")??;
+    finish?;
+    assert_eq!(eof?, 0);
+    Ok(())
+}
+
+fn busy_rival(addr: SocketAddr) -> Test<Connection> {
+    let rival = Connection::open(addr)?;
+    rival.set_nodelay(true)?;
+    rival.set_read_timeout(Some(Duration::from_secs(5)))?;
+    (&*rival).write_all(b"{")?;
+    let mut reader = BufReader::new(&*rival);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    let reply: Value = serde_json::from_str(&line)?;
+    assert_eq!(reply["error"]["data"]["code"], "session.busy");
+    assert_eq!(reader.read_line(&mut line)?, 0);
+    Ok(rival)
+}
+
+fn with_full_drain(
+    check: impl FnOnce(SocketAddr, Vec<Connection>, &mut Connection) -> Test,
+) -> Test {
+    const MAX_DRAINING_CLIENTS: usize = 64;
+    let session = SessionHandle::start_empty()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let mut active = Connection::open(addr)?;
+    active.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let server = thread::spawn(move || jsonrpc::serve_listener(Some(&session), &listener));
+
+    let result = (0..MAX_DRAINING_CLIENTS)
+        .map(|_| busy_rival(addr))
+        .collect::<Test<Vec<_>>>()
+        .and_then(|rivals| check(addr, rivals, &mut active));
+
+    writeln!(&*active, "{}", json!({"jsonrpc":"2.0","method":"shutdown"}))?;
+    server.join().map_err(|_panic| "server panicked")??;
+    result
+}
+
+fn hand_off_session(addr: SocketAddr, active: &mut Connection) -> Test {
+    active.shutdown(Shutdown::Write)?;
+    assert_eq!((&**active).read(&mut [0])?, 0);
+    *active = Connection::open(addr)?;
+    active.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut client = &**active;
+    writeln!(
+        client,
+        "{}",
+        json!({"jsonrpc":"2.0","id":1,"method":"status"})
+    )?;
+    let mut line = String::new();
+    BufReader::new(client).read_line(&mut line)?;
+    let reply: Value = serde_json::from_str(&line)?;
+    assert_eq!(reply["result"]["tick"], 0, "{reply}");
+    Ok(())
+}
+
+fn assert_evicted(mut rival: &TcpStream) -> Test {
+    let error = match rival.write_all(b" ") {
+        Err(error) => error,
+        Ok(()) => {
+            let mut fds = [PollFd::new(rival, PollFlags::empty())];
+            let bound = Timespec::try_from(Duration::from_secs(2))?;
+            if poll(&mut fds, Some(&bound))? == 0 {
+                return Err("rival still open after eviction".into());
+            }
+            rival.write_all(b" ").err().ok_or("rival still writable")?
+        }
+    };
+    match error.kind() {
+        ErrorKind::BrokenPipe | ErrorKind::ConnectionReset => Ok(()),
+        _ => Err(error.into()),
+    }
+}
+
+#[test]
+fn tcp_busy_drain_keeps_partial_requests_and_releases_newline_and_eof() -> Test {
+    with_full_drain(|addr, rivals, active| {
+        let mut partial = &*rivals[0];
+        let disconnected = &rivals[1];
+        let mut complete = &*rivals[2];
+
+        complete.write_all(b"}")?;
+        disconnected.shutdown(Shutdown::Write)?;
+        let _replacement = busy_rival(addr)?;
+        hand_off_session(addr, active)?;
+        partial.write_all(b" ")?;
+
+        complete.write_all(b"\n")?;
+        hand_off_session(addr, active)?;
+        assert_evicted(complete)?;
+        partial.write_all(b"}\n")?;
+        Ok(())
+    })
+}
+
+#[test]
+fn tcp_busy_drain_evicts_only_the_oldest_on_the_65th_rival() -> Test {
+    fn write_fragments(rivals: &[Connection]) -> Test {
+        for fragment in [b" ", b"\t"] {
+            for rival in rivals {
+                (&**rival).write_all(fragment)?;
+            }
+        }
+        Ok(())
+    }
+
+    with_full_drain(|addr, mut rivals, active| {
+        hand_off_session(addr, active)?;
+        write_fragments(&rivals)?;
+        rivals.push(busy_rival(addr)?);
+        hand_off_session(addr, active)?;
+        assert_evicted(&rivals[0])?;
+        write_fragments(&rivals[1..])
+    })
 }
 
 #[test]

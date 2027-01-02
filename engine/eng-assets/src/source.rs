@@ -286,7 +286,57 @@ impl Source for Scan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Snapshot, Watch, load};
     use std::sync::atomic::Ordering::Relaxed;
+
+    fn two_images(label: &str) -> Result<Folder, Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir().join(format!("marrow-{label}-{}", std::process::id()));
+        let art = root.join("art");
+        fs::create_dir_all(&art)?;
+        fs::write(
+            root.join("assets.json"),
+            br#"{"schema_version":1,"images":{"hero":"art/hero.png","sky":"art/sky.png"}}"#,
+        )?;
+        for name in ["hero.png", "sky.png"] {
+            let file = fs::File::create(art.join(name))?;
+            png::Encoder::new(file, 1, 1)
+                .write_header()?
+                .write_image_data(&[42])?;
+        }
+        Ok(Folder::new(root)?)
+    }
+
+    #[test]
+    fn load_lists_each_directory_once() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = two_images("load-listings")?;
+        let mut snapshot = Snapshot::new(&folder)?;
+        let items = load(&mut snapshot)?;
+        let loading = folder.listings.swap(0, Relaxed);
+        let revision = snapshot.seal(items)?;
+        fs::remove_dir_all(&folder.root)?;
+        assert_eq!(revision.files().len(), 3);
+        assert_eq!(loading, 2);
+        assert_eq!(folder.listings.load(Relaxed), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn each_poll_lists_each_directory_once() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = two_images("poll-listings")?;
+        let mut snapshot = Snapshot::new(&folder)?;
+        load(&mut snapshot)?;
+        let mut watch = Watch::new(folder.clone(), snapshot.asked())?;
+        folder.listings.store(0, Relaxed);
+        assert!(!watch.poll()?);
+        let first = folder.listings.swap(0, Relaxed);
+        fs::remove_file(folder.root.join("art/sky.png"))?;
+        assert!(!watch.poll()?);
+        let second = folder.listings.swap(0, Relaxed);
+        assert!(watch.poll()?);
+        fs::remove_dir_all(&folder.root)?;
+        assert_eq!([first, second, folder.listings.load(Relaxed)], [2, 2, 2]);
+        Ok(())
+    }
 
     #[test]
     fn reads_and_stamps_list_each_folder_once() -> Result<(), Box<dyn std::error::Error>> {
@@ -317,6 +367,9 @@ mod tests {
         assert_eq!(error.code, "asset.missing_file");
         assert!(error.hint.contains("hero.png"));
         assert_eq!(folder.stamp(&ProjectPath::parse("art/missing.png")?)?, None);
+        fs::write(art.join("hero.png"), b"edited")?;
+        let edited = folder.stamp(&ProjectPath::parse("art/hero.png")?)?;
+        assert_eq!(edited.map(|stamp| stamp.length), Some(6));
         assert_eq!(project.listings.load(Relaxed), 2);
         fs::rename(art.join("hero.png"), art.join("HERO.png"))?;
         let folder = project.indexed().ok_or("Missing folder index")?;

@@ -500,6 +500,10 @@ mod tests {
         pub(crate) fn simulate_remaining_bytes(&mut self, bytes: u64) {
             self.kept_bytes = (1 << 30) - bytes;
         }
+
+        pub(crate) fn simulate_more_kept_bytes(&mut self, bytes: u64) {
+            self.kept_bytes += bytes;
+        }
     }
 
     #[test]

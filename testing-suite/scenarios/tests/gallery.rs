@@ -117,6 +117,29 @@ impl Game {
 }
 
 #[test]
+fn an_oversize_pack_is_refused_before_it_is_read() -> Test {
+    let project = Project::new("oversize")?;
+    let pack = project.beside("oversize.pack");
+    let limit = eng_assets::Pack::MAX_BYTES;
+    for length in [1 << 40, limit + 1] {
+        fs::File::create(&pack)?.set_len(length)?;
+        let error = gallery::open(Files::Pack(pack.clone().into()), AdapterOverride::Auto)
+            .err()
+            .ok_or("accepted an oversize pack")?;
+        assert_eq!(
+            (error.code.as_str(), error.message.as_str()),
+            (
+                "asset.invalid_pack",
+                format!("The pack size of {length} bytes exceeds the limit of {limit} bytes.")
+                    .as_str()
+            )
+        );
+        assert_eq!(error.file(), Some(pack.as_str()));
+    }
+    Ok(())
+}
+
+#[test]
 fn a_replaced_image_changes_the_picture() -> Test {
     let project = Project::new("replaced")?;
     let mut game = project.open()?;

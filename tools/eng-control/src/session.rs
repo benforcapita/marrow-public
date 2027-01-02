@@ -231,7 +231,8 @@ fn handle_message(
         {
             (Ok(hosted.published.listing()), false)
         }
-        "brick.list" | "check" | "asset.list" | "asset.pack" => (dispatch_offline(request), false),
+        "brick.list" | "check" | "asset.list" => (dispatch_offline(request), false),
+        "asset.pack" => (handle_pack(*state, &request.params), false),
         "new" | "brick.new" => (
             Err(EngineError::session_state(
                 "session.invalid_state",
@@ -526,6 +527,47 @@ fn handle_capture(
         *state = SessionState::Failed;
     }
     shots
+}
+
+fn handle_pack(state: SessionState, params: &Value) -> Result<Value, EngineError> {
+    if state != SessionState::Failed {
+        require_paused(state, "asset.pack")?;
+    }
+    crate::assets::pack_to(params, project_pack_output)
+}
+
+fn project_pack_output(root: &Path, out: &str) -> Result<PathBuf, EngineError> {
+    let invalid = |message: String| {
+        EngineError::usage(
+            "asset.invalid_args",
+            message,
+            "Choose a pack file in an existing folder inside the project.",
+        )
+        .with_file(out)
+    };
+    let resolve = |path: &Path| {
+        path.canonicalize().map_err(|cause| {
+            invalid(format!(
+                "Cannot resolve folder '{}': {cause}.",
+                path.display()
+            ))
+        })
+    };
+    let path = Path::new(".").join(out);
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|&name| out.ends_with(name));
+    let (Some(parent), Some(name)) = (path.parent(), name) else {
+        return Err(invalid("The pack output needs a file name.".into()));
+    };
+    let output = resolve(parent)?.join(name);
+    if !output.starts_with(resolve(root)?) || output.is_symlink() {
+        return Err(invalid(
+            "The pack output must be a file inside the project.".into(),
+        ));
+    }
+    Ok(output)
 }
 
 fn handle_record(

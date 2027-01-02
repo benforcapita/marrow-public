@@ -888,6 +888,36 @@ mod assets {
     }
 
     #[test]
+    fn an_oversize_pack_is_refused_before_it_is_read() -> Test {
+        let fixture = Fixture::across_reload("oversize")?;
+        let digest = fixture.assets()?[1]["digest"].take();
+        let digest = digest.as_str().ok_or("missing digest")?;
+        let later = fixture.pack(1)?;
+        let mut game = fixture.open()?;
+        let limit = eng_assets::Pack::MAX_BYTES;
+        for length in [1 << 40, limit + 1] {
+            fs::File::create(&later)?.set_len(length)?;
+            let error = fixture
+                .until(&mut game, 1)
+                .err()
+                .ok_or("accepted an oversize pack")?;
+            assert_eq!(
+                (error.code.as_str(), error.message.as_str()),
+                (
+                    "replay.missing_revision",
+                    format!(
+                        "Cannot read revision {digest}: The pack size of {length} bytes exceeds the limit of {limit} bytes."
+                    )
+                    .as_str()
+                )
+            );
+            assert_eq!(error.file(), later.to_str());
+            assert_eq!(game.runtime().tick(), Tick(0));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_game_built_in_code_refuses_assets() -> Test {
         let fixture = Fixture::across_reload("code")?;
         let mut game = game(None)?;

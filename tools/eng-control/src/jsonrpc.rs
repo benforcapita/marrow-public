@@ -1,4 +1,5 @@
-use std::io::{BufRead, BufReader, BufWriter, ErrorKind, Write};
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, BufWriter, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::ops::Deref;
 use std::sync::{Arc, Weak};
@@ -239,6 +240,27 @@ impl ActiveClient {
     }
 }
 
+fn accept_client(
+    listener: &TcpListener,
+    draining: &mut VecDeque<TcpStream>,
+) -> std::io::Result<TcpStream> {
+    while !draining.is_empty() {
+        let mut fds = vec![PollFd::new(listener, PollFlags::RDNORM)];
+        fds.extend(draining.iter().map(|s| PollFd::new(s, PollFlags::RDNORM)));
+        poll(&mut fds, None)?;
+        let incoming = !fds[0].revents().is_empty();
+        let mut buffer = [0; 8192];
+        draining.retain_mut(|stream| match stream.read(&mut buffer) {
+            Ok(n) => n > 0 && !buffer[..n].contains(&b'\n'),
+            Err(err) => matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted),
+        });
+        if incoming {
+            break;
+        }
+    }
+    listener.accept().map(|(stream, _)| stream)
+}
+
 /// Serves line-delimited JSON-RPC 2.0 over an already-bound TCP listener.
 ///
 /// Disconnecting a client drops only that socket; the session and any
@@ -249,11 +271,13 @@ pub fn serve_listener(
     session: Option<&SessionHandle>,
     listener: &TcpListener,
 ) -> Result<(), EngineError> {
+    const MAX_DRAINING_CLIENTS: usize = 64;
     let local_addr = listener.local_addr().ok();
     let mut active: Option<ActiveClient> = None;
+    let mut draining = VecDeque::new();
 
-    for incoming in listener.incoming() {
-        let stream = match incoming {
+    loop {
+        let stream = match accept_client(listener, &mut draining) {
             Ok(stream) => stream,
             Err(err)
                 if matches!(
@@ -277,16 +301,21 @@ pub fn serve_listener(
             }
         };
         if active.as_ref().is_some_and(ActiveClient::connected) {
-            let mut writer = BufWriter::new(stream);
             let err = EngineError::session_state(
                 "session.busy",
                 "Another JSON-RPC client is already connected.",
                 "Disconnect the active client before connecting another.",
             );
-            let _ = write_line(
-                &mut writer,
-                &error_response(Value::Null, err.jsonrpc_code(), &err),
-            );
+            let reply = error_response(Value::Null, err.jsonrpc_code(), &err);
+            if write_line(&mut BufWriter::new(&stream), &reply).is_ok()
+                && stream.shutdown(Shutdown::Write).is_ok()
+                && stream.set_nonblocking(true).is_ok()
+            {
+                if draining.len() == MAX_DRAINING_CLIENTS {
+                    draining.pop_front();
+                }
+                draining.push_back(stream);
+            }
             continue;
         }
         if let Some(client) = active.take()

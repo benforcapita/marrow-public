@@ -43,13 +43,18 @@ impl Watch {
 
     pub fn poll(&mut self) -> Result<bool, AssetError> {
         let previous = self.pending.take();
+        let indexed = self.folder.indexed();
+        let source = match indexed.as_deref() {
+            Some(scan) => scan,
+            None => &self.folder,
+        };
         let current = Observation {
             stamps: self
                 .paths
                 .iter()
-                .map(|path| self.folder.stamp(path))
+                .map(|path| source.stamp(path))
                 .collect::<Result<_, _>>()?,
-            names: document_names(|directory| self.folder.list(directory))?,
+            names: document_names(|directory| source.list(directory))?,
         };
         if current == self.reported {
             return Ok(false);

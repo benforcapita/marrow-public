@@ -585,6 +585,29 @@ fn replay_matches_a_draw_failure_after_reload_with_or_without_frames() -> Test {
 }
 
 #[test]
+fn live_pack_succeeds_after_a_draw_failure() -> Test {
+    let game = Game::new("pack-failed")?;
+    game.edit(0)?;
+    game.ask("reload")?;
+    game.ask("step")?;
+    assert_eq!(
+        game.ask("draw").map_err(|e| e.code),
+        Err("runtime.system_failed".into())
+    );
+    assert_eq!(game.ask("status")?["state"], "failed");
+    let out = game.root.join("game.pack");
+    let packed = game.session.dispatch(&Request::new(
+        "asset.pack",
+        json!({ "path": game.root, "out": out }),
+    ))?;
+    assert_eq!(
+        packed["digest"],
+        eng_control::sha256::hex_digest(&fs::read(out)?)
+    );
+    Ok(())
+}
+
+#[test]
 fn a_failed_game_can_restart_but_a_running_game_must_pause() -> Test {
     let game = Game::new("failed")?;
     game.edit(0)?;

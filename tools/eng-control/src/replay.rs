@@ -14,6 +14,7 @@ use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
+use crate::assets::read_pack;
 use crate::capture::{self, TakePicture, no_renderer};
 use crate::codec;
 use crate::dispatch::{expect_object, reject_unknown_keys, required_str};
@@ -151,7 +152,7 @@ impl Publication {
             )
             .with_file(path.display().to_string())
         };
-        let bytes = fs::read(&path).map_err(|cause| missing(cause.to_string()))?;
+        let bytes = read_pack(&path).map_err(|cause| missing(cause.message))?;
         if crate::sha256::hex_digest(&bytes) != self.digest {
             return Err(missing("The pack digest differs.".into()));
         }

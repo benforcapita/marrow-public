@@ -60,9 +60,9 @@ const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "asset.pack",
         scope: "project",
-        valid_states: ALL_STATES,
+        valid_states: &["offline", "paused", "failed"],
         effect: "write_fs",
-        description: "Check a project and write its files as one pack into `out`, replacing one that is there.",
+        description: "Check a project and write its files as one pack into `out`. In a live session, `out` must be inside the project.",
     },
     CommandSpec {
         name: "brick.list",

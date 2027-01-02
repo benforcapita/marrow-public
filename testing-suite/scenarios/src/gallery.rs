@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::fs::File;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -38,18 +39,41 @@ impl Files {
         match self {
             Self::Project(root) => Ok(Box::new(Folder::new(root)?)),
             Self::Pack(file) => {
-                let bytes = std::fs::read(&file).map_err(|cause| {
-                    EngineError::io(
-                        "io.failed",
-                        format!("The pack could not be read: {cause}."),
-                        "Pass a pack that `eng asset pack` wrote.",
-                    )
-                    .with_file(file.display().to_string())
-                })?;
+                let mut bytes = Vec::new();
+                pack_reader(&file)?
+                    .read_to_end(&mut bytes)
+                    .map_err(|cause| pack_read_error(&file, cause))?;
                 Ok(Box::new(Pack::open(bytes)?))
             }
         }
     }
+}
+
+fn pack_read_error(file: &Path, cause: io::Error) -> EngineError {
+    EngineError::io(
+        "io.failed",
+        format!("The pack could not be read: {cause}."),
+        "Pass a pack that `eng asset pack` wrote.",
+    )
+    .with_file(file.display().to_string())
+}
+
+fn pack_reader(file: &Path) -> Result<io::Take<File>, EngineError> {
+    let cannot_read = |cause| pack_read_error(file, cause);
+    let input = File::open(file).map_err(cannot_read)?;
+    let length = input.metadata().map_err(cannot_read)?.len();
+    if length > Pack::MAX_BYTES {
+        return Err(EngineError::project(
+            "asset.invalid_pack",
+            format!(
+                "The pack size of {length} bytes exceeds the limit of {} bytes.",
+                Pack::MAX_BYTES
+            ),
+            "Pass a pack that `eng asset pack` wrote.",
+        )
+        .with_file(file.display().to_string()));
+    }
+    Ok(input.take(Pack::MAX_BYTES + 1))
 }
 
 event!(
@@ -658,4 +682,20 @@ fn host(access: GpuAccess) -> Result<Box<Host>, EngineError> {
 fn host_session(adapter: AdapterOverride) -> Result<(Box<Host>, Session), EngineError> {
     let session = behind(adapter)?;
     Ok((host(session.access())?, session))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_pack_leaves_room_for_one_extra_byte() -> Result<(), Box<dyn std::error::Error>> {
+        let path =
+            std::env::temp_dir().join(format!("marrow-gallery-limit-{}", std::process::id()));
+        File::create_new(&path)?.set_len(Pack::MAX_BYTES)?;
+        let reader = pack_reader(&path);
+        std::fs::remove_file(path)?;
+        assert_eq!(reader?.limit(), Pack::MAX_BYTES + 1);
+        Ok(())
+    }
 }

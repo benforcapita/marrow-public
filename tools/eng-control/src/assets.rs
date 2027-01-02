@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use eng_assets::{AssetError, Items, Pack, ProjectPath, Revision, Snapshot, Source};
 use eng_brick::GameManifest;
@@ -250,16 +250,16 @@ fn named_path<'a>(
     }
 }
 
-fn pack_read_error(file: &str, cause: io::Error) -> EngineError {
+fn pack_read_error(file: &Path, cause: io::Error) -> EngineError {
     EngineError::io(
         "io.failed",
         format!("The pack {file:?} could not be read: {cause}."),
         "Pass a pack that `eng asset pack` wrote.",
     )
-    .with_file(file)
+    .with_file(file.display().to_string())
 }
 
-fn pack_reader(file: &str) -> Result<io::Take<std::fs::File>, EngineError> {
+fn pack_reader(file: &Path) -> Result<io::Take<std::fs::File>, EngineError> {
     let cannot_read = |cause| pack_read_error(file, cause);
     let input = std::fs::File::open(file).map_err(cannot_read)?;
     let length = input.metadata().map_err(cannot_read)?.len();
@@ -272,17 +272,21 @@ fn pack_reader(file: &str) -> Result<io::Take<std::fs::File>, EngineError> {
             ),
             "Pass a pack that `eng asset pack` wrote.",
         )
-        .with_file(file));
+        .with_file(file.display().to_string()));
     }
     Ok(input.take(Pack::MAX_BYTES + 1))
 }
 
-fn open_pack(file: &str) -> Result<Pack, EngineError> {
+pub(crate) fn read_pack(file: &Path) -> Result<Vec<u8>, EngineError> {
     let mut bytes = Vec::new();
     pack_reader(file)?
         .read_to_end(&mut bytes)
         .map_err(|cause| pack_read_error(file, cause))?;
-    Pack::open(bytes).map_err(|error| {
+    Ok(bytes)
+}
+
+fn open_pack(file: &str) -> Result<Pack, EngineError> {
+    Pack::open(read_pack(Path::new(file))?).map_err(|error| {
         AssetError {
             file: Some(error.file.unwrap_or_else(|| file.into())),
             ..error
@@ -362,13 +366,22 @@ fn is_new_or_pack(out: &Path) -> io::Result<bool> {
 }
 
 pub(crate) fn pack(params: &Value) -> Result<Value, EngineError> {
+    pack_to(params, |_, out| Ok(PathBuf::from(out)))
+}
+
+pub(crate) fn pack_to(
+    params: &Value,
+    resolve_output: impl FnOnce(&Path, &str) -> Result<PathBuf, EngineError>,
+) -> Result<Value, EngineError> {
     const HINT: &str = "Pass { \"out\": \"file\", \"path\"?: \"folder\" }.";
     let params = expect_object(params, INVALID_ARGS, HINT)?;
     reject_unknown_keys(params, &["out", "path"], INVALID_ARGS, HINT)?;
     let out = named_path(params, "out", HINT)?
         .ok_or_else(|| EngineError::usage(INVALID_ARGS, "`out` is missing.", HINT))?;
     let root = Path::new(named_path(params, "path", HINT)?.unwrap_or("."));
-    let revision = Project::open(&open_folder(root)?, None)?.revision;
+    let folder = open_folder(root)?;
+    let output = resolve_output(root, out)?;
+    let revision = Project::open(&folder, None)?.revision;
     let cannot_write = |cause: io::Error| {
         EngineError::io(
             "io.failed",
@@ -377,8 +390,7 @@ pub(crate) fn pack(params: &Value) -> Result<Value, EngineError> {
         )
         .with_file(out)
     };
-    let output = Path::new(out);
-    if let Some(source) = source_at_output(root, &revision, output).map_err(cannot_write)? {
+    if let Some(source) = source_at_output(root, &revision, &output).map_err(cannot_write)? {
         return Err(EngineError::usage(
             INVALID_ARGS,
             format!("The pack output names the project source {source:?}."),
@@ -386,7 +398,7 @@ pub(crate) fn pack(params: &Value) -> Result<Value, EngineError> {
         )
         .with_file(out));
     }
-    if !is_new_or_pack(output).map_err(cannot_write)? {
+    if !is_new_or_pack(&output).map_err(cannot_write)? {
         return Err(EngineError::usage(
             INVALID_ARGS,
             "The output already exists and is not a regular pack file.",
@@ -395,7 +407,7 @@ pub(crate) fn pack(params: &Value) -> Result<Value, EngineError> {
         .with_file(out));
     }
     let bytes = revision.pack();
-    write_atomic(output, &bytes).map_err(cannot_write)?;
+    write_atomic(&output, &bytes).map_err(cannot_write)?;
     Ok(json!({
         "path": out,
         "digest": revision.digest(),
@@ -407,8 +419,30 @@ pub(crate) fn pack(params: &Value) -> Result<Value, EngineError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use rustix::io::Errno;
     use std::fs;
     use std::io::Write;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pack_output_below_a_file_is_not_a_new_path() {
+        let result = is_new_or_pack(Path::new("Cargo.toml/game.pack"));
+        assert_eq!(
+            result.as_ref().map_err(Errno::from_io_error),
+            Err(Some(Errno::NOTDIR))
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pack_header_read_error_is_not_a_short_header() {
+        let result = is_new_or_pack(Path::new("/proc/self/mem"));
+        assert_eq!(
+            result.as_ref().map_err(Errno::from_io_error),
+            Err(Some(Errno::IO))
+        );
+    }
 
     #[test]
     fn a_full_pack_leaves_room_for_one_extra_byte() -> Result<(), Box<dyn std::error::Error>> {
@@ -418,7 +452,7 @@ mod tests {
         file.set_len(Pack::MAX_BYTES)?;
         drop(file);
 
-        let reader = pack_reader(path.to_str().ok_or("invalid pack path")?);
+        let reader = pack_reader(&path);
         fs::remove_file(path)?;
         let mut reader = reader?;
         assert_eq!(reader.limit(), Pack::MAX_BYTES + 1);

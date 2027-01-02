@@ -47,6 +47,11 @@ SANCTIONED = {
 }
 ATTRIBUTE = re.compile(r'#!?\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\]')
 FUNCTION = r"(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe)\s+)*fn\s+(\w+)"
+BRICK_DOOR = re.compile(r'^[ \t]*(pub\s+(?:(?:const|async|unsafe|extern(?:\s+"[^"]*")?)\s+)*'
+                        r"(?:(?:fn|mod|trait)\s+\w+|use\b[^;]*))([^{;]*)", re.M)
+BRICK_CRATE_PATH = r"(?:(?:::)?eng_brick::|(?:crate|self)::(?:\w+::)*)?"
+RETURNS_BRICK = re.compile(rf"->\s*(?:{BRICK_CRATE_PATH}NativeBrick|Result<\s*{BRICK_CRATE_PATH}NativeBrick,"
+                           rf"\s*{BRICK_CRATE_PATH}ManifestError,?\s*>)\s*(?:where\b.*)?\Z", re.S)
 
 
 def product_sources(root):
@@ -278,12 +283,31 @@ def reads_content(manifest, workspace):
     return False
 
 
+def workspace_dependencies(root):
+    cargo = root / "Cargo.toml"
+    return tomllib.loads(cargo.read_text()).get("workspace", {}).get("dependencies", {}) if cargo.is_file() else {}
+
+
 def brick_manifests(root):
     for folder in ("bricks", "testing-suite/bricks"):
         yield from sorted((root / folder).glob("*/brick.toml"))
 
 
+def content_brick_doors(root):
+    workspace = workspace_dependencies(root)
+    for manifest in brick_manifests(root):
+        if not reads_content(manifest, workspace):
+            continue
+        library = manifest.with_name("src") / "lib.rs"
+        for item, signature in BRICK_DOOR.findall(product_text(library)):
+            if not (re.search(r"\bfn\s", item) and RETURNS_BRICK.search(signature)):
+                yield (f"{library.relative_to(root)}: {item} could read Content for an entity; a brick that depends on "
+                       "eng-assets exposes its events and functions that return NativeBrick, so make this private "
+                       "or pub(crate) (LLD 10)")
+
+
 def entity_content_reads(root):
+    yield from content_brick_doors(root)
     command = ["cargo", "clippy", "--locked", "--quiet", "--workspace", "--no-deps",
                "--manifest-path", str(root / "Cargo.toml")]
     for manifest in brick_manifests(root):
@@ -305,8 +329,7 @@ def entity_content_reads(root):
 
 def asking_renderers(root):
     """Entities ask to be drawn. A brick that draws has nothing to say (D069)."""
-    cargo = root / "Cargo.toml"
-    workspace = tomllib.loads(cargo.read_text()).get("workspace", {}).get("dependencies", {}) if cargo.is_file() else {}
+    workspace = workspace_dependencies(root)
     for manifest in brick_manifests(root):
         systems = tomllib.loads(manifest.read_text()).get("systems", {})
         if reads_content(manifest, workspace):

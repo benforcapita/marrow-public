@@ -445,4 +445,65 @@ mod tests {
         assert_eq!(published["digest"], staged["digest"]);
         Ok(())
     }
+
+    #[test]
+    fn pr5_history_past_1_gib_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let root =
+            std::env::temp_dir().join(format!("marrow-reload-past-1-gib-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let shared = [
+            ("game.toml", "[bricks]\n"),
+            (
+                "crate.gltf",
+                r#"{"asset":{"version":"2.0"},"buffers":[{"byteLength":72,"uri":"crate.bin"}],"bufferViews":[{"buffer":0,"byteLength":72,"byteStride":24}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},{"bufferView":0,"byteOffset":12,"componentType":5126,"count":3,"type":"VEC3"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1}}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]}"#,
+            ),
+            (
+                "assets.json",
+                r#"{"schema_version":1,"meshes":{"crate":"crate.gltf"}}"#,
+            ),
+        ];
+        for (name, text) in shared {
+            fs::write(root.join(name), text)?;
+        }
+        let triangle = [
+            0.0_f32, 0., 0., 0., 0., 1., 1., 0., 0., 0., 0., 1., 0., 1., 0., 0., 0., 1.,
+        ]
+        .map(f32::to_le_bytes)
+        .concat();
+        let edit = |tag: u8| {
+            fs::write(
+                root.join("crate.bin"),
+                [triangle.as_slice(), &[tag; 148]].concat(),
+            )
+        };
+        edit(1)?;
+        let mut game = Recorded::hosted(
+            Box::new(Host(TypeRegistry::new())),
+            Box::new(Folder::new(&root)?),
+        )?;
+        for tag in 2..=4 {
+            edit(tag)?;
+            game.reload(false)?;
+            game.step()?;
+        }
+        let shared_bytes: usize = shared.iter().map(|(_, text)| text.len()).sum();
+        let five_revisions = (shared_bytes + 5 * 220) as u64;
+        let keep_more = |game: &mut Recorded, bytes| {
+            let hosted = game.hosted.as_mut().ok_or("missing hosted game")?;
+            hosted.world.history.simulate_more_kept_bytes(bytes);
+            Ok::<_, &str>(())
+        };
+        keep_more(&mut game, (1 << 30) - five_revisions)?;
+        edit(5)?;
+        let at_limit = game.reload(false);
+        keep_more(&mut game, 1)?;
+        let past_limit = game.reload(false);
+        fs::remove_dir_all(root)?;
+        assert_eq!(at_limit?["state"], "staged");
+        let error = past_limit
+            .err()
+            .ok_or("accepted a fifth revision past 1 GiB")?;
+        assert_eq!(error.code, "reload.history_full");
+        Ok(())
+    }
 }

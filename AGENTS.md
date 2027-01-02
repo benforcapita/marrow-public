@@ -103,6 +103,10 @@ We follow Lauren Tan's (@poteto) approach: trust comes from constraints, not fro
 - Lints that keep firing are candidates for the Narrow framework, where the API can make the mistake impossible.
 - When a workflow changes, update the instructions and verification entry point in the same change. Keep this file authoritative; agent-specific instructions must not weaken it.
 
+| Rule | Enforced by |
+| --- | --- |
+| When the project root is missing, `asset.pack` must return `project.not_found` both offline and in a paused session. | [`live_and_offline_pack_report_a_missing_project_root`](tools/eng-control/tests/assets.rs) |
+
 ## How we build
 
 Ben's aba-b stack runs the work: `aba-b-mode` picks one of six phases and opens the skills that fit ([D085](docs/wiki/decisions.md#d085)). This file wins over the stack.

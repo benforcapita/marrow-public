@@ -303,52 +303,6 @@ fn pr5_failed_write_keeps_the_old_recording() -> Test {
     Ok(())
 }
 
-fn padded_bin(tag: u8) -> Vec<u8> {
-    let mut bin = [
-        0.0_f32, 0., 0., 0., 0., 1., 1., 0., 0., 0., 0., 1., 0., 1., 0., 0., 0., 1.,
-    ]
-    .into_iter()
-    .flat_map(f32::to_le_bytes)
-    .collect::<Vec<_>>();
-    bin.resize(220 << 20, tag);
-    bin
-}
-
-fn write_mesh_project(project: &Path, tag: u8) -> Test {
-    fs::write(project.join("crate.bin"), padded_bin(tag))?;
-    fs::write(
-        project.join("crate.gltf"),
-        r#"{"asset":{"version":"2.0"},"buffers":[{"byteLength":72,"uri":"crate.bin"}],"bufferViews":[{"buffer":0,"byteLength":72,"byteStride":24}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},{"bufferView":0,"byteOffset":12,"componentType":5126,"count":3,"type":"VEC3"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1}}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]}"#,
-    )?;
-    fs::write(
-        project.join("assets.json"),
-        r#"{"schema_version":1,"meshes":{"crate":"crate.gltf"}}"#,
-    )?;
-    Ok(())
-}
-
-#[test]
-fn pr5_history_past_1_gib_is_refused() -> Test {
-    let fixture = Fixture::new("history")?;
-    write_mesh_project(&fixture.project, 1)?;
-    let mut game = Recorded::hosted(
-        Box::<Host>::default(),
-        Box::new(eng_assets::Folder::new(&fixture.project)?),
-    )?;
-    for tag in 2..=4 {
-        write_mesh_project(&fixture.project, tag)?;
-        game.reload(false)?;
-        game.step()?;
-    }
-    write_mesh_project(&fixture.project, 5)?;
-    let error = game
-        .reload(false)
-        .err()
-        .ok_or("accepted a fifth 220 MiB revision")?;
-    assert_eq!(error.code, "reload.history_full");
-    Ok(())
-}
-
 #[test]
 fn pr5_game_without_files_records_as_before() -> Test {
     let fixture = Fixture::new("code-record")?;

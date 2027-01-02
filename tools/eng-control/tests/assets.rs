@@ -310,13 +310,28 @@ fn a_pack_leaves_dangling_and_live_symlinks_intact() -> Test {
 #[cfg(unix)]
 #[test]
 fn a_pack_refuses_a_pipe_without_waiting_for_a_writer() -> Test {
+    use std::io::Write;
     use std::os::unix::fs::FileTypeExt;
     use std::process::Command;
+    use std::sync::mpsc::{self, RecvTimeoutError};
+    use std::time::Duration;
 
     let project = Project::new("pack-pipe")?;
     let out = project.0.join("pipe.pack");
     assert!(Command::new("mkfifo").arg(&out).status()?.success());
-    assert_eq!(refusal(pack(&project.0, &out))?.code, "asset.invalid_args");
+    let (send, receive) = mpsc::channel();
+    std::thread::scope(|scope| -> Test {
+        let worker = scope.spawn(|| send.send(pack(&project.0, &out)));
+        let result = receive.recv_timeout(Duration::from_secs(1));
+        if let Err(RecvTimeoutError::Timeout) = result {
+            let mut writer = fs::OpenOptions::new().read(true).write(true).open(&out)?;
+            writer.write_all(b"notapack")?;
+            worker.join().map_err(|_payload| "pack worker failed")??;
+            return Err("asset.pack waited for a pipe writer".into());
+        }
+        assert_eq!(refusal(result?)?.code, "asset.invalid_args");
+        Ok(())
+    })?;
     assert!(out.symlink_metadata()?.file_type().is_fifo());
     Ok(())
 }
@@ -766,6 +781,137 @@ fn a_live_session_lists_and_packs_projects() -> Test {
     assert_eq!(listing, list(&project.0)?);
     session.shutdown()?;
     Ok(())
+}
+
+#[test]
+fn live_and_offline_pack_report_a_missing_project_root() -> Test {
+    let sandbox = Project::new("missing-root")?;
+    let root = sandbox.0.join("missing");
+    let request = Request::new(
+        "asset.pack",
+        json!({ "path": root, "out": root.join("game.pack") }),
+    );
+    let session = SessionHandle::start_empty()?;
+    let live = refusal(session.dispatch(&request))?;
+    session.shutdown()?;
+    let offline = refusal(dispatch_offline(&request))?;
+    assert_eq!(
+        (live.code.as_str(), offline.code.as_str()),
+        ("project.not_found", "project.not_found")
+    );
+    Ok(())
+}
+
+#[test]
+fn live_pack_advertises_the_allowed_states() -> Test {
+    let command = eng_control::command_specs()
+        .iter()
+        .find(|command| command.name == "asset.pack")
+        .ok_or("missing asset.pack")?;
+    assert_eq!(command.valid_states, ["offline", "paused", "failed"]);
+    Ok(())
+}
+
+#[test]
+fn live_pack_requires_a_pause_while_running() -> Test {
+    let project = Project::new("live-pause")?;
+    let out = project.0.join("art/game.pack");
+    let request = Request::new("asset.pack", json!({ "path": project.0, "out": out }));
+    let session = SessionHandle::start_empty()?;
+    session.dispatch(&Request::new("resume", json!({})))?;
+    let error = refusal(session.dispatch(&request))?;
+    assert_eq!(error.code, "session.invalid_state");
+    assert_eq!(error.class(), ErrorClass::SessionState);
+    assert!(!out.try_exists()?);
+
+    session.dispatch(&Request::new("pause", json!({})))?;
+    let packed = session.dispatch(&request)?;
+    assert_eq!(packed["path"], json!(out));
+    assert_eq!(packed["digest"], hex_digest(&fs::read(&out)?));
+    session.shutdown()?;
+    Ok(())
+}
+
+fn refuse_live_pack(project: &Path, out: &Path) -> Test {
+    let session = SessionHandle::start_empty()?;
+    let request = Request::new("asset.pack", json!({ "path": project, "out": out }));
+    let error = refusal(session.dispatch(&request))?;
+    assert_eq!(error.code, "asset.invalid_args");
+    assert_eq!(error.class(), ErrorClass::Usage);
+    assert_eq!(error.file(), out.to_str());
+    assert!(!out.try_exists()?);
+    session.shutdown()?;
+    Ok(())
+}
+
+#[test]
+fn live_pack_does_not_turn_a_directory_path_into_a_file() -> Test {
+    let project = Project::new("live-directory")?;
+    let file = project.0.join("game.pack");
+    for out in [file.join(""), file.join(".")] {
+        refuse_live_pack(&project.0, &out)?;
+        assert!(!file.try_exists()?);
+    }
+    Ok(())
+}
+
+#[test]
+fn live_pack_refuses_an_absolute_path_outside_the_project() -> Test {
+    let sandbox = Project::new("live-absolute")?;
+    sandbox.write("game/game.toml", "[bricks]\n")?;
+    let other = sandbox.0.join("game-backup");
+    fs::create_dir(&other)?;
+    refuse_live_pack(&sandbox.0.join("game"), &other.join("game.pack"))
+}
+
+#[test]
+fn live_pack_refuses_escape_from_the_default_project() -> Test {
+    if !Path::new("game.toml").is_file() {
+        let project = Project::new("default-root")?;
+        let test = std::thread::current();
+        let name = test.name().ok_or("missing test name")?;
+        let output = std::process::Command::new(std::env::current_exe()?)
+            .current_dir(&project.0)
+            .args(["--exact", name])
+            .output()?;
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8(output.stdout)?.contains(name));
+        return Ok(());
+    }
+    let outside = Project::new("live-default")?;
+    let out = outside.0.join("game.pack");
+    let session = SessionHandle::start_empty()?;
+    let request = Request::new("asset.pack", json!({ "out": out }));
+    assert_eq!(
+        refusal(session.dispatch(&request))?.code,
+        "asset.invalid_args"
+    );
+    assert!(!out.try_exists()?);
+    session.shutdown()?;
+    Ok(())
+}
+
+#[test]
+fn live_pack_refuses_a_parent_escape() -> Test {
+    let sandbox = Project::new("live-parent")?;
+    sandbox.write("game/game.toml", "[bricks]\n")?;
+    let project = sandbox.0.join("game");
+    refuse_live_pack(&project, &project.join("../game.pack"))?;
+    refuse_live_pack(&project, &project.join("../missing/game.pack"))
+}
+
+#[cfg(unix)]
+#[test]
+fn live_pack_refuses_symlink_escapes() -> Test {
+    let project = Project::new("live-link")?;
+    let outside = Project::new("live-outside")?;
+    let out = project.0.join("alias.pack");
+    let target = outside.0.join("game.pack");
+    std::os::unix::fs::symlink(&target, &out)?;
+    refuse_live_pack(&project.0, &out)?;
+    assert_eq!(fs::read_link(&out)?, target);
+    std::os::unix::fs::symlink(&outside.0, project.0.join("link"))?;
+    refuse_live_pack(&project.0, &project.0.join("link/game.pack"))
 }
 
 #[test]
